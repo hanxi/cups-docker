@@ -1,14 +1,15 @@
 # Interface translations
 
-`en.json` and `zh-CN.json` contain application-owned display text. Use descriptive
+`en.json`, `zh-CN.json` and `ar.json` contain application-owned display text. Use descriptive
 keys and named parameters with `useI18n().t()`; keep translated option arrays and
 table headers in `computed()` so switching languages never resets a form.
 
 Language is a browser preference (`cups-web.locale` in localStorage), not an
 account or server setting. A saved supported choice wins over the first supported
 entry in `navigator.languages`; otherwise English is used. Automatic detection
-never writes storage. All English and Chinese regional tags select English and
-Simplified Chinese respectively. The header selector persists only explicit
+never writes storage. All English, Chinese and Arabic regional tags select English,
+Simplified Chinese and Arabic respectively. Arabic also switches the document to
+right-to-left. The header selector persists only explicit
 choices and still works if storage is unavailable.
 
 `api-errors.json` matches known application-owned API messages in the UI only.

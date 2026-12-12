@@ -12,12 +12,13 @@ export function normalizeLocale(value) {
   if (typeof value !== 'string') return null
   if (/^en(?:-|$)/i.test(value)) return 'en'
   if (/^zh(?:-|$)/i.test(value)) return 'zh-CN'
+  if (/^ar(?:-|$)/i.test(value)) return 'ar'
   return null
 }
 
 export function resolveLocale(browser = globalThis) {
   const saved = readPreference(LOCALE_STORAGE_KEY, browser)
-  if (saved === 'en' || saved === 'zh-CN') return saved
+  if (saved === 'en' || saved === 'zh-CN' || saved === 'ar') return saved
   const languages = browser.navigator?.languages || [browser.navigator?.language]
   for (const language of languages) {
     const locale = normalizeLocale(language)
@@ -27,6 +28,6 @@ export function resolveLocale(browser = globalThis) {
 }
 
 export function saveLocale(locale, browser = globalThis) {
-  if (locale !== 'en' && locale !== 'zh-CN') return
+  if (locale !== 'en' && locale !== 'zh-CN' && locale !== 'ar') return
   writePreference(LOCALE_STORAGE_KEY, locale, browser)
 }

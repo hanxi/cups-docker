@@ -168,13 +168,13 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { clearSessionCache, updateSessionCache } from './router'
 import { navigateAfterSessionLoad } from './router/session.js'
-import { en, zh_cn } from '@nuxt/ui/locale'
+import { ar, en, zh_cn } from '@nuxt/ui/locale'
 import { fetchAuthConfig } from './utils/auth-config.js'
 import LanguageSelect from './components/LanguageSelect.vue'
 
 const { t, locale } = useI18n()
 
-const uiLocale = computed(() => locale.value === 'zh-CN' ? zh_cn : en)
+const uiLocale = computed(() => ({ 'zh-CN': zh_cn, ar })[locale.value] || en)
 
 const router = useRouter()
 const route = useRoute()

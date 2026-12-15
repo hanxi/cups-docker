@@ -70,7 +70,7 @@ The current `FROM --platform=$BUILDPLATFORM debian:trixie-slim AS java-builder` 
 | Configuration | Purpose |
 | --- | --- |
 | `network_mode: host` and `hostname: CUPS` | mDNS/DNS-SD needs LAN multicast on UDP 5353. A bridge network prevents discovery of LAN printers via `dnssd://…._ipp._tcp.local` and AirPrint discovery by phones. The container's own Avahi can use the LAN with host networking. Port mappings are unavailable in this mode, and a host Avahi can contend for 5353 (issue #107). |
-| `LISTEN_ADDR=:1180` | Listen directly on host port 1180 so existing bookmarks and reverse proxies keep working. `cmd/server/main.go` supports the environment variable. |
+| `LISTEN_ADDR=:1180` | Listen directly on host port 1180. Set `LISTEN_ADDR=0.0.0.0:1180` for IPv4 only. [Web Listen Address](../../README.en.md#web-listen-address) |
 | `user: root` | Run cupsd, lpadmin, and dpkg and write drivers to system paths. |
 | `security_opt: [apparmor:unconfined]` | Avoids printing failures in environments such as PVE LXC where AppArmor logs `apparmor="DENIED" … comm="jobs.cgi"` (issue #91). The setting also covers LibreOffice and OFD conversion subprocesses in the combined container. |
 | `./.etc:/etc/cups`, `./.data:/data`, `./.uploads:/uploads` | Persist CUPS configuration, the database, and uploaded files. |

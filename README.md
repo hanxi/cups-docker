@@ -526,6 +526,19 @@ export LISTEN_ADDR=:8080
 | --- | --- |
 | `-addr` | 监听地址，优先级高于 `LISTEN_ADDR` |
 
+### Web 监听地址
+
+用 `LISTEN_ADDR` 或 `-addr` 指定 Web 服务的监听地址。
+
+| 地址 | 监听范围 |
+| --- | --- |
+| `0.0.0.0:1180` | 所有 IPv4 接口 |
+| `:1180` | 所有可用接口，在支持双栈的系统上接受 IPv4 和 IPv6 连接 |
+| `[::]:1180` | IPv6 通配地址，在支持双栈的系统上也接受 IPv4 连接 |
+| `127.0.0.1:1180` / `[::1]:1180` | 对应的 IPv4 / IPv6 回环地址，仅本机可访问 |
+
+如果升级前使用 `0.0.0.0:1180` 接收 IPv6 连接，升级时请改用 `:1180`。
+
 ### 默认端口
 
 - CUPS：`631`（管理界面 + IPP 协议）。Docker 部署使用 host 网络模式（[Issue #107](https://github.com/hanxi/cups-web/issues/107)），cupsd 直接占用宿主机 `631`
@@ -642,6 +655,7 @@ server {
   ```bash
   LISTEN_ADDR=:你的Web端口
   ```
+  若只需监听 IPv4，可设置 `LISTEN_ADDR=0.0.0.0:1180`。见 [Web 监听地址](#web-监听地址)。
 - **CUPS 端口**：cupsd 固定监听 `631`。确需修改时编辑 `./.etc/cupsd.conf` 中的 `Listen 631` 后重启容器（不推荐，IPP/AirPrint 生态默认按 631 工作）
 - 若坚持桥接模式（放弃网络打印机发现与 AirPrint 广播），可改回 `ports: ["你的CUPS端口:631", "你的Web端口:8080"]` 并删除 `network_mode: host` 与 `LISTEN_ADDR`
 

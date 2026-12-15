@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 func main() {
 	// 命令行参数优先级高于环境变量。
 	// 默认值留空以便区分"用户未指定"与"显式指定"，最终再回退到 :8080。
-	listenFlag := flag.String("addr", "", "监听地址，如 :8080 或 0.0.0.0:8080 (优先级高于 LISTEN_ADDR 环境变量)")
+	listenFlag := flag.String("addr", "", "监听地址，如 :8080 或 0.0.0.0:8080（仅 IPv4），优先级高于 LISTEN_ADDR")
 	flag.Parse()
 	if err := ipp.ValidateCUPSConfig(); err != nil {
 		log.Fatal("invalid CUPS connection configuration: ", err)
@@ -251,6 +252,10 @@ func main() {
 		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
+	listener, err := listenHTTP(addr)
+	if err != nil {
+		log.Fatalf("failed to listen on %q: %v", addr, err)
+	}
 
 	startMaintenance(appStore, uploadDir)
 	startScheduler(appStore, uploadDir)
@@ -258,6 +263,20 @@ func main() {
 	// 的用户等 ~17s。缓存被 SCAN_DEVICES_CACHE_TTL<=0 关闭时自动跳过。
 	startScanPrewarm()
 
-	fmt.Println("listening on", addr)
-	log.Fatal(srv.ListenAndServe())
+	fmt.Println("listening on", listener.Addr())
+	log.Fatal(srv.Serve(listener))
+}
+
+func listenHTTP(addr string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+
+	network := "tcp"
+	// Go can bind an IPv6 wildcard socket when it sees 0.0.0.0 on "tcp".
+	if host == "0.0.0.0" {
+		network = "tcp4"
+	}
+	return net.Listen(network, addr)
 }

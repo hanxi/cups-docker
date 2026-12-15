@@ -517,6 +517,19 @@ Open <http://localhost:8080> and sign in with `admin/admin`.
 | --- | --- |
 | `-addr` | Listen address. Overrides `LISTEN_ADDR` |
 
+### Web Listen Address
+
+Set the Web server's listen address with `LISTEN_ADDR` or `-addr`.
+
+| Address | Listens on |
+| --- | --- |
+| `0.0.0.0:1180` | All IPv4 interfaces |
+| `:1180` | All available interfaces, accepting IPv4 and IPv6 on dual-stack systems |
+| `[::]:1180` | IPv6 wildcard, also accepting IPv4 on dual-stack systems |
+| `127.0.0.1:1180` / `[::1]:1180` | The respective IPv4 / IPv6 loopback address, reachable only from the local machine |
+
+If your deployment used `0.0.0.0:1180` to accept IPv6 connections, switch to `:1180` when upgrading.
+
 ### Default Ports
 
 - CUPS uses `631` for IPP and administration. With host networking in Docker, CUPS listens on port `631` of the host. [Issue #107](https://github.com/hanxi/cups-web/issues/107)
@@ -634,6 +647,8 @@ The default Compose configuration uses host networking. [Issue #107](https://git
   ```dotenv
   LISTEN_ADDR=:YOUR_WEB_PORT
   ```
+
+  To listen only on IPv4, set `LISTEN_ADDR=0.0.0.0:1180`. See [Web Listen Address](#web-listen-address).
 
 - **CUPS**. Edit the listener in `./.etc/cupsd.conf` and restart the container if you must change port `631`. IPP and AirPrint clients commonly expect `631`.
 - **Bridge networking**. For deployments without printer discovery or AirPrint multicast, remove `network_mode: host` and `LISTEN_ADDR` and publish ports with `ports: ["YOUR_CUPS_PORT:631", "YOUR_WEB_PORT:8080"]`. For SMB printing with only the web port published, see [Add a Windows shared printer](docs/en/windows-shared-printer.md).

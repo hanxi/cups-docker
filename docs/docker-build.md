@@ -72,7 +72,7 @@ Eclipse Temurin 对 "Linux ARM 32-bit Hard-Float" 仅 JDK 8/11 有二进制，JD
 | 配置 | 为什么 |
 | --- | --- |
 | `network_mode: host` + `hostname: CUPS` | issue #107：mDNS/DNS-SD 依赖局域网组播（5353/udp），桥接模式下组播出不去也进不来——容器发现不了局域网网络打印机（`dnssd://…._ipp._tcp.local`），手机也搜不到 AirPrint。host 网络下容器内自启的 avahi 直接在局域网工作。代价：无端口映射、宿主自装 avahi 会抢 5353 |
-| `LISTEN_ADDR=:1180` | host 网络无端口映射，让 Web 直接监听宿主 1180，老用户书签 / 反代不用改（`cmd/server/main.go` 原生支持该环境变量） |
+| `LISTEN_ADDR=:1180` | Web 直接监听宿主机端口 1180。仅监听 IPv4 时，设置 `LISTEN_ADDR=0.0.0.0:1180`。 [Web 监听地址](../README.md#web-监听地址) |
 | `user: root` | 要跑 cupsd / lpadmin / dpkg，还要往系统路径写驱动文件 |
 | `security_opt: [apparmor:unconfined]` | issue #91：PVE LXC 等环境下 `apparmor="DENIED" … comm="jobs.cgi"` 会导致打印失败；合并单容器后它同时也保护 LibreOffice / OFD 转换子进程 |
 | `./.etc:/etc/cups`、`./.data:/data`、`./.uploads:/uploads` | CUPS 配置 / 数据库 / 上传文件持久化 |

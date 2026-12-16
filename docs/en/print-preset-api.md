@@ -97,6 +97,8 @@ The server pairs the saved input tray and driver options with the saved printer 
 | `watermarkText`, `allowFontFallback` | `watermark_text`, `allow_font_fallback` |
 | `numberUp`, `numberUpLayout`, `pageBorder` | `number_up`, `number_up_layout`, `page_border` |
 
+Orientation defaults to `auto`. Single-photo pages follow each photo's dimensions after rotation, and multi-photo pages use a portrait grid. Set `orientation=portrait` or `orientation=landscape` to override the preset.
+
 ## Responses and troubleshooting
 
 Successful submissions return the usual print response with `ok`, `jobId`, `pages`, `sides`, `isDuplex`, `isColor`, and `copies`. When print history is enabled, it stores the settings used for the job.

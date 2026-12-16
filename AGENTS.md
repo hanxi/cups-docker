@@ -269,7 +269,7 @@ cups-web/
 | `duplex` | `"true"` / `"false"` | 兼容旧客户端：缺少 `sides` 时，true 为长边双面 |
 | `color` | `"true"` / `"false"` | 彩色 |
 | `copies` | int | 份数 |
-| `orientation` | `portrait` / `landscape` | 方向 |
+| `orientation` | `auto` / `portrait` / `landscape` | 方向。默认 `auto`，省略 IPP 的 `orientation-requested` |
 | `paper_size` | `A4` / `A3` / `5inch`…`10inch` | 纸张尺寸 |
 | `driver_options` | JSON string | `pageSize` / `mediaType` / `quality`，从 `/api/printer-options` 选取，服务端校验并保存快照；覆盖对应传统参数 |
 | `paper_type` | `plain` / `photo` / … / `auto` | 纸张类型 |
@@ -474,6 +474,8 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 - `/api/print` 保留单文件 `file`，支持照片数组 `files`（1–100 张，禁止混用），复用 `rotations` / `per_page` / `invert` / `compress_images`。预览 PDF 不代替原图上传。
 - `print_jobs.photo_layout_json` 保存有序原图及排版快照，`rendered_path` 保存应用提交的 PDF。照片重打从原图生成并复制独立资产，清理一条历史不能损坏其他历史。定时打印历史另存原图，任务源文件仍由任务管理。
 - 照片的自定义纸张以短边在前为方向基准，再应用 `orientation`；转换、预览、重打和定时执行共用这一约定。
+- `orientation=auto` 时，每页一张的照片按旋转后的尺寸排版，横图用横页，竖图和方图用竖页；每页多张使用纵向网格。多图作为一个 PDF 作业提交。
+- `/api/convert` 省略 `orientation` 时采用纵向。标准打印和重打会在生成照片或文本 PDF 时应用手动方向，其他文档在显式选择横向或纵向时通过 IPP 强制方向。
 - 原图下载沿用 `/api/print-records/{id}/file?source=<索引>`，提交 PDF 用 `?variant=rendered`，均限本人或管理员，并通过 `os.OpenInRoot` 限制路径。历史到期/手动清理须覆盖全部关联资产，保护 `scheduled/` 共享文件。
 
 ## 🧹 维护任务

@@ -27,7 +27,7 @@ type PrintJobOptions struct {
 	IsDuplex     bool   // legacy fallback: true = long-edge, false = one-sided
 	IsColor      bool   // true = color, false = monochrome
 	Copies       int    // number of copies, 0 or 1 means 1
-	Orientation  string // "portrait" | "landscape"
+	Orientation  string // "auto" | "portrait" | "landscape"
 	PaperSize    string // "A4" | "A3" | "5inch" | "6inch" | "7inch" | "8inch" | "10inch"
 	PaperType    string // "plain" | "photo" | "glossy" | "matte" | "envelope" | "cardstock" | "labels" | "auto"
 	PrintScaling string // "auto" | "auto-fit" | "fit" | "fill" | "none"
@@ -35,6 +35,8 @@ type PrintJobOptions struct {
 	PageRange    string // e.g. "1-5 8 10-12"
 	PageSet      string // "all" | "odd" | "even" – CUPS page-set filter (typical use: manual duplex)
 	Mirror       bool   // mirror / horizontal flip
+
+	ForcePortrait bool // honor an explicit portrait override
 
 	// N-up (multiple document pages per physical sheet), handled natively by the
 	// CUPS pdftopdf filter (Issue #78).
@@ -101,11 +103,12 @@ func SendPrintJob(printerURI string, r io.Reader, mime string, username string, 
 		req.Job.Add(goipp.MakeAttribute("multiple-document-handling", goipp.TagKeyword, goipp.String("separate-documents-collated-copies")))
 	}
 
-	// Orientation – only override when landscape; portrait is the CUPS default
-	// and explicitly sending orientation-requested=3 may cause pdftopdf to
-	// re-process the document, leading to an inflated page count in CUPS.
+	// Issue #20: sending portrait by default can inflate page counts in pdftopdf.
+	// Only send it when the caller is honoring a manual override.
 	if opts.Orientation == "landscape" {
 		req.Job.Add(goipp.MakeAttribute("orientation-requested", goipp.TagEnum, goipp.Integer(4)))
+	} else if opts.Orientation == "portrait" && opts.ForcePortrait {
+		req.Job.Add(goipp.MakeAttribute("orientation-requested", goipp.TagEnum, goipp.Integer(3)))
 	}
 
 	// Paper size (media)

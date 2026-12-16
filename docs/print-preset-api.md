@@ -97,6 +97,8 @@ curl --fail-with-body -H "Authorization: Bearer $CUPS_WEB_API_KEY" \
 | `watermarkText`、`allowFontFallback` | `watermark_text`、`allow_font_fallback` |
 | `numberUp`、`numberUpLayout`、`pageBorder` | `number_up`、`number_up_layout`、`page_border` |
 
+方向默认是 `auto`。每页一张照片时，页面方向跟随旋转后的照片尺寸；每页多张时使用纵向网格。用 `orientation=portrait` 或 `orientation=landscape` 可覆盖预置的方向。
+
 ## 响应与排查
 
 成功仍返回普通打印响应，包含 `ok`、`jobId`、`pages`、`sides`、`isDuplex`、`isColor` 和 `copies`。启用打印历史时，记录本次实际使用的打印参数。

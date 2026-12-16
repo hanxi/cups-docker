@@ -11,7 +11,7 @@
       <!-- 自定义缩放只作用于画布本身，翻页控件留在外层不跟着缩小 -->
       <div class="relative w-full h-full flex items-center justify-center transition-transform duration-200" :style="contentScaleStyle">
         <canvas v-show="!fallbackMode" ref="canvas" class="max-w-full max-h-full" />
-        <img v-if="fallbackMode && fallbackImgUrl" ref="fallbackImg" :src="fallbackImgUrl" :alt="t('accessibility.preview')" class="max-w-full max-h-full" @load="drawWatermark" />
+        <img v-if="fallbackMode && fallbackImgUrl" ref="fallbackImg" :src="fallbackImgUrl" :alt="t('accessibility.preview')" class="max-w-full max-h-full" @load="onFallbackImageLoad" />
         <canvas ref="watermarkCanvas" class="absolute top-0 left-0 pointer-events-none" />
       </div>
       <div v-if="totalPages > 1 && !loading && !error" class="absolute bottom-2 left-1/2 -translate-x-1/2 flex flex-nowrap items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1 bg-black/40 rounded-full w-max max-w-[90%] whitespace-nowrap" style="backdrop-filter: blur(4px)">
@@ -54,7 +54,7 @@ const contentScaleStyle = computed(() =>
 const superSample = computed(() => Math.min(3, Math.max(1, Math.ceil(props.contentScale))))
 
 // 预览失败时通知父组件，便于在外层展示"不影响打印"的提示
-const emit = defineEmits(['preview-failed'])
+const emit = defineEmits(['preview-failed', 'page-size'])
 
 const canvas = ref(null)
 const watermarkCanvas = ref(null)
@@ -65,6 +65,7 @@ const currentPage = ref(1)
 const totalPages = ref(0)
 let pdfDoc = null
 let renderTask = null
+let pageRenderID = 0
 let resizeObserver = null
 let lastWidth = 0
 let lastHeight = 0
@@ -198,9 +199,17 @@ function drawWatermark() {
   ctx.restore()
 }
 
+async function onFallbackImageLoad({ target }) {
+  emit('page-size', { width: target.naturalWidth, height: target.naturalHeight })
+  await nextTick()
+  drawWatermark()
+}
+
 async function renderPage(pageNum) {
   if (!pdfDoc || !canvas.value) return
 
+  const renderID = ++pageRenderID
+  const token = requestToken
   try {
     if (renderTask) {
       renderTask.cancel()
@@ -208,6 +217,12 @@ async function renderPage(pageNum) {
     }
 
     const page = await pdfDoc.getPage(pageNum)
+    if (renderID !== pageRenderID || token !== requestToken) return
+
+    const viewport = page.getViewport({ scale: 1 })
+    emit('page-size', { width: viewport.width, height: viewport.height })
+    await nextTick()
+    if (renderID !== pageRenderID || token !== requestToken || !canvas.value) return
 
     const containerEl = container.value
     if (!containerEl) return
@@ -220,7 +235,6 @@ async function renderPage(pageNum) {
 
     const dpr = window.devicePixelRatio || 1
 
-    const viewport = page.getViewport({ scale: 1 })
     const scaleX = containerWidth / viewport.width
     const scaleY = containerHeight / viewport.height
     // Match the displayed paper even for small photo formats. Capping the
@@ -244,10 +258,11 @@ async function renderPage(pageNum) {
     })
 
     await renderTask.promise
+    if (renderID !== pageRenderID || token !== requestToken) return
     renderTask = null
     drawWatermark()
   } catch (e) {
-    if (e?.name === 'RenderingCancelledException') return
+    if (e?.name === 'RenderingCancelledException' || renderID !== pageRenderID || token !== requestToken) return
     throw e
   }
 }
@@ -355,7 +370,7 @@ watch(() => props.src, () => {
 // 页码范围变化时跳到对应起始页（issue #131）。仅在 PDF 已加载且不在加载/出错态时生效，
 // 避免和 renderPdf 的初始页设置抢写 currentPage。
 watch(() => props.startPage, (n) => {
-  if (!pdfDoc || loading.value || error.value) return
+  if ((!pdfDoc && !fallbackMode.value) || loading.value || error.value) return
   const target = clampPage(n, totalPages.value)
   if (target !== currentPage.value) goToPage(target)
 })

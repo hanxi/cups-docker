@@ -256,6 +256,7 @@
           :image-compression-disabled="converting || printing || batchPrinting"
           v-model:duplex="duplex"
           v-model:copies="copies"
+          v-model:orientation="orientation"
           v-model:paperSize="paperSize"
           v-model:paperType="paperType"
           v-model:mediaSource="mediaSource"
@@ -310,8 +311,8 @@
             :start-page="previewStartPage"
             :text-preview="previewText"
             :paper-size-label="paperSizeLabel"
-            v-model:orientation="orientation"
-            :orientation-label="orientationLabel"
+            :orientation="orientation"
+            :images-per-page="isMultiImage ? imagesPerPage : 1"
             :paper-dim-text="paperDimText"
             :paper-preview-style="paperPreviewStyle"
             :watermark-text="watermarkText"
@@ -468,7 +469,7 @@ const invert = ref(false)
 const compressImages = ref(false)
 let imageConversionVersion = 0
 const duplex = ref('one-sided')
-const orientation = ref('portrait')
+const orientation = ref(DEFAULT_PRINT_SETTINGS.orientation)
 const copies = ref(1)
 const driverOptions = ref({})
 const paperSize = ref('A4')
@@ -481,14 +482,13 @@ const printScaling = ref('auto')
 const scalePercent = ref(100)
 const pageRange = ref('')
 // 预览起始页：取页码范围里的第一个数字（如 "3"→3、"5-10"→5、"1 3 5-7"→1），
-// 让预览随用户填的页码范围跳到对应起始页（issue #131）。空值或非法回退到第 1 页。
+// 空值由预览组件回退到第 1 页，显式输入 1 仍可触发跳转（issue #131）。
 const previewStartPage = computed(() => {
   const s = String(pageRange.value || '').trim()
-  if (!s) return 1
   const m = /^(\d+)/.exec(s.split(/[\s,]+/)[0] || '')
-  if (!m) return 1
+  if (!m) return null
   const n = Number(m[1])
-  return Number.isFinite(n) && n > 0 ? n : 1
+  return Number.isFinite(n) && n > 0 ? n : null
 })
 const pageSet = ref('all')
 const mirror = ref(false)
@@ -709,10 +709,6 @@ const loadingPrinterInfo = ref(false)
 const printerInfoError = ref('')
 
 // ─── 选项列表（供 PrintOptions 内部的 paperSizeLabel 等计算使用） ──
-const orientationItems = computed(() => ([
-  { label: t('ui.portrait'), value: 'portrait' },
-  { label: t('ui.landscape'), value: 'landscape' }
-]))
 const paperSizeItems = computed(() => ([
   { label: 'A5 (148×210mm)', value: 'A5' },
   { label: 'A4 (210×297mm)', value: 'A4' },
@@ -741,34 +737,36 @@ const isTextKind = computed(() => selectedFile.value && (selectedFile.value.type
 const isInvertible = computed(() => isImageKind.value && !isColor.value)
 // 切换到非「图片+黑白」场景时重置反转，避免彩色时残留反色
 watch(isInvertible, (v) => { if (!v) invert.value = false })
-watch([compressImages, photoDateWatermark], () => {
-  imageConversionVersion++
+function invalidatePhotoPreview() {
   if (!isImageKind.value) return
+  imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
   gsApplied.value = false
   // HEIC 解码未完成时保留加载提示，等待原有解码流程更新预览。
-  const previewFile = isMultiImage.value
-    ? selectedImages.value.find(f => !isHeicImage(f))
-    : (isHeicImage(selectedFile.value) ? null : selectedFile.value)
-  if (!previewFile) return
+  const url = isMultiImage.value
+    ? imageThumbnails.value.find(Boolean)
+    : (!isHeicImage(selectedFile.value) && URL.createObjectURL(selectedFile.value))
+  if (!url) return
   clearPreviewUrl()
-  previewUrl.value = URL.createObjectURL(previewFile)
+  previewUrl.value = url
   previewType.value = 'image'
-}, { flush: 'sync' })
+}
+watch([compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
 // Only fill changes the photo layout; the other modes share the existing fit PDF.
 watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, () => printScaling.value === 'fill'], () => {
-  if (printMode.value !== 'standard' || (!isImageKind.value && !isTextKind.value)) return
+  if (printMode.value !== 'standard') return
+  if (isImageKind.value) {
+    invalidatePhotoPreview()
+    return
+  }
+  if (!isTextKind.value) return
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
   gsApplied.value = false
   clearPreviewUrl()
-  if (isTextKind.value) { previewType.value = 'text'; return }
-  const file = isMultiImage.value ? selectedImages.value.find(f => !isHeicImage(f)) : selectedFile.value
-  if (!file || isHeicImage(file)) return
-  previewUrl.value = URL.createObjectURL(file)
-  previewType.value = 'image'
+  previewType.value = 'text'
 }, { flush: 'sync' })
 const canPrint = computed(() => {
   if (initializing.value || !printer.value) return false
@@ -810,11 +808,6 @@ const canConvert = computed(() => {
 const paperSizeLabel = computed(() => {
   const item = paperSizeItems.value.find(i => i.value === paperSize.value)
   return printerChoiceLabel(driverOptions.value.pageSize) || item?.label || paperSize.value
-})
-
-const orientationLabel = computed(() => {
-  const item = orientationItems.value.find(i => i.value === orientation.value)
-  return item?.label || (orientation.value === 'portrait' ? t('ui.portrait') : t('ui.landscape'))
 })
 
 const previewPaperDimensions = computed(() => {
@@ -982,21 +975,17 @@ async function heicBlobToJpegBlob(file) {
 // 多图合一逐图旋转（issue #87）：左旋/右旋 90°，归一化到 0/90/180/270。
 // 旋转后旧的合并 PDF 失效，清掉 pdfBlob 强制重新转换，避免打印到未旋转的旧 PDF。
 function rotateImage(idx, delta) {
-  imageConversionVersion++
   const cur = imageRotations.value[idx] || 0
   let next = (cur + delta) % 360
   if (next < 0) next += 360
   imageRotations.value[idx] = next
-  pdfBlob.value = null
-  converted.value = false
+  invalidatePhotoPreview()
 }
 
 // 切换每页张数(issue #37):使上一次的 PDF 失效,让用户再点"合并"重新预览。
 function setImagesPerPage(n) {
-  imageConversionVersion++
   imagesPerPage.value = n
-  pdfBlob.value = null
-  converted.value = false
+  invalidatePhotoPreview()
 }
 
 function processMultipleImages(files) {
@@ -1055,7 +1044,6 @@ function processMultipleImages(files) {
 }
 
 function removeImage(idx) {
-  imageConversionVersion++
   URL.revokeObjectURL(imageThumbnails.value[idx])
   selectedImages.value.splice(idx, 1)
   imageThumbnails.value.splice(idx, 1)
@@ -1072,11 +1060,7 @@ function removeImage(idx) {
     clearFile()
   } else {
     fileDisplayName.value = { key: 'ui.images', params: { p0: selectedImages.value.length } }
-    // 释放独立预览（例如转换后的 PDF），缩略图共用地址由 clearPreviewUrl 保留。
-    clearPreviewUrl()
-    previewUrl.value = imageThumbnails.value[0]
-    converted.value = false
-    pdfBlob.value = null
+    invalidatePhotoPreview()
   }
 }
 
@@ -1355,7 +1339,8 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const photos = isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
-  const actualFile = pdfBlob.value || selectedFile.value
+  const convertedFile = isTextKind.value ? null : pdfBlob.value
+  const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()
   if (photos.length > 0) {
@@ -1363,7 +1348,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
     form.append('invert', String(invert.value))
     form.append('compress_images', String(compressImages.value))
   } else {
-    form.append('file', actualFile, pdfBlob.value ? (downloadName.value || 'document.pdf') : selectedFile.value.name)
+    form.append('file', actualFile, convertedFile ? (downloadName.value || 'document.pdf') : selectedFile.value.name)
   }
   if (forceAllowFallback || allowFontFallback.value) {
     form.append('allow_font_fallback', 'true')

@@ -8,14 +8,13 @@ import { i18n, setLanguage } from './i18n.js'
 
 const cases = [
   ['views/LoginView.vue', 'BACKEND_MESSAGES'],
-  ['views/PrintView.vue', 'printModeItems', 'orientationItems', 'paperSizeItems'],
+  ['views/PrintView.vue', 'printModeItems', 'paperSizeItems'],
   ['views/ScheduledView.vue', 'modeItems', 'endModeItems', 'scheduleTypeItems', 'weekdayItems', 'paperSizeItems', 'orientationItems', 'duplexItems', 'colorItems', 'paperTypeItems', 'scalingItems'],
   ['views/ScanView.vue', 'modeItems', 'formatItems', 'resolutionSelectItems', 'sourceItems'],
   ['views/ApiKeysView.vue', 'expiryOptions'],
   ['views/AdminView.vue', 'roleItems', 'userColumns', 'printColumns'],
   ['views/DriversView.vue', 'detectColumns', 'driverColumns'],
-  ['components/print/PrintOptions.vue', 'colorItems', 'duplexItems', 'paperSizeItems', 'paperTypeItems', 'scalingItems', 'pageSetItems', 'numberUpItems', 'numberUpLayoutItems', 'mediaSourceItems'],
-  ['components/print/PrintPreview.vue', 'orientationItems']
+  ['components/print/PrintOptions.vue', 'colorItems', 'duplexItems', 'paperSizeItems', 'paperTypeItems', 'orientationItems', 'scalingItems', 'pageSetItems', 'numberUpItems', 'numberUpLayoutItems', 'mediaSourceItems']
 ]
 
 for (const [file, ...bindings] of cases) test(`${file}: options and headers react without resetting form state`, async () => {

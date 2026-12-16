@@ -209,7 +209,7 @@ func TestPrintByPresetName(t *testing.T) {
 func TestPrintPresetPhotoAndPageOptions(t *testing.T) {
 	var settings map[string]any
 	decoder := json.NewDecoder(strings.NewReader(`{
-		"printScaling":"custom","scalePercent":125,"watermarkText":"Proof","mirror":true,
+		"printScaling":"custom","scalePercent":125,"orientation":"auto","watermarkText":"Proof","mirror":true,
 		"invert":true,"compressImages":true,"photoDateWatermark":true,"allowFontFallback":true,
 		"numberUp":4,"numberUpLayout":"rltb","pageBorder":"single","pageSet":"even-reverse"
 	}`))
@@ -220,7 +220,7 @@ func TestPrintPresetPhotoAndPageOptions(t *testing.T) {
 	form := url.Values{"watermark_text": {""}, "mirror": {"false"}, "page_set": {"all"}}
 	mergePrintPresetOptions(form, settings)
 	for key, want := range map[string]string{
-		"print_scaling": "125", "watermark_text": "", "mirror": "false", "page_set": "all",
+		"print_scaling": "125", "orientation": "auto", "watermark_text": "", "mirror": "false", "page_set": "all",
 		"invert": "true", "compress_images": "true", "photo_date_watermark": "true", "allow_font_fallback": "true",
 		"number_up": "4", "number_up_layout": "rltb", "page_border": "single",
 	} {

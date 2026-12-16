@@ -284,6 +284,13 @@ type imagePDFOptions struct {
 	PrintScaling       string
 }
 
+func rotatedPhotoDimensions(cfg image.Config, rotation int) (int, int) {
+	if rotation == 90 || rotation == 270 {
+		return cfg.Height, cfg.Width
+	}
+	return cfg.Width, cfg.Height
+}
+
 // drawPDFImage shares the same photo layout for a whole page and a grid cell.
 // fill enlarges without stretching, then clips at the content area's edges.
 // Other scaling modes retain the existing fit layout before CUPS processing.
@@ -296,15 +303,13 @@ func drawPDFImage(pdf *gofpdf.Fpdf, path string, cfg image.Config, x, y, width, 
 	if len(rotations) > 0 {
 		rotation = rotations[0]
 	}
-	if rotation == 90 || rotation == 270 {
-		cfg.Width, cfg.Height = cfg.Height, cfg.Width
-	}
-	scale := math.Min(width/float64(cfg.Width), height/float64(cfg.Height))
+	photoW, photoH := rotatedPhotoDimensions(cfg, rotation)
+	scale := math.Min(width/float64(photoW), height/float64(photoH))
 	if scaling == "fill" {
-		scale = math.Max(width/float64(cfg.Width), height/float64(cfg.Height))
+		scale = math.Max(width/float64(photoW), height/float64(photoH))
 		pdf.ClipRect(x, y, width, height, false)
 	}
-	w, h := float64(cfg.Width)*scale, float64(cfg.Height)*scale
+	w, h := float64(photoW)*scale, float64(photoH)*scale
 	// fill can place a wide photo left of the page. Without this flag gofpdf
 	// treats a negative x as the current cursor position, breaking centering.
 	opts := gofpdf.ImageOptions{ReadDpi: true, AllowNegativePosition: true}
@@ -473,6 +478,7 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 		date, path string
 		cfg        image.Config
 		rotation   int
+		landscape  bool
 	}
 	saved := make([]savedImage, 0, len(paths))
 	for idx, path := range paths {
@@ -483,6 +489,11 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 			cleanup()
 			return "", nil, err
 		}
+		rotation := 0
+		if idx < len(rotations) {
+			rotation = ((rotations[idx] % 360) + 360) % 360
+		}
+		photoW, photoH := rotatedPhotoDimensions(cfg, rotation)
 		if compress {
 			finalPath, cfg, err = compressImageIfNeeded(finalPath, tmpDir)
 			if err != nil {
@@ -490,11 +501,7 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 				return "", nil, err
 			}
 		}
-		rotation := 0
-		if idx < len(rotations) {
-			rotation = ((rotations[idx] % 360) + 360) % 360
-		}
-		saved = append(saved, savedImage{path: finalPath, cfg: cfg, date: date, rotation: rotation})
+		saved = append(saved, savedImage{path: finalPath, cfg: cfg, date: date, rotation: rotation, landscape: photoW > photoH})
 	}
 
 	// 构造 PDF
@@ -503,6 +510,7 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 		marginMM = 0
 	}
 	pdf := newPhotoPDF(orientation, paperSize)
+	baseW, baseH := pdf.GetPageSize()
 	if layout.PrintScaling == "fill" {
 		pdf.SetKeywords(photoFillLayoutKeyword, false)
 	}
@@ -522,7 +530,11 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 	for i, img := range saved {
 		slot := i % slotsPerPage
 		if slot == 0 {
-			pdf.AddPage()
+			if orientation == "auto" && slotsPerPage == 1 && img.landscape {
+				pdf.AddPageFormat("L", gofpdf.SizeType{Wd: baseW, Ht: baseH})
+			} else {
+				pdf.AddPage()
+			}
 		}
 		pageW, pageH := pdf.GetPageSize()
 		maxW := pageW - 2*marginMM

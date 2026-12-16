@@ -69,10 +69,14 @@ func photoPrintScaling(path, scaling, mime, orientation, paperSize string) (effe
 		}
 		box := photoPageAttribute(page, "MediaBox")
 		crop := photoPageAttribute(page, "CropBox")
+		pageW, pageH := width, height
+		if orientation == "auto" && matchesPhotoPageBox(box, height, width) {
+			pageW, pageH = height, width
+		}
 		// Our photo PDFs use an unrotated page at the origin.
 		// If another tool changes that geometry, leave scaling to CUPS.
-		if !matchesPhotoPageBox(box, width, height) ||
-			(!crop.IsNull() && !matchesPhotoPageBox(crop, width, height)) ||
+		if !matchesPhotoPageBox(box, pageW, pageH) ||
+			(!crop.IsNull() && !matchesPhotoPageBox(crop, pageW, pageH)) ||
 			photoPageAttribute(page, "Rotate").Float64() != 0 ||
 			(!page.Key("UserUnit").IsNull() && page.Key("UserUnit").Float64() != 1) {
 			return

@@ -133,7 +133,7 @@ func mergePrintPresetOptions(form url.Values, settings map[string]any) {
 		scaling = strconv.Itoa(presetInteger(settings, "scalePercent", 100, minScalePercent, maxScalePercent))
 	}
 	fill("print_scaling", scaling)
-	fill("orientation", presetOption(settings, "orientation", "portrait", "landscape"))
+	fill("orientation", presetOption(settings, "orientation", "auto", "portrait", "landscape"))
 	fill("copies", strconv.Itoa(presetInteger(settings, "copies", 1, 1, 99)))
 	fill("page_set", presetOption(settings, "pageSet", "all", "odd", "even", "even-reverse"))
 	watermark, _ := settings["watermarkText"].(string)

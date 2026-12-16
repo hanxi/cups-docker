@@ -12,7 +12,7 @@ export const DEFAULT_PRINT_SETTINGS = Object.freeze({
   invert: false,
   compressImages: false,
   duplex: 'one-sided',
-  orientation: 'portrait',
+  orientation: 'auto',
   copies: 1,
   paperSize: 'A4',
   paperType: 'plain',
@@ -39,7 +39,7 @@ const validators = {
   invert: isBool,
   compressImages: isBool,
   duplex: oneOf(['one-sided', 'two-sided-long-edge', 'two-sided-short-edge']),
-  orientation: oneOf(['portrait', 'landscape']),
+  orientation: oneOf(['auto', 'portrait', 'landscape']),
   copies: intIn(1, 99),
   // 驱动纸张以 custom:<宽>x<高> 表示，与 PrinterMediaOptions 的约定一致。
   paperSize: value => LEGACY_PAPER_SIZES.includes(value) || (typeof value === 'string' && /^custom:\d+(\.\d+)?x\d+(\.\d+)?$/.test(value)),

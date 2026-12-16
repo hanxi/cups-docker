@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -104,9 +105,14 @@ func assertPhotoPDFLayout(t *testing.T, data []byte, pageHeight float64, images,
 
 func photoUploadRequest(t *testing.T, uri, field string, data []byte, count int, fields map[string]string) *http.Request {
 	t.Helper()
+	return photoUploadRequestWithImages(t, uri, field, slices.Repeat([][]byte{data}, count), fields)
+}
+
+func photoUploadRequestWithImages(t *testing.T, uri, field string, images [][]byte, fields map[string]string) *http.Request {
+	t.Helper()
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
-	for i := 0; i < count; i++ {
+	for _, data := range images {
 		part, err := w.CreateFormFile(field, "photo.png")
 		if err != nil {
 			t.Fatal(err)

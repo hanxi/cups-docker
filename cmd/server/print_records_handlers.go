@@ -368,6 +368,13 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(record.PhotoLayout.Sources) > 0 {
+		if req.Orientation == "" {
+			req.Orientation = record.Orientation
+			if req.Orientation == "" {
+				// Older photo records used portrait when no direction was saved.
+				req.Orientation = "portrait"
+			}
+		}
 		reprintPhotos(w, r, record, req)
 		return
 	}
@@ -615,7 +622,8 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 		IsDuplex:      req.Duplex,
 		IsColor:       req.Color,
 		Copies:        req.Copies,
-		Orientation:   req.Orientation,
+		Orientation:   printJobOrientation(req.Orientation, kind),
+		ForcePortrait: true,
 		PaperSize:     req.PaperSize,
 		PaperType:     req.PaperType,
 		MediaSource:   req.MediaSource,

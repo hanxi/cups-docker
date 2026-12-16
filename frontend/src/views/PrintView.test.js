@@ -44,6 +44,12 @@ test('single, combined and batch photos submit originals even when a PDF preview
     const scope = effectScope()
     const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
     try {
+      if (mode === 'single') {
+        assert.equal(state.previewStartPage.value, null)
+        state.pageRange.value = '1'
+        assert.equal(state.previewStartPage.value, 1)
+        state.pageRange.value = ''
+      }
       const original = new File([new Uint8Array([255, 216, 255, 225, 4, 5, 6])], 'original.jpg', { type: mode.endsWith('no-mime') ? '' : 'image/jpeg' })
       state.printer.value = 'http://localhost:631/printers/photo'
       state.selectedFile.value = original

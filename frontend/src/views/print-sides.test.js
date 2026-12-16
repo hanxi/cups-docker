@@ -6,6 +6,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import * as vue from 'vue'
 import { i18n } from '../i18n.js'
 import * as format from '../utils/format.js'
+import { isPhotoFile } from '../utils/photo-upload.js'
 
 function componentAt(path, globals = {}) {
   const { descriptor } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -23,7 +24,7 @@ function componentAt(path, globals = {}) {
 
 test('reprint dialog restores and submits each binding and falls back for old records', () => {
   const events = []
-  const component = componentAt('../components/print/PrintRecordList.vue')
+  const component = componentAt('../components/print/PrintRecordList.vue', { isPhotoFile })
   const scope = vue.effectScope()
   const state = scope.run(() => component.setup({ printers: [], currentPrinter: '' }, {
     expose() {}, emit: (...args) => events.push(args)
@@ -40,6 +41,17 @@ test('reprint dialog restores and submits each binding and falls back for old re
     for (const isDuplex of [false, true]) {
       state.openReprintDialog({ isDuplex })
       assert.equal(state.reprintForm.value.duplex, isDuplex ? 'two-sided-long-edge' : 'one-sided')
+    }
+    for (const [record, orientation] of [
+      [{ filename: 'legacy.jpg' }, 'portrait'],
+      [{ filename: 'legacy.pdf', orientation: '', photoSources: [{ filename: 'source.jpg' }] }, 'portrait'],
+      [{ filename: 'legacy.pdf', orientation: '' }, 'auto'],
+      [{ filename: 'mixed.pdf', orientation: 'auto', photoSources: [{ filename: 'source.jpg' }] }, 'auto']
+    ]) {
+      state.openReprintDialog(record)
+      assert.equal(state.reprintForm.value.orientation, orientation)
+      state.submitReprint()
+      assert.equal(events.at(-1)[1].orientation, orientation)
     }
   } finally { scope.stop() }
 })

@@ -92,6 +92,7 @@
               v-model:isColor="reprintForm.isColor"
               v-model:duplex="reprintForm.duplex"
               v-model:copies="reprintForm.copies"
+              v-model:orientation="reprintForm.orientation"
               v-model:paperSize="reprintForm.paperSize"
               v-model:paperType="reprintForm.paperType"
               v-model:mediaSource="reprintForm.mediaSource"
@@ -127,6 +128,7 @@
 import { useI18n } from 'vue-i18n'
 import { ref, computed, watch } from 'vue'
 import { formatTime, formatPrinterName, printerLabel, printerDescription, statusColor, statusText } from '../../utils/format'
+import { isPhotoFile } from '../../utils/photo-upload'
 import PrintOptions from './PrintOptions.vue'
 
 const { t } = useI18n()
@@ -153,7 +155,7 @@ const reprintRecord = ref(null)
 function defaultReprintForm() {
   return {
     printer: '',
-    orientation: 'portrait',
+    orientation: 'auto',
     isColor: true,
     duplex: 'one-sided',
     copies: 1,
@@ -207,10 +209,11 @@ function toggleRecord(id) {
 function openReprintDialog(rec) {
   reprintRecord.value = rec
   const def = defaultReprintForm()
+  const isPhoto = rec.photoSources?.length > 0 || isPhotoFile({ name: rec.filename })
   // 用记录里持久化的完整参数精确预填第一次的设置；老记录缺字段则回落默认值（Issue #68）。
   reprintForm.value = {
     printer: props.currentPrinter || rec.printerUri,
-    orientation: rec.orientation ?? def.orientation,
+    orientation: rec.orientation || (isPhoto ? 'portrait' : def.orientation),
     isColor: rec.isColor,
     duplex: rec.sides || (rec.isDuplex ? 'two-sided-long-edge' : 'one-sided'),
     copies: rec.copies ?? def.copies,

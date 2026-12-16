@@ -3,24 +3,10 @@
     <template #header>
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2 font-semibold">
-          <UIcon name="i-lucide-eye" class="w-5 h-5" /> {{ t('ui.preview') }} <!-- 纵向/横向快捷切换（取代移动端冗余尺寸文本） -->
-          <div class="flex rounded-md border border-muted overflow-hidden ml-1">
-            <button
-              v-for="item in orientationItems"
-              :key="item.value"
-              type="button"
-              :title="item.label"
-              class="flex items-center gap-1 py-1 px-2 cursor-pointer text-xs transition"
-              :class="orientation === item.value ? 'bg-primary text-white font-medium' : 'hover:bg-elevated'"
-              @click="$emit('update:orientation', item.value)"
-            >
-              <UIcon :name="item.icon" class="w-3.5 h-3.5 shrink-0" />
-              <span>{{ item.label }}</span>
-            </button>
-          </div>
+          <UIcon name="i-lucide-eye" class="w-5 h-5" /> {{ t('ui.preview') }}
         </div>
         <span class="text-xs sm:text-sm text-muted truncate">
-          {{ paperSizeLabel }}<span class="hidden sm:inline"> · {{ paperDimText }}</span><span v-if="contentScale !== 1"> · {{ Math.round(contentScale * 100) }}%</span>
+          {{ paperSizeLabel }}<span v-if="paperDimText && !followsPage" class="hidden sm:inline"> · {{ paperDimText }}</span><span v-if="contentScale !== 1"> · {{ Math.round(contentScale * 100) }}%</span>
         </span>
       </div>
     </template>
@@ -36,10 +22,10 @@
       >
         <div v-if="previewType === 'image'" class="absolute inset-0 transition-transform duration-200" :style="contentScaleStyle">
           <div class="absolute overflow-hidden" :style="imageContentStyle">
-            <img :alt="t('accessibility.preview')" :src="previewUrl" class="w-full h-full" :style="{ objectFit: printScaling === 'fill' ? 'cover' : 'contain' }" />
+            <img :alt="t('accessibility.preview')" :src="previewUrl" class="w-full h-full" :style="{ objectFit: printScaling === 'fill' ? 'cover' : 'contain' }" @load="onImageLoad" />
           </div>
         </div>
-        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="contentScale" @preview-failed="onPreviewFailed" />
+        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="contentScale" @page-size="setPageSize" @preview-failed="onPreviewFailed" />
         <div
           v-else-if="previewType === 'text'"
           class="p-3 text-[8px] leading-tight overflow-hidden h-full text-gray-700 dark:text-gray-300 whitespace-pre-wrap transition-transform duration-200"
@@ -60,7 +46,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import PdfCanvas from './PdfCanvas.vue'
 
 const { t } = useI18n()
@@ -73,8 +59,8 @@ const props = defineProps({
   startPage: { type: Number, default: 1 },
   textPreview: { type: String, default: '' },
   paperSizeLabel: { type: String, default: '' },
-  orientation: { type: String, default: 'portrait' },
-  orientationLabel: { type: String, default: '' },
+  orientation: { type: String, default: 'auto' },
+  imagesPerPage: { type: Number, default: 1 },
   paperDimText: { type: String, default: '' },
   paperPreviewStyle: { type: Object, default: () => ({}) },
   watermarkText: { type: String, default: '' },
@@ -100,7 +86,7 @@ const contentScaleStyle = computed(() =>
 )
 
 const imageContentStyle = computed(() => {
-  const [width, height] = String(props.paperPreviewStyle.aspectRatio || '').split('/').map(Number)
+  const [width, height] = paperDimensions.value
   if (props.borderless || !(width > 20 && height > 20)) return { inset: '0' }
   return {
     left: `${1000 / width}%`, right: `${1000 / width}%`,
@@ -108,33 +94,42 @@ const imageContentStyle = computed(() => {
   }
 })
 
-defineEmits(['update:orientation'])
-
-const orientationItems = computed(() => ([
-  { label: t('ui.portrait'), value: 'portrait', icon: 'i-lucide-rectangle-vertical' },
-  { label: t('ui.landscape'), value: 'landscape', icon: 'i-lucide-rectangle-horizontal' }
-]))
-
-const isMobile = ref(false)
-let mediaQuery = null
-function updateMobile(e) { isMobile.value = e.matches }
-
-// PDF 预览失败标记：在父组件传入新 previewUrl 时重置
+const pageSize = ref(null)
 const pdfPreviewFailed = ref(false)
-function onPreviewFailed() { pdfPreviewFailed.value = true }
-watch(() => props.previewUrl, () => { pdfPreviewFailed.value = false })
-onMounted(() => {
-  mediaQuery = window.matchMedia('(max-width: 639px)')
-  isMobile.value = mediaQuery.matches
-  mediaQuery.addEventListener('change', updateMobile)
-})
-onUnmounted(() => {
-  mediaQuery?.removeEventListener('change', updateMobile)
+watch([() => props.previewUrl, () => props.previewType], () => {
+  pageSize.value = null
+  pdfPreviewFailed.value = false
 })
 
-// paperPreviewStyle 已由父组件基于纸张真实比例生成（width: 100% + aspect-ratio）；
-// 直接透传，不再在组件内做任何尺寸修正，保证预览区宽度 === 容器宽度、高度按比例。
-const adjustedPreviewStyle = computed(() => props.paperPreviewStyle)
-// isMobile 状态仍保留以备将来使用
-void isMobile
+function setPageSize({ width, height }) {
+  if (pageSize.value?.width !== width || pageSize.value?.height !== height) {
+    pageSize.value = { width, height }
+  }
+}
+
+function onPreviewFailed() {
+  pdfPreviewFailed.value = true
+  pageSize.value = null
+}
+
+function onImageLoad({ target }) {
+  setPageSize({ width: target.naturalWidth, height: target.naturalHeight })
+}
+
+const followsPage = computed(() => props.orientation === 'auto' &&
+  (props.previewType === 'pdf' || (props.previewType === 'image' && props.imagesPerPage === 1)))
+const paperDimensions = computed(() => {
+  const [width, height] = String(props.paperPreviewStyle.aspectRatio || '').split('/').map(Number)
+  if (followsPage.value && props.previewType === 'image' && pageSize.value?.width > pageSize.value?.height) {
+    return [Math.max(width, height), Math.min(width, height)]
+  }
+  return [width, height]
+})
+const adjustedPreviewStyle = computed(() => {
+  const [width, height] = followsPage.value && props.previewType === 'pdf' && pageSize.value
+    ? [pageSize.value.width, pageSize.value.height]
+    : paperDimensions.value
+  if (!(width > 0 && height > 0)) return props.paperPreviewStyle
+  return { ...props.paperPreviewStyle, aspectRatio: `${width} / ${height}` }
+})
 </script>

@@ -269,7 +269,7 @@ Each `customDebs[]` item is an informational `CustomDebPackage` with `filename`,
 | `duplex` | `"true"` / `"false"` | Compatibility field. Without `sides`, true means long-edge duplex. |
 | `color` | `"true"` / `"false"` | Color output |
 | `copies` | int | Number of copies |
-| `orientation` | `portrait` / `landscape` | Orientation |
+| `orientation` | `auto` / `portrait` / `landscape` | Page orientation. Defaults to `auto`, which omits IPP `orientation-requested` |
 | `paper_size` | `A4` / `A3` / `5inch`…`10inch` | Paper size |
 | `driver_options` | JSON string | `pageSize`, `mediaType`, and `quality` from `/api/printer-options`. The server validates and stores a snapshot. These override the corresponding legacy parameters. |
 | `paper_type` | `plain` / `photo` / … / `auto` | Media type |
@@ -457,6 +457,8 @@ Numeric `print_scaling` uses `resolveCustomScaling` to scale PDF content using G
 - `/api/print` keeps the single `file` field and supports `files` for 1–100 photos. Use one field per request. Photo layout shares `rotations`, `per_page`, `invert`, and `compress_images`. Upload originals even when a preview PDF exists.
 - `print_jobs.photo_layout_json` stores ordered originals and a layout snapshot. `rendered_path` stores the submitted PDF. Photo reprints regenerate from originals and create independent copies, so clearing one record cannot break another. Scheduled print history separately stores originals, while the schedule owns its source files.
 - Custom photo sizes conventionally place the short side first, then apply `orientation`. Conversion, preview, reprinting, and scheduled execution share this convention.
+- With `orientation=auto`, single-photo pages follow each photo's dimensions after rotation. Wide photos use landscape pages, and tall and square photos use portrait pages. Multi-photo pages use a portrait grid. The photos are submitted as one PDF job.
+- When `orientation` is omitted, `/api/convert` uses portrait. Standard print and reprint requests apply a manual direction while generating photo or text PDFs. For other documents, explicitly selecting portrait or landscape requests that direction via IPP.
 - Download originals via `/api/print-records/{id}/file?source=<index>` and the submitted PDF with `?variant=rendered`. Both require ownership or administrator access and restrict paths with `os.OpenInRoot`. Retention and manual cleanup must cover every associated asset while preserving shared files under `scheduled/`.
 
 ## 🧹 Maintenance

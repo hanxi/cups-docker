@@ -165,6 +165,155 @@ func TestPhotoFillScalingFallback(t *testing.T) {
 	}
 }
 
+func TestAutoPhotoOrientation(t *testing.T) {
+	t.Setenv("CUPS_SOCKET_PATH", "")
+	s, user := scheduledTestStore(t)
+	previousStore, previousDir := appStore, uploadDir
+	appStore, uploadDir = s, t.TempDir()
+	t.Cleanup(func() { appStore, uploadDir = previousStore, previousDir })
+
+	readPhoto := func(width, height int) []byte {
+		t.Helper()
+		data, err := os.ReadFile(writeCompressionTestImage(t, width, height))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	wide := readPhoto(200, 100)
+	images := [][]byte{wide, readPhoto(100, 100), wide, readPhoto(100, 200)}
+	portrait, landscape := [2]float64{100, 150}, [2]float64{150, 100}
+	mixed := [][2]float64{landscape, portrait, portrait, landscape}
+	checkPages := func(t *testing.T, data []byte, want [][2]float64) {
+		t.Helper()
+		doc, err := rscpdf.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc.NumPage() != len(want) {
+			t.Fatalf("got %d pages, want %d", doc.NumPage(), len(want))
+		}
+		for i, size := range want {
+			box := photoPageAttribute(doc.Page(i+1).V, "MediaBox")
+			if !matchesPhotoPageBox(box, size[0]*72/25.4, size[1]*72/25.4) {
+				t.Errorf("page %d media box = %s, want %v mm", i+1, box, size)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, direction, perPage string
+		pages                    [][2]float64
+	}{
+		{name: "mixed", direction: "auto", pages: mixed},
+		{name: "grid", direction: "auto", perPage: "2", pages: [][2]float64{portrait, portrait}},
+		{name: "manual", direction: "landscape", pages: [][2]float64{landscape, landscape, landscape, landscape}},
+		{name: "omitted", pages: [][2]float64{portrait, portrait, portrait, portrait}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			form := map[string]string{"paper_size": "custom:150x100", "rotations": "0,0,90,270", "per_page": tc.perPage}
+			if tc.direction != "" {
+				form["orientation"] = tc.direction
+			}
+			res := httptest.NewRecorder()
+			convertHandler(res, photoUploadRequestWithImages(t, "/api/convert", "files", images, form))
+			if res.Code != http.StatusOK {
+				t.Fatalf("convert: %d %s", res.Code, res.Body.String())
+			}
+			checkPages(t, res.Body.Bytes(), tc.pages)
+		})
+	}
+
+	submissions := make(chan []byte, 2)
+	cups := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request goipp.Message
+		if err := request.Decode(r.Body); err != nil {
+			t.Error(err)
+			return
+		}
+		if request.Code != goipp.Code(goipp.OpPrintJob) {
+			t.Errorf("unexpected IPP operation %v", request.Code)
+			return
+		}
+		var scaling string
+		for _, attr := range request.Job {
+			switch attr.Name {
+			case "orientation-requested":
+				t.Error("auto orientation sent a job-wide orientation")
+			case "print-scaling":
+				scaling = attr.Values[0].V.String()
+			}
+		}
+		if scaling != "none" {
+			t.Errorf("IPP print-scaling = %q, want none for a completed fill layout", scaling)
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case submissions <- data:
+		default:
+			t.Error("unexpected extra IPP submission")
+		}
+		response := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, request.RequestID)
+		response.Job.Add(goipp.MakeAttribute("job-id", goipp.TagInteger, goipp.Integer(123)))
+		if err := response.Encode(w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer cups.Close()
+	checkSubmission := func(want [][2]float64) {
+		t.Helper()
+		if len(submissions) != 1 {
+			t.Fatalf("got %d IPP submissions, want 1", len(submissions))
+		}
+		checkPages(t, <-submissions, want)
+	}
+
+	printer := cups.URL + "/printers/photo"
+	session := auth.Session{UserID: user.ID, Username: user.Username, Role: user.Role}
+	req := photoUploadRequestWithImages(t, "/api/print", "files", images, map[string]string{
+		"printer": printer, "paper_size": "custom:150x100", "rotations": "0,0,90,270", "print_scaling": "fill",
+	})
+	res := httptest.NewRecorder()
+	printHandler(res, req.WithContext(auth.WithSession(req.Context(), session)))
+	if res.Code != http.StatusOK {
+		t.Fatalf("print: %d %s", res.Code, res.Body.String())
+	}
+	checkSubmission(mixed)
+
+	var recordID int64
+	var orientation string
+	var count, pages int
+	err := s.DB.QueryRow("SELECT COUNT(*), id, pages, orientation FROM print_jobs").Scan(&count, &recordID, &pages, &orientation)
+	if err != nil || count != 1 || pages != len(mixed) || orientation != "auto" {
+		t.Fatalf("print history: records=%d, pages=%d, orientation=%q, error=%v", count, pages, orientation, err)
+	}
+	reprint := func(want [][2]float64) {
+		t.Helper()
+		body, err := json.Marshal(reprintRequest{
+			Printer: printer, PaperSize: "custom:150x100", PrintScaling: "fill",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/print-records/1/reprint", bytes.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"id": strconv.FormatInt(recordID, 10)})
+		res := httptest.NewRecorder()
+		reprintHandler(res, req.WithContext(auth.WithSession(req.Context(), session)))
+		if res.Code != http.StatusOK {
+			t.Fatalf("reprint: %d %s", res.Code, res.Body.String())
+		}
+		checkSubmission(want)
+	}
+	reprint(mixed)
+	if _, err := s.DB.Exec("UPDATE print_jobs SET orientation = '' WHERE id = ?", recordID); err != nil {
+		t.Fatal(err)
+	}
+	reprint([][2]float64{portrait, portrait, portrait, portrait})
+}
+
 func TestConvertedPhotoPrintReprintAndSchedule(t *testing.T) {
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
@@ -193,10 +342,21 @@ func TestConvertedPhotoPrintReprintAndSchedule(t *testing.T) {
 		if message.Code == goipp.Code(goipp.OpPrintJob) {
 			submissions++
 			scaling := ""
+			orientation := ""
 			for _, attr := range message.Job {
 				if attr.Name == "print-scaling" {
 					scaling = attr.Values[0].V.String()
 				}
+				if attr.Name == "orientation-requested" {
+					orientation = attr.Values[0].V.String()
+				}
+			}
+			wantOrientation := ""
+			if submissions <= 2 {
+				wantOrientation = "3"
+			}
+			if orientation != wantOrientation {
+				t.Errorf("submission %d orientation=%q, want %q", submissions, orientation, wantOrientation)
 			}
 			if scaling != "none" {
 				t.Errorf("submission %d repeats fill: %q", submissions, scaling)

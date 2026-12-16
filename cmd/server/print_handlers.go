@@ -27,6 +27,14 @@ type printResp struct {
 	Copies   int    `json:"copies"`
 }
 
+func printJobOrientation(orientation string, kind fileKind) string {
+	// Photo and text conversion already set the PDF page dimensions.
+	if kind == fileKindImage || kind == fileKindText {
+		return "auto"
+	}
+	return orientation
+}
+
 func printHandler(w http.ResponseWriter, r *http.Request) {
 	maxPages, _ := getPrintLimits(r.Context())
 	applyUploadLimit(w, r)
@@ -89,6 +97,9 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	orientation := r.FormValue("orientation")
+	if orientation == "" {
+		orientation = "auto"
+	}
 	driverOpts, err := driverOptionsFromForm(r, printer)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -475,7 +486,8 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		IsDuplex:      isDuplex,
 		IsColor:       isColor,
 		Copies:        copies,
-		Orientation:   orientation,
+		Orientation:   printJobOrientation(orientation, kind),
+		ForcePortrait: true,
 		PaperSize:     paperSize,
 		PaperType:     paperType,
 		PrintScaling:  printScaling,

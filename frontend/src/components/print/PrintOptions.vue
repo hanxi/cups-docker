@@ -80,6 +80,10 @@
               @update:driver-options="$emit('update:driverOptions', $event)"
               @update:paper-size="$emit('update:paperSize', $event)" @update:paper-type="$emit('update:paperType', $event)" />
 
+            <UFormField :label="t('ui.orientation')">
+              <USelect :model-value="orientation" :items="orientationItems" value-key="value" label-key="label" class="w-full" @update:model-value="$emit('update:orientation', $event)" />
+            </UFormField>
+
             <!-- 进纸盒（仅当打印机上报可用纸盒时显示） -->
             <UFormField v-if="mediaSourceItems.length > 1" :label="t('ui.paper_tray')" :hint="t('ui.choose_a_paper_tray_automatic_lets_the_printer_decide')">
               <USelect :model-value="mediaSource" :items="mediaSourceItems" value-key="value" label-key="label" class="w-full" @update:model-value="$emit('update:mediaSource', $event)" />
@@ -211,6 +215,7 @@ const props = defineProps({
   imageCompressionDisabled: { type: Boolean, default: false },
   duplex: { type: String, default: 'one-sided' },
   copies: { type: Number, default: 1 },
+  orientation: { type: String, default: 'auto' },
   paperSize: { type: String, default: 'A4' },
   paperType: { type: String, default: 'plain' },
   mediaSource: { type: String, default: 'auto' },
@@ -235,7 +240,7 @@ const props = defineProps({
 const emit = defineEmits([
   'update:driverOptions',
   'update:isColor', 'update:invert', 'update:compressImages',
-  'update:duplex', 'update:copies',
+  'update:duplex', 'update:copies', 'update:orientation',
   'update:paperSize', 'update:paperType', 'update:mediaSource', 'update:printScaling', 'update:scalePercent', 'update:pageRange',
   'update:photoDateWatermark', 'update:pageSet', 'update:mirror', 'update:watermarkText',
   'update:numberUp', 'update:numberUpLayout', 'update:pageBorder', 'update:allowFontFallback'
@@ -294,7 +299,8 @@ const advancedSummary = computed(() => {
   const sizeLabel = printerChoiceLabel(props.driverOptions.pageSize) || paperSizeItems.value.find(i => i.value === props.paperSize)?.label?.split(' ')[0] || props.paperSize
   const typeLabel = printerChoiceLabel(props.driverOptions.mediaType) || paperTypeItems.value.find(i => i.value === props.paperType)?.label || props.paperType
   const scaleLabel = scalingItems.value.find(i => i.value === props.printScaling)?.label || props.printScaling
-  const parts = [sizeLabel, typeLabel, scaleLabel]
+  const directionLabel = orientationItems.value.find(i => i.value === props.orientation)?.label
+  const parts = [sizeLabel, typeLabel, directionLabel, scaleLabel].filter(Boolean)
   if (props.driverOptions.quality) parts.push(printerChoiceLabel(props.driverOptions.quality))
   if (props.mediaSource && props.mediaSource !== 'auto') parts.push(mediaSourceLabel(props.mediaSource))
   if (props.pageRange) parts.push(t('ui.pages_3', { p0: props.pageRange }))
@@ -347,8 +353,14 @@ const paperTypeItems = computed(() => ([
   { label: t('ui.automatic_selection'), value: 'auto' }
 ]))
 
+const orientationItems = computed(() => ([
+  { label: t('ui.auto_orientation'), value: 'auto' },
+  { label: t('ui.portrait'), value: 'portrait' },
+  { label: t('ui.landscape'), value: 'landscape' }
+]))
+
 const scalingItems = computed(() => ([
-  { label: t('ui.automatic'), value: 'auto' },
+  { label: t('ui.auto_scaling'), value: 'auto' },
   { label: t('ui.auto_fit'), value: 'auto-fit' },
   { label: t('ui.fit_to_paper'), value: 'fit' },
   { label: t('ui.fill_paper'), value: 'fill' },

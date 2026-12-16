@@ -4,6 +4,21 @@
 
 这里记录已发布的正式版本。提交标题保留原文。
 
+## [v0.2.33](https://github.com/hanxi/cups-web/releases/tag/v0.2.33)
+
+2026-12-16
+
+[比较版本 · v0.2.32…v0.2.33](https://github.com/hanxi/cups-web/compare/v0.2.32...v0.2.33)
+
+### 新功能
+
+- feat(print): 支持照片逐页自动方向 ([`ad09c37`](https://github.com/hanxi/cups-web/commit/ad09c373c69db3383a625eac71120d055911c5d6))
+- feat(i18n): add Arabic locale ([`3c072b7`](https://github.com/hanxi/cups-web/commit/3c072b73038afd14dcd8a9ab4d70a56a5cd67b41))
+
+### 问题修复
+
+- fix(server): 显式 IPv4 通配地址仅监听 IPv4 ([`3828759`](https://github.com/hanxi/cups-web/commit/38287596fbd50e1040ee5c16a35928a96cfe5596))
+
 ## [v0.2.32](https://github.com/hanxi/cups-web/releases/tag/v0.2.32)
 
 2026-12-11

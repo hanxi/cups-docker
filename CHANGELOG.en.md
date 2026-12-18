@@ -4,6 +4,16 @@
 
 This page covers published stable versions. Commit subjects appear in their original language.
 
+## [v0.2.34](https://github.com/hanxi/cups-web/releases/tag/v0.2.34)
+
+2026-12-18
+
+[Compare versions · v0.2.33…v0.2.34](https://github.com/hanxi/cups-web/compare/v0.2.33...v0.2.34)
+
+### Fixes
+
+- fix(scan): 修复 HP DeskJet 1050 J410 扫描区域 ([`f7dd87a`](https://github.com/hanxi/cups-web/commit/f7dd87a5f021283a1c8bda11090b4fe565155cb8))
+
 ## [v0.2.33](https://github.com/hanxi/cups-web/releases/tag/v0.2.33)
 
 2026-12-16

@@ -21,6 +21,8 @@
 
 > ⚠️ **历史形态提示**：仓库曾经是「cups 镜像 + cups-web 镜像」双容器（`cups/` 目录），已在合并提交里删除。现在只有根目录的一份 `Dockerfile` / `entrypoint.sh`，构建脚本在 `scripts/build/`、驱动脚本在 `scripts/driver/`。
 
+飞牛 fnOS 原生包分 AIO 和 Web 两版，各有 amd64 / arm64。运行依赖沿用 Dockerfile 阶段，飞牛端通过应用中心启动包内程序。AIO 的驱动页支持内置驱动、PPD 上传和逐队列共享，Web 版连接外部 CUPS。见[飞牛安装与构建](docs/fnos.md)。
+
 ## 🛠️ 技术栈
 
 ### 后端
@@ -122,7 +124,7 @@ cups-web/
 | GET | `/api/csrf` | 刷新 csrf token |
 | GET | `/api/session` | 查询会话 |
 | GET | `/api/version` | 构建版本号 |
-| GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText}`，登录页据此渲染 |
+| GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText, localDevices}`，登录页据此渲染 |
 | GET | `/api/oidc/login` · `/api/oidc/callback` | OIDC 登录跳转 / 回调，仅 `OIDC_ENABLED=true` 注册，见 [docs/oidc.md](docs/oidc.md) |
 | POST | `/api/passkey/login/begin` · `login/finish` | Passkey 可发现凭证登录（免用户名），仅 `PASSKEY_ENABLED=true` 注册 |
 
@@ -207,6 +209,8 @@ cups-web/
 | PUT | `/api/admin/print-default` | 提交 `{presetId}`，将自己的预置设为全站默认，传 `0` 清除 |
 | POST | `/api/admin/cleanup` | 手动清理 |
 | GET | `/api/admin/drivers` | 驱动列表 + 状态 |
+| GET | `/api/admin/drivers/queues` | fnOS AIO 队列及局域网共享状态 |
+| PUT | `/api/admin/drivers/queues/{name}/sharing` | fnOS AIO 更新队列共享，提交 `{shared}` |
 | POST | `/api/admin/drivers/install` | **异步**安装，`202` + `jobId` |
 | POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO 异步下载并验签，任务结果含 `version`、`license` 和 `digest` |
 | POST | `/api/admin/drivers/hplip-plugin/install` | AIO 异步安装，提交 `{acceptedLicense: true, digest}` 绑定已审阅的包 |

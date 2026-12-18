@@ -223,9 +223,14 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 
 ## 🚀 快速开始
 
-提供三种部署方式：
+### 飞牛 fnOS 原生安装
 
-- [Docker 部署](#docker-部署)（推荐，一键拉起 CUPS + Web）
+通过飞牛应用中心手动安装 FPK。AIO 版内置 CUPS、打印驱动、扫描和 AirPrint，Web 版连接已有 CUPS。两版均提供 amd64 和 arm64 安装包并内置文档转换依赖。参见[飞牛安装与选包指南](docs/fnos.md)。
+
+选择部署方式：
+
+- [飞牛 fnOS 原生安装](docs/fnos.md)（飞牛应用中心手动安装 FPK）
+- [Docker 部署](#docker-部署)（一键拉起 CUPS + Web）
 - [仅 Web 镜像](#仅-web-镜像外部-cups)（已有 CUPS 服务，或搭配其他 CUPS 镜像）
 - [二进制部署](#二进制部署)（适合已有 CUPS 服务的场景）
 

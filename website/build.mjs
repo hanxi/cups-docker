@@ -15,7 +15,7 @@ const stylesheetVersion = createHash('sha256').update(stylesheet).digest('hex').
 const stylesheetPath = `assets/style.${stylesheetVersion}.css`
 
 const groups = [
-  ['开始使用', 'Getting started', ['quick-start', 'configuration', 'usage', 'windows-shared-printer', 'reverse-proxy', 'faq', 'screenshots', 'changelog']],
+  ['开始使用', 'Getting started', ['quick-start', 'fnos', 'configuration', 'usage', 'windows-shared-printer', 'reverse-proxy', 'faq', 'screenshots', 'changelog']],
   ['打印与运维', 'Printing and operations', ['printer-options', 'print-preset-api', 'driver-management', 'pdf-pipeline', 'container-startup']],
   ['开发与构建', 'Development and builds', ['reference', 'architecture', 'conventions', 'docker-build']]
 ]
@@ -32,7 +32,8 @@ const languages = {
     promptCopyFailed: '无法自动复制，请手动复制提示词。',
     sections: ['快速开始', '配置说明', '使用指南', '进阶配置', '常见问题', '贡献'],
     cards: [
-      ['从部署到打印', '选择 Docker 或二进制部署，连接 CUPS 并添加打印机。'],
+      ['从部署到打印', '选择飞牛 FPK、Docker 或二进制部署，连接 CUPS 并添加打印机。'],
+      ['飞牛 fnOS 安装', '按 NAS 架构选择内置 CUPS 的 AIO 包，或选择连接已有 CUPS 的 Web 包。'],
       ['Windows 共享打印机', '从 Linux 的 CUPS 连接 Windows 上的 SMB 打印共享。'],
       ['打印机选项', '了解纸张、介质、质量选项和无边距打印。'],
       ['开发者指南', '查阅架构、HTTP API、数据结构与项目约定。']
@@ -49,7 +50,8 @@ const languages = {
     promptCopyFailed: 'Automatic copying is unavailable. Copy the prompt manually.',
     sections: ['Quick Start', 'Configuration', 'Usage Guide', 'Advanced Configuration', 'FAQ', 'Contributing'],
     cards: [
-      ['Get up and running', 'Deploy with Docker or a binary, connect CUPS, and add a printer.'],
+      ['Get up and running', 'Deploy with an fnOS FPK, Docker, or a binary, connect CUPS, and add a printer.'],
+      ['Install on fnOS', 'Choose the AIO package with bundled CUPS or the Web package for an existing CUPS server.'],
       ['Windows printer sharing', 'Connect Linux CUPS to an SMB printer shared from Windows.'],
       ['Printer options', 'Choose paper, media, quality, and borderless printing options.'],
       ['Developer guide', 'See the architecture, HTTP API, data model, and project conventions.']
@@ -273,7 +275,7 @@ for (const [lang, labels] of Object.entries(languages)) {
   const home = landing.replace('<!-- AI_INSTALL_PROMPT -->', () => renderInstallPrompt(prompts[0].content, lang, file))
   await save(file, shell(file, lang, labels.siteTitle, home))
   const index = docsFile(lang)
-  const topicIds = ['quick-start', 'windows-shared-printer', 'printer-options', 'reference']
+  const topicIds = ['quick-start', 'fnos', 'windows-shared-printer', 'printer-options', 'reference']
   const cards = topicIds.map((id, i) => `<a href="${relative(index, byId.get(key(lang, id)).file)}"><h2>${labels.cards[i][0]}</h2><p>${labels.cards[i][1]}</p></a>`).join('')
   const indexBody = `<div class="doc-intro"><h1>${labels.docs}</h1><p>${labels.docsLead}</p></div><div class="topic-grid">${cards}</div>${sectionList(index, lang, true)}`
   await save(index, shell(index, lang, `${labels.docs} · CUPS Web`, docLayout(index, lang, indexBody), true, docsFile(otherLanguage(lang))))

@@ -100,10 +100,58 @@ jobs:
           name: cups-web-${{ matrix.suffix }}
           path: cups-web-${{ matrix.suffix }}
 
+  fnos:
+    name: Build fnOS ${{ matrix.variant }} (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        variant: [aio, web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and verify native package
+        env:
+          ARCH: ${{ matrix.arch }}
+          VARIANT: ${{ matrix.variant }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y imagemagick
+          export TMPDIR="$RUNNER_TEMP/fnos"
+          mkdir -p "$TMPDIR" "$RUNNER_TEMP/fnos-artifacts"
+          target=runtime
+          if [[ "$VARIANT" == web ]]; then target=web-runtime; fi
+          version="0.0.$GITHUB_RUN_NUMBER"
+          build_version=dev
+          channel=dev
+          if [[ "$REF_TYPE" == tag && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            version="${REF_NAME#v}"
+            build_version="$REF_NAME"
+            channel=stable
+          fi
+          docker buildx build --platform "linux/$ARCH" --target "$target" \
+            --build-arg "VERSION=$build_version" --build-arg "BUILD_CHANNEL=$channel" \
+            --build-arg "BUILD_COMMIT=$GITHUB_SHA" \
+            --output "type=tar,dest=$TMPDIR/runtime.tar" .
+          python3 integrations/fnos/build.py --variant "$VARIANT" --arch "$ARCH" \
+            --version "$version" --runtime "$TMPDIR/runtime.tar" --output "$RUNNER_TEMP/fnos-artifacts"
+          package="$RUNNER_TEMP/fnos-artifacts/cups-web-fnos-$VARIANT-$ARCH.fpk"
+          python3 integrations/fnos/smoke.py "$package" --variant "$VARIANT" --arch "$ARCH" --version "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cups-web-fnos-${{ matrix.variant }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/fnos-artifacts/*.fpk
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Create Release
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, fnos]
     permissions:
       contents: write
     outputs:
@@ -137,6 +185,16 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Verify and checksum all fnOS packages
+        working-directory: artifacts
+        run: |
+          for variant in aio web; do
+            for arch in amd64 arm64; do
+              test -s "cups-web-fnos-$variant-$arch.fpk"
+            done
+          done
+          sha256sum cups-web-fnos-*.fpk > cups-web-fnos-checksums.txt
 
       - name: Delete existing development release if it exists
         if: github.ref_type == 'branch'

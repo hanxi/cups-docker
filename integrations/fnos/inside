@@ -1,0 +1,134 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
+export FONTS_DIR=/data/fonts HOME=/data/home OFD_CONVERTER_JAR=/ofd-converter.jar
+export TMPDIR=/tmp
+
+if [[ "$1" == init ]]; then
+    exec /cups-web --init-admin-password-stdin
+fi
+
+variant=$2
+port=$3
+share=$4
+host_bus=$5
+export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
+export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT="fnos-$variant"
+
+pids=()
+shutdown() {
+    trap '' TERM INT
+    if ((${#pids[@]})); then
+        kill -TERM "${pids[@]}" 2>/dev/null || true
+        for ((attempt=0; attempt<50; attempt++)); do
+            if ! kill -0 "${pids[@]}" 2>/dev/null; then break; fi
+            sleep .1
+        done
+        kill -KILL "${pids[@]}" 2>/dev/null || true
+        wait "${pids[@]}" 2>/dev/null || true
+    fi
+    rm -f /run/fnos/ready
+}
+trap shutdown EXIT
+trap 'exit 0' TERM INT
+
+cups_available() {
+    timeout 1 lpstat -r >/dev/null 2>&1
+}
+
+start_cups() {
+    export CUPS_SERVER="$CUPS_SOCKET_PATH"
+    mkdir -p /run/cups /var/spool/cups/tmp /etc/cups/ssl
+    chmod 0700 /etc/cups/ssl
+    mkdir -p /run/dbus /run/avahi-daemon
+    local avahi_ready=false
+    if [[ "$host_bus" == true ]]; then
+        avahi_ready=true
+    else
+        dbus-daemon --system --nofork --nopidfile &
+        pids+=("$!")
+        for ((i=0; i<30; i++)); do
+            [[ ! -S /run/dbus/system_bus_socket ]] || break
+            sleep .1
+        done
+        avahi-daemon --no-chroot &
+        pids+=("$!")
+        for ((i=0; i<30; i++)); do
+            if avahi-daemon --check; then avahi_ready=true; break; fi
+            sleep .1
+        done
+    fi
+    if [[ -d /dev/bus/usb ]]; then
+        python3 /opt/fnos/usb-access.py &
+        pids+=("$!")
+    fi
+    if [[ "$avahi_ready" == true ]]; then
+        if [[ -d /dev/bus/usb ]]; then
+            mkdir -p /var/log/ipp-usb /var/ipp-usb/dev /var/ipp-usb/lock
+            ipp-usb standalone &
+            pids+=("$!")
+        fi
+    fi
+
+    cp /opt/fnos/cups-files.conf /run/cups-web/cups-files.conf
+    cp /opt/fnos/cupsd.conf /run/cups-web/cupsd.conf
+    local sharing=off
+    if [[ "$share" == true ]]; then
+        if awk '$2 ~ /:0277$/ && $4 == "0A" { used=1 } END { exit !used }' /proc/net/tcp /proc/net/tcp6; then
+            echo 'TCP 631 is occupied. Local Web printing is available; LAN sharing is off.' > /run/fnos/warning
+            sharing=port-conflict
+        else
+            cat /opt/fnos/cups-sharing.conf >> /run/cups-web/cupsd.conf
+            sharing=on
+            if [[ "$avahi_ready" == false ]]; then
+                echo 'DNS-SD is unavailable. Direct LAN IPP is available; AirPrint discovery is off.' > /run/fnos/warning
+                sharing=ipp-only
+            fi
+        fi
+    fi
+
+    /usr/sbin/cupsd -t -c /run/cups-web/cupsd.conf -s /run/cups-web/cups-files.conf
+    /usr/sbin/cupsd -f -c /run/cups-web/cupsd.conf -s /run/cups-web/cups-files.conf &
+    cups_pid=$!
+    pids+=("$cups_pid")
+    for ((i=0; i<70; i++)); do
+        if cups_available; then
+            echo "$sharing" > /run/cups-web/sharing
+            chmod 0644 /run/cups-web/sharing
+            return 0
+        fi
+        if ! kill -0 "$cups_pid" 2>/dev/null; then break; fi
+        sleep .2
+    done
+    echo 'Bundled CUPS did not become ready.' >&2
+    return 1
+}
+
+if [[ "$variant" == aio ]]; then
+    start_cups
+else
+    export SCAN_DEVICES_CACHE_TTL=0
+fi
+
+# Ghostscript and Fontconfig consume fonts in the same writable application directory.
+mkdir -p /data/home /data/fonts
+chown cups-web:cups-web /data/home /data/fonts
+exec_as_web=(setpriv --no-new-privs --reuid=cups-web --regid=cups-web --init-groups --)
+"${exec_as_web[@]}" /cups-web &
+web_pid=$!
+pids+=("$web_pid")
+for ((i=0; i<70; i++)); do
+    if ! kill -0 "$web_pid" 2>/dev/null; then exit 1; fi
+    if timeout 1 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1" || exit; printf "GET /api/version HTTP/1.0\r\n\r\n" >&3; read -r response <&3; [[ "$response" == HTTP/*" 200 "* ]]' bash "$port" 2>/dev/null; then
+        touch /run/fnos/ready
+        break
+    fi
+    sleep .2
+done
+[[ -f /run/fnos/ready ]]
+if [[ "$variant" == aio ]]; then
+    wait -n "$web_pid" "$cups_pid"
+else
+    wait "$web_pid"
+fi

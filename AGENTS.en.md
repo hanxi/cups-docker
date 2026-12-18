@@ -21,6 +21,8 @@ This guide covers the project architecture, API, development workflow, and exten
 
 > ⚠️ The repository previously used separate CUPS and cups-web containers in the `cups/` directory. The unified deployment uses the root `Dockerfile` and `entrypoint.sh`, build scripts in `scripts/build/`, and driver scripts in `scripts/driver/`.
 
+The native fnOS AIO and Web packages are available for amd64 and arm64. Build inputs reuse the Dockerfile runtime stages, and App Center launches the bundled programs on the NAS. AIO supports bundled drivers, PPD uploads, and per-queue sharing. Web connects to an external CUPS server. See the [fnOS deployment and build guide](docs/en/fnos.md).
+
 ## 🛠️ Technology stack
 
 ### Backend
@@ -122,7 +124,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 | GET | `/api/csrf` | Refresh CSRF token |
 | GET | `/api/session` | Query session |
 | GET | `/api/version` | Build version |
-| GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText}`; the login page renders from it |
+| GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText, localDevices}`; the login page renders from it |
 | GET | `/api/oidc/login` · `/api/oidc/callback` | OIDC sign-in redirect / callback. Registered only when `OIDC_ENABLED=true`; see [docs/en/oidc.md](docs/en/oidc.md) |
 | POST | `/api/passkey/login/begin` · `login/finish` | Passkey discoverable-credential sign-in (no username). Registered only when `PASSKEY_ENABLED=true` |
 
@@ -207,6 +209,8 @@ Each item contains `name`, `uri`, `info`, `location`, and `makeAndModel`. `info`
 | PUT | `/api/admin/print-default` | Send `{presetId}` to set your own preset as the site default, or `0` to clear it. |
 | POST | `/api/admin/cleanup` | Manual cleanup |
 | GET | `/api/admin/drivers` | Driver list and status |
+| GET | `/api/admin/drivers/queues` | fnOS AIO queues and LAN sharing status |
+| PUT | `/api/admin/drivers/queues/{name}/sharing` | Update sharing for a fnOS AIO queue with `{shared}` |
 | POST | `/api/admin/drivers/install` | Asynchronous install. Returns `202` and `jobId`. |
 | POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO asynchronous download and signature verification. The job result contains `version`, `license`, and `digest`. |
 | POST | `/api/admin/drivers/hplip-plugin/install` | AIO asynchronous install. Submit `{acceptedLicense: true, digest}` to bind the install to the reviewed package. |

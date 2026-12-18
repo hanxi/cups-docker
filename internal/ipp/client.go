@@ -550,6 +550,7 @@ type Printer struct {
 	Info         string `json:"info"`
 	Location     string `json:"location"`
 	MakeAndModel string `json:"makeAndModel"`
+	Shared       *bool  `json:"shared,omitempty"`
 }
 
 // cupsHostPort 在 Socket 模式返回固定占位主机，否则归一化 CUPS_HOST。
@@ -610,7 +611,7 @@ func listPrintersIPP(hostOnly string) ([]Printer, error) {
 	// 只点名列表要用的属性：不写 requested-attributes 时 CUPS 会给每台打印机
 	// 回上百个属性，队列多了纯属浪费带宽和解析时间。
 	var wanted goipp.Values
-	for _, name := range []string{"printer-name", "printer-info", "printer-location", "printer-make-and-model"} {
+	for _, name := range []string{"printer-name", "printer-info", "printer-location", "printer-make-and-model", "printer-is-shared"} {
 		wanted.Add(goipp.TagKeyword, goipp.String(name))
 	}
 	req.Operation.Add(goipp.Attribute{Name: "requested-attributes", Values: wanted})
@@ -670,6 +671,11 @@ func listPrintersIPP(hostOnly string) ([]Printer, error) {
 				p.Location = v
 			case "printer-make-and-model":
 				p.MakeAndModel = v
+			case "printer-is-shared":
+				if shared, ok := a.Values[0].V.(goipp.Boolean); ok {
+					value := bool(shared)
+					p.Shared = &value
+				}
 			}
 		}
 		if p.Name == "" {

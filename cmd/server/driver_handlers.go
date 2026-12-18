@@ -248,6 +248,10 @@ func adminDriverJobHandler(w http.ResponseWriter, r *http.Request) {
 // GET /api/admin/drivers — 列出所有已知驱动及安装状态、当前架构、已上传的自定义 .deb。
 func adminListDriversHandler(w http.ResponseWriter, r *http.Request) {
 	arch := currentDebArch()
+	if deploymentMode() == "fnos-aio" {
+		writeJSON(w, map[string]any{"currentArch": arch, "bundledOnly": true})
+		return
+	}
 
 	drivers := make([]DriverStatus, 0, len(driversRegistry))
 	for _, d := range driversRegistry {
@@ -578,6 +582,16 @@ func adminListPPDCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	suggestedName, _ := uniquePrinterNameChecked(base, queues)
 
+	var uploadedPPDs []PPDCandidate
+	if deploymentMode() == "fnos-aio" {
+		if entries, err := cachedPPDEntries(ctx); err == nil {
+			for _, entry := range entries {
+				if entry.Source == PPDSourceCustom {
+					uploadedPPDs = append(uploadedPPDs, PPDCandidate{PPD: entry.Name, MakeAndModel: entry.MakeModel, Source: entry.Source})
+				}
+			}
+		}
+	}
 	// 能力探测结果（排障用）。
 	caps := lpinfoCapabilities(ctx)
 
@@ -589,6 +603,7 @@ func adminListPPDCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 		"existingQueue": existingQueue,
 		"driverless":    dlInfo,
 		"candidates":    cands,
+		"uploadedPPDs":  uploadedPPDs,
 		"allowRaw":      true,
 		"matcher": map[string]any{
 			"driverd":        caps.DeviceID || caps.MakeAndModel,
@@ -799,6 +814,10 @@ func adminSetupPrinterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if payload.DriverName != "" {
+		if deploymentMode() == "fnos-aio" {
+			writeJSONError(w, http.StatusBadRequest, "select a bundled or uploaded PPD")
+			return
+		}
 		meta := findDriverByName(payload.DriverName)
 		if meta == nil {
 			writeJSONError(w, http.StatusNotFound, "unknown driver: "+payload.DriverName)
@@ -1083,6 +1102,13 @@ func adminUploadDriverHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if deploymentMode() == "fnos-aio" {
+			if err := validateBundledPPD(content); err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+
 		if err := installCustomPPD(filename, content); err != nil {
 			log.Printf("[driver-upload] PPD %s 安装失败 (user=%s): %v", filename, username, err)
 			writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to install PPD: %v", err))
@@ -1094,6 +1120,10 @@ func adminUploadDriverHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "type": "ppd", "filename": filename})
 
 	case ".deb":
+		if deploymentMode() == "fnos-aio" {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "upload a .ppd driver")
+			return
+		}
 		// dpkg 有全局锁，正在跑的驱动任务会和它抢锁，直接拒绝更清晰。
 		if busyID := runningDriverJobID(); busyID != "" {
 			writeDriverJobBusy(w, busyID)
@@ -1170,6 +1200,19 @@ func installCustomPPD(filename string, content []byte) error {
 		return fmt.Errorf("create %s: %w", customPPDInstallDir, err)
 	}
 	installPath := filepath.Join(customPPDInstallDir, filename)
+	if deploymentMode() == "fnos-aio" {
+		tmp, err := os.CreateTemp(customPPDInstallDir, ".ppd-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp.Name())
+		_, writeErr := tmp.Write(content)
+		chmodErr := tmp.Chmod(0o644)
+		if err := errors.Join(writeErr, chmodErr, tmp.Close()); err != nil {
+			return err
+		}
+		return os.Rename(tmp.Name(), installPath)
+	}
 	if err := os.WriteFile(installPath, content, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", installPath, err)
 	}

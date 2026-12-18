@@ -1,5 +1,15 @@
 {
   "ui": {
+    "fnos_device_uri": "عنوان الجهاز",
+    "fnos_printer_model": "طراز الطابعة (اختياري)",
+    "fnos_uploaded_ppds": "ملفات PPD المرفوعة",
+    "fnos_queue_sharing": "IPP وAirPrint على الشبكة المحلية",
+    "fnos_share_queue": "مشاركة قائمة الانتظار",
+    "fnos_ppd_only": "يمكن رفع ملف PPD يستخدم مرشح طباعة مضمّنًا.",
+    "fnos_sharing_off": "فعّل IPP وAirPrint في إعدادات تطبيق fnOS.",
+    "fnos_sharing_on": "تم تفعيل IPP وAirPrint على الشبكة المحلية.",
+    "fnos_sharing_ipp_only": "تم تفعيل IPP على الشبكة المحلية. اكتشاف AirPrint غير متاح.",
+    "fnos_sharing_port_conflict": "المنفذ TCP 631 قيد الاستخدام. المشاركة متوقفة.",
     "update_available": "يتوفر تحديث ({version})",
     "quality_draft": "مسودة",
     "quality_standard": "قياسية",

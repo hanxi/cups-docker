@@ -11,6 +11,10 @@ import (
 )
 
 func ensureDefaultAdmin(ctx context.Context) error {
+	return ensureAdmin(ctx, "admin")
+}
+
+func ensureAdmin(ctx context.Context, password string) error {
 	return appStore.WithTx(ctx, false, func(tx *sql.Tx) error {
 		user, err := store.GetUserByUsername(ctx, tx, "admin")
 		if err == nil {
@@ -29,7 +33,7 @@ func ensureDefaultAdmin(ctx context.Context) error {
 			return err
 		}
 
-		hash, err := bcrypt.GenerateFromPassword([]byte("admin"), bcrypt.DefaultCost)
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 		if err != nil {
 			return err
 		}
@@ -42,7 +46,9 @@ func ensureDefaultAdmin(ctx context.Context) error {
 			return err
 		}
 		log.Printf("default admin created: admin")
-		log.Printf("[SECURITY WARNING] 已创建默认管理员 admin/admin，请立即登录并修改密码！")
+		if password == "admin" {
+			log.Printf("[SECURITY WARNING] 已创建默认管理员 admin/admin，请立即登录并修改密码！")
+		}
 		return nil
 	})
 }

@@ -34,6 +34,7 @@
                 @click="router.push('/scheduled')"
               > {{ t('ui.schedules') }} </UButton>
               <UButton
+                v-if="authConfig.localDevices !== false"
                 :variant="route.path === '/scan' ? 'soft' : 'ghost'"
                 :color="route.path === '/scan' ? 'primary' : 'neutral'"
                 size="xs"
@@ -65,7 +66,7 @@
                 @click="router.push('/admin')"
               > {{ t('ui.administration') }} </UButton>
               <UButton
-                v-if="isAdmin"
+                v-if="isAdmin && authConfig.localDevices !== false"
                 :variant="route.path === '/drivers' ? 'soft' : 'ghost'"
                 :color="route.path === '/drivers' ? 'primary' : 'neutral'"
                 size="xs"
@@ -214,7 +215,7 @@ const menuItems = computed(() => {
   if (session.value) {
     nav.push({ label: t('ui.print'), icon: 'i-lucide-file-text', onSelect: () => router.push('/print') })
     nav.push({ label: t('ui.schedules'), icon: 'i-lucide-calendar-clock', onSelect: () => router.push('/scheduled') })
-    nav.push({ label: t('ui.scan'), icon: 'i-lucide-scan-line', onSelect: () => router.push('/scan') })
+    if (authConfig.value.localDevices !== false) nav.push({ label: t('ui.scan'), icon: 'i-lucide-scan-line', onSelect: () => router.push('/scan') })
   }
   if (canManageKeys.value && authConfig.value.passkeyEnabled) {
     nav.push({ label: t('ui.passkeys'), icon: 'i-lucide-fingerprint', onSelect: () => router.push('/passkeys') })
@@ -224,7 +225,7 @@ const menuItems = computed(() => {
   }
   if (isAdmin.value) {
     nav.push({ label: t('ui.administration'), icon: 'i-lucide-settings', onSelect: () => router.push('/admin') })
-    nav.push({ label: t('ui.drivers'), icon: 'i-lucide-puzzle', onSelect: () => router.push('/drivers') })
+    if (authConfig.value.localDevices !== false) nav.push({ label: t('ui.drivers'), icon: 'i-lucide-puzzle', onSelect: () => router.push('/drivers') })
     nav.push({ label: t('ui.fonts'), icon: 'i-lucide-type', onSelect: () => router.push('/fonts') })
   }
   const account = [{ label: t('ui.sign_out'), icon: 'i-lucide-log-out', onSelect: () => logout() }]

@@ -7,6 +7,11 @@
           <UIcon name="i-lucide-scan-search" class="w-5 h-5" /> {{ t('ui.detect_printers_automatically') }} </h2>
       </template>
       <div class="space-y-4">
+        <form v-if="bundledOnly" class="flex flex-wrap gap-2" @submit.prevent="openManualPrinter">
+          <UInput v-model.trim="manualURI" :aria-label="t('ui.fnos_device_uri')" placeholder="ipp://192.168.1.100/ipp/print" required />
+          <UInput v-model.trim="manualModel" :aria-label="t('ui.fnos_printer_model')" :placeholder="t('ui.fnos_printer_model')" />
+          <UButton type="submit" :disabled="busy || !manualURI">{{ t('ui.add_printer') }}</UButton>
+        </form>
         <UButton
           icon="i-lucide-scan-search"
           :loading="scanning"
@@ -38,7 +43,7 @@
                   <UTooltip :text="row.original.topCandidate?.makeAndModel || ''">{{ t('ui.driver_ready') }}</UTooltip>
                 </UBadge>
                 <UBadge v-else-if="row.original.driverState === 'driverless'" color="primary" size="sm"> {{ t('ui.driverless_printing_available_ipp') }} </UBadge>
-                <UBadge v-else-if="row.original.driverState === 'needsVendorDriver'" color="warning" size="sm"> {{ t('ui.installation_required') }} {{ translateError(row.original.driverMatch?.displayName) || t('ui.drivers') }}
+                <UBadge v-else-if="!bundledOnly && row.original.driverState === 'needsVendorDriver'" color="warning" size="sm"> {{ t('ui.installation_required') }} {{ translateError(row.original.driverMatch?.displayName) || t('ui.drivers') }}
                 </UBadge>
                 <UBadge v-else-if="row.original.driverState === 'unmatched'" color="error" variant="subtle" size="sm"> {{ t('ui.no_matching_driver') }} </UBadge>
                 <!-- 兼容旧后端（无 driverState 字段时退回三态） -->
@@ -57,14 +62,14 @@
               </UTooltip>
               <!-- 推荐的驱动在当前架构上不可用 -->
               <UTooltip
-                v-else-if="row.original.driverMatch && !row.original.hasDriver && !archSupported(row.original.driverMatch.arch)"
+                v-else-if="!bundledOnly && row.original.driverMatch && !row.original.hasDriver && !archSupported(row.original.driverMatch.arch)"
                 :text="t('ui.this_driver_does_not_support_the_current_architecture', { p0: currentArch })"
               >
                 <UButton size="sm" icon="i-lucide-ban" color="neutral" variant="outline" disabled> {{ t('ui.unsupported_architecture') }} </UButton>
               </UTooltip>
               <!-- 需安装厂商驱动 -->
               <UButton
-                v-else-if="row.original.driverMatch && !row.original.hasDriver"
+                v-else-if="!bundledOnly && row.original.driverMatch && !row.original.hasDriver"
                 size="sm"
                 icon="i-lucide-download"
                 :loading="settingUp === row.original.deviceUri"
@@ -129,7 +134,7 @@
     </UCard>
 
     <!-- 驱动管理 -->
-    <UCard>
+    <UCard v-if="!bundledOnly">
       <template #header>
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <h2 class="text-xl font-bold flex items-center gap-2">
@@ -258,6 +263,22 @@
       </template>
     </UModal>
 
+    <UCard v-if="bundledOnly">
+      <template #header>
+        <h2 class="text-xl font-bold">{{ t('ui.fnos_queue_sharing') }}</h2>
+      </template>
+      <p class="text-sm text-muted">{{ t(sharingMessage) }}</p>
+      <div v-for="queue in queues" :key="queue.name" class="mt-3 flex items-center justify-between gap-3">
+        <span>{{ queue.info || queue.name }}</span>
+        <USwitch
+          :model-value="queue.shared === true"
+          :disabled="queueUpdating || queue.shared === undefined"
+          :label="t('ui.fnos_share_queue')"
+          @update:model-value="shared => updateQueueSharing(queue, shared)"
+        />
+      </div>
+    </UCard>
+
     <!-- 上传自定义驱动 -->
     <UCard>
       <template #header>
@@ -265,14 +286,14 @@
           <UIcon name="i-lucide-upload" class="w-5 h-5" /> {{ t('ui.upload_custom_driver') }} </h2>
       </template>
       <div class="space-y-3">
-        <p class="text-sm text-muted">{{ t('ui.supports_ppd_files_ppd_and_debian_packages_deb') }}</p>
+        <p class="text-sm text-muted">{{ t(bundledOnly ? 'ui.fnos_ppd_only' : 'ui.supports_ppd_files_ppd_and_debian_packages_deb') }}</p>
         <div class="flex flex-wrap items-center gap-3">
           <UButton variant="outline" icon="i-lucide-file-up" @click="triggerFileInput"> {{ t('ui.choose_file') }} </UButton>
           <span v-if="uploadFile" class="text-sm text-muted truncate max-w-xs">{{ uploadFile.name }}</span>
           <input
             ref="fileInputRef"
             type="file"
-            accept=".ppd,.deb"
+            :accept="bundledOnly ? '.ppd' : '.ppd,.deb'"
             class="hidden"
             @change="onFileSelected"
           />
@@ -429,6 +450,15 @@
             </details>
           </div>
 
+          <div v-if="bundledOnly && ppdModalData?.uploadedPPDs?.length">
+            <label class="text-sm font-medium">{{ t('ui.fnos_uploaded_ppds') }}</label>
+            <USelect
+              :model-value="ppdModalData.uploadedPPDs.some(ppd => ppd.ppd === selectedPPD) ? selectedPPD : undefined"
+              :items="ppdModalData.uploadedPPDs.map(ppd => ({ value: ppd.ppd, label: ppd.makeAndModel }))"
+              @update:model-value="selectedPPD = $event"
+            />
+          </div>
+
           <!-- 队列名 -->
           <div v-if="!ppdModalData?.existingQueue">
             <label class="text-sm font-medium">{{ t('ui.queue_name') }}</label>
@@ -546,6 +576,13 @@ function finishJobPanel(ok) {
 }
 
 // --- 自动检测打印机 ---
+const manualURI = ref('')
+const manualModel = ref('')
+
+function openManualPrinter() {
+  openPPDModal({ deviceUri: manualURI.value, model: manualModel.value })
+}
+
 const scanning = ref(false)
 const scanDone = ref(false)
 const detected = ref([])
@@ -591,7 +628,7 @@ async function setupPrinter(printer, opts = {}) {
   try {
     const job = await runDriverJob('/api/admin/drivers/setup', {
       deviceUri: printer.deviceUri,
-      driverName: printer.hasDriver ? '' : (printer.driverMatch?.name || ''),
+      driverName: bundledOnly.value || printer.hasDriver ? '' : (printer.driverMatch?.name || ''),
       manufacturer: printer.manufacturer || '',
       model: printer.model || '',
       deviceId: printer.deviceId || '',
@@ -711,6 +748,39 @@ const currentArch = ref('')
 const customDebs = ref([])
 const customDebNotice = ref('')
 const hplipPlugin = ref(null)
+const bundledOnly = ref(false)
+const queues = ref([])
+const queueUpdating = ref(false)
+const sharingState = ref('off')
+const sharingMessage = computed(() => ({
+  on: 'ui.fnos_sharing_on',
+  'ipp-only': 'ui.fnos_sharing_ipp_only',
+  'port-conflict': 'ui.fnos_sharing_port_conflict'
+})[sharingState.value] || 'ui.fnos_sharing_off')
+
+async function loadQueues() {
+  const resp = await apiFetch('/api/admin/drivers/queues', {}, () => emit('logout'))
+  if (!resp.ok) throw new Error(await readError(resp))
+  const data = await resp.json()
+  queues.value = data.queues || []
+  sharingState.value = ['on', 'ipp-only', 'port-conflict'].includes(data.sharing) ? data.sharing : 'off'
+}
+
+async function updateQueueSharing(queue, shared) {
+  queueUpdating.value = true
+  try {
+    const resp = await apiFetch(`/api/admin/drivers/queues/${encodeURIComponent(queue.name)}/sharing`, {
+      method: 'PUT',
+      body: JSON.stringify({ shared })
+    }, () => emit('logout'))
+    if (!resp.ok) throw new Error(await readError(resp))
+    queue.shared = shared
+  } catch (error) {
+    toast.add({ title: t('ui.fnos_queue_sharing'), description: String(error), color: 'error' })
+  } finally {
+    queueUpdating.value = false
+  }
+}
 const hplipLicense = ref(null)
 const showHplipLicense = ref(false)
 const installingDriver = ref(null)
@@ -787,6 +857,8 @@ async function loadDrivers() {
     customDebs.value = data.customDebs || []
     customDebNotice.value = data.customDebNotice || ''
     hplipPlugin.value = data.hplipPlugin || null
+    bundledOnly.value = !!data.bundledOnly
+    if (bundledOnly.value) await loadQueues()
   } catch (e) {
     toast.add({ title: t('ui.could_not_load_driver_list'), description: String(e), color: 'error', icon: 'i-lucide-x-circle' })
   }

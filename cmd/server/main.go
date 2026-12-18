@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"cups-web/frontend"
@@ -26,6 +28,7 @@ func main() {
 	// 命令行参数优先级高于环境变量。
 	// 默认值留空以便区分"用户未指定"与"显式指定"，最终再回退到 :8080。
 	listenFlag := flag.String("addr", "", "监听地址，如 :8080 或 0.0.0.0:8080（仅 IPv4），优先级高于 LISTEN_ADDR")
+	initAdmin := flag.Bool("init-admin-password-stdin", false, "initialize the administrator from stdin")
 	flag.Parse()
 	if err := ipp.ValidateCUPSConfig(); err != nil {
 		log.Fatal("invalid CUPS connection configuration: ", err)
@@ -50,6 +53,17 @@ func main() {
 	appStore, err = store.Open(context.Background(), dbPath)
 	if err != nil {
 		log.Fatal("failed to open database: ", err)
+	}
+	if *initAdmin {
+		defer appStore.Close()
+		password, err := io.ReadAll(io.LimitReader(os.Stdin, 73))
+		if err != nil || len(password) < 8 || len(password) > 72 || strings.TrimSpace(string(password)) == "" {
+			log.Fatal("administrator password must contain 8 to 72 UTF-8 bytes")
+		}
+		if err := ensureAdmin(context.Background(), string(password)); err != nil {
+			log.Fatal("failed to initialize administrator: ", err)
+		}
+		return
 	}
 	if err := ensureDefaultAdmin(context.Background()); err != nil {
 		log.Fatal("failed to ensure default admin: ", err)
@@ -85,6 +99,10 @@ func main() {
 	}
 	if err := os.MkdirAll(fontDir, 0755); err != nil {
 		log.Printf("failed to create fonts dir: %v", err)
+	}
+
+	if deploymentMode() == "fnos-aio" || deploymentMode() == "fnos-web" {
+		go syncAndRefreshFonts(context.Background())
 	}
 
 	if err := auth.SetupSecureCookie(appStore.DB); err != nil {
@@ -173,18 +191,18 @@ func main() {
 	// 扫描(issue #111):任何登录用户可用。hp-scan(HPLIP)在容器 dbus/HPLIP daemon
 	// 依赖不稳定,即使补启 dbus-daemon 仍报 SANE code=9;这里改走 scanimage 子进程,
 	// 与宿主 Debian 标准 SANE 栈的验证一致。同一台扫描仪的并发由 SANE 后端处理。
-	protected.HandleFunc("/scan/devices", scanListDevicesHandler).Methods("GET")
+	protected.HandleFunc("/scan/devices", deploymentFeature(scanListDevicesHandler, "scan")).Methods("GET")
 	// devices/probe:选中设备后前端异步做一次可用性探测(issue #111 复测反馈),
 	// 用来提示 hpaio 之类打不开的后端。走 query 避免 SANE URI 里的 ?/&/ 撞路由。
-	protected.HandleFunc("/scan/devices/probe", scanProbeDeviceHandler).Methods("GET")
-	protected.HandleFunc("/scan/options", scanListOptionsHandler).Methods("GET")
-	protected.HandleFunc("/scan/jobs", scanCreateJobHandler).Methods("POST")
+	protected.HandleFunc("/scan/devices/probe", deploymentFeature(scanProbeDeviceHandler, "scan")).Methods("GET")
+	protected.HandleFunc("/scan/options", deploymentFeature(scanListOptionsHandler, "scan")).Methods("GET")
+	protected.HandleFunc("/scan/jobs", deploymentFeature(scanCreateJobHandler, "scan")).Methods("POST")
 	// jobId 是 randomToken() 生成的不透明大写 base32 串,与 driver-job id 同样只放字母数字。
-	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", scanGetJobHandler).Methods("GET")
-	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", scanCancelJobHandler).Methods("DELETE")
-	protected.HandleFunc("/scan/records", scanListRecordsHandler).Methods("GET")
-	protected.HandleFunc("/scan/records/{id:[0-9]+}/file", scanDownloadHandler).Methods("GET")
-	protected.HandleFunc("/scan/records/{id:[0-9]+}", scanDeleteRecordHandler).Methods("DELETE")
+	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(scanGetJobHandler, "scan")).Methods("GET")
+	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(scanCancelJobHandler, "scan")).Methods("DELETE")
+	protected.HandleFunc("/scan/records", deploymentFeature(scanListRecordsHandler, "scan")).Methods("GET")
+	protected.HandleFunc("/scan/records/{id:[0-9]+}/file", deploymentFeature(scanDownloadHandler, "scan")).Methods("GET")
+	protected.HandleFunc("/scan/records/{id:[0-9]+}", deploymentFeature(scanDeleteRecordHandler, "scan")).Methods("DELETE")
 
 	// 打印预置（issue #128）：按用户保存多组打印参数，guest 在 handler 内拒绝。
 	protected.HandleFunc("/print-presets", printPresetListHandler).Methods("GET")
@@ -218,19 +236,22 @@ func main() {
 	admin.HandleFunc("/settings", adminUpdateSettingsHandler).Methods("PUT")
 	admin.HandleFunc("/print-default", adminUpdatePrintDefaultHandler).Methods("PUT")
 	admin.HandleFunc("/cleanup", adminCleanupHandler).Methods("POST")
-	admin.HandleFunc("/drivers", adminListDriversHandler).Methods("GET")
-	admin.HandleFunc("/drivers/install", adminInstallDriverHandler).Methods("POST")
-	admin.HandleFunc("/drivers/hplip-plugin/prepare", adminPrepareHPLIPPluginHandler).Methods("POST")
-	admin.HandleFunc("/drivers/hplip-plugin/install", adminInstallHPLIPPluginHandler).Methods("POST")
-	admin.HandleFunc("/drivers/remove", adminRemoveDriverHandler).Methods("POST")
-	admin.HandleFunc("/drivers/detect", adminDetectPrintersHandler).Methods("GET")
-	admin.HandleFunc("/drivers/ppds", adminListPPDCandidatesHandler).Methods("GET")
-	admin.HandleFunc("/drivers/upload", adminUploadDriverHandler).Methods("POST")
-	admin.HandleFunc("/drivers/setup", adminSetupPrinterHandler).Methods("POST")
+	admin.HandleFunc("/drivers", deploymentFeature(adminListDriversHandler, "drivers")).Methods("GET")
+	admin.HandleFunc("/drivers/install", deploymentFeature(adminInstallDriverHandler, "install")).Methods("POST")
+	admin.HandleFunc("/drivers/hplip-plugin/prepare", deploymentFeature(adminPrepareHPLIPPluginHandler, "install")).Methods("POST")
+	admin.HandleFunc("/drivers/hplip-plugin/install", deploymentFeature(adminInstallHPLIPPluginHandler, "install")).Methods("POST")
+	admin.HandleFunc("/drivers/remove", deploymentFeature(adminRemoveDriverHandler, "install")).Methods("POST")
+	admin.HandleFunc("/drivers/detect", deploymentFeature(adminDetectPrintersHandler, "drivers")).Methods("GET")
+	admin.HandleFunc("/drivers/ppds", deploymentFeature(adminListPPDCandidatesHandler, "drivers")).Methods("GET")
+	admin.HandleFunc("/drivers/upload", deploymentFeature(adminUploadDriverHandler, "drivers")).Methods("POST")
+	admin.HandleFunc("/drivers/setup", deploymentFeature(adminSetupPrinterHandler, "drivers")).Methods("POST")
 	// 驱动安装/卸载/一键设置改为异步任务（编译型驱动几分钟，会被全局
 	// WriteTimeout=120s 掐断），这里提供任务状态与增量日志的轮询入口。
 	// jobId 是 randomToken() 生成的不透明大写 base32 串，故约束放宽到字母数字。
-	admin.HandleFunc("/drivers/jobs/{id:[A-Za-z0-9]+}", adminDriverJobHandler).Methods("GET")
+	admin.HandleFunc("/drivers/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(adminDriverJobHandler, "drivers")).Methods("GET")
+
+	admin.HandleFunc("/drivers/queues", fnosQueuesHandler).Methods("GET")
+	admin.HandleFunc("/drivers/queues/{name}/sharing", fnosQueueSharingHandler).Methods("PUT")
 
 	// 字体管理（原生中文打印支持）：查看自定义字体、上传、删除、刷新缓存。
 	admin.HandleFunc("/fonts", adminListFontsHandler).Methods("GET")

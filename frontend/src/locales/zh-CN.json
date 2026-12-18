@@ -1,5 +1,15 @@
 {
   "ui": {
+    "fnos_device_uri": "设备 URI",
+    "fnos_printer_model": "打印机型号（可选）",
+    "fnos_uploaded_ppds": "已上传的 PPD",
+    "fnos_queue_sharing": "局域网 IPP 和 AirPrint",
+    "fnos_share_queue": "共享此队列",
+    "fnos_ppd_only": "可上传 PPD，使用安装包内置的滤镜。",
+    "fnos_sharing_off": "在飞牛应用设置中启用局域网 IPP 和 AirPrint。",
+    "fnos_sharing_on": "局域网 IPP 和 AirPrint 已启用。",
+    "fnos_sharing_ipp_only": "局域网 IPP 已启用。AirPrint 广播不可用。",
+    "fnos_sharing_port_conflict": "TCP 631 已被占用，局域网共享未启动。",
     "update_available": "发现新版本（{version}）",
     "quality_draft": "草稿",
     "quality_standard": "标准",

@@ -1,5 +1,15 @@
 {
   "ui": {
+    "fnos_device_uri": "Device URI",
+    "fnos_printer_model": "Printer model (optional)",
+    "fnos_uploaded_ppds": "Uploaded PPDs",
+    "fnos_queue_sharing": "LAN IPP and AirPrint",
+    "fnos_share_queue": "Share this queue",
+    "fnos_ppd_only": "Upload a PPD that uses a bundled print filter.",
+    "fnos_sharing_off": "Enable LAN IPP and AirPrint in fnOS App Settings.",
+    "fnos_sharing_on": "LAN IPP and AirPrint are enabled.",
+    "fnos_sharing_ipp_only": "LAN IPP is enabled. AirPrint discovery is unavailable.",
+    "fnos_sharing_port_conflict": "TCP 631 is in use. LAN sharing is off.",
     "update_available": "Update available ({version})",
     "quality_draft": "Draft",
     "quality_standard": "Standard",

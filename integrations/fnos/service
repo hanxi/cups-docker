@@ -1,0 +1,278 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+
+variant=$(cat "$TRIM_APPDEST/variant")
+database="$TRIM_PKGVAR/database"
+settings="$TRIM_PKGVAR/settings"
+root="$TRIM_APPDEST/runtime"
+runtime="$TRIM_PKGTMP/service"
+port=${wizard_port:-${TRIM_SERVICE_PORT:-}}
+log="$TRIM_PKGTMP/cups-web.log"
+
+message() {
+    printf '%s\n' "$*" >&2
+    if [[ -n ${TRIM_TEMP_LOGFILE:-} ]]; then
+        printf '%s\n' "$*" > "$TRIM_TEMP_LOGFILE"
+    fi
+}
+
+validate() {
+    if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); then
+        message 'Web port must be between 1024 and 65535.'
+        return 1
+    fi
+    if [[ "$variant" == aio ]]; then
+        if [[ ${wizard_share:-false} == true && "$port" == 631 ]]; then
+            message 'Choose a Web port other than 631 when IPP sharing is enabled.'
+            return 1
+        fi
+        return
+    fi
+    case ${wizard_connection:-tcp} in
+        tcp)
+            if [[ ! ${wizard_cups_host:-} =~ ^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$ ]]; then
+                message 'Enter a CUPS hostname or IP address and optional port.'
+                return 1
+            fi
+            ;;
+        socket)
+            if [[ ! ${wizard_cups_socket:-} =~ ^/[^[:cntrl:]]+/[^/[:cntrl:]]+$ ||
+                  "/${wizard_cups_socket}/" == */../* || "${wizard_cups_socket}" == /dev/* ]]; then
+                message 'Enter an absolute CUPS socket path.'
+                return 1
+            fi
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# install_init can run before the new files are present. The callback validates again.
+action=${1:-}
+[[ "$action" != validate ]] || { validate; exit; }
+
+mount_runtime() {
+    mount -t tmpfs -o mode=0755,nosuid tmpfs "$root/run"
+    mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$root/tmp"
+    mount -t tmpfs -o mode=0755,nosuid tmpfs "$root/dev"
+    local node
+    for node in null zero random urandom; do
+        touch "$root/dev/$node"
+        mount --bind "/dev/$node" "$root/dev/$node"
+    done
+    ln -s /proc/self/fd "$root/dev/fd"
+    mount --bind /proc "$root/proc"
+    mount -o remount,bind,ro "$root/proc"
+    mkdir -p "$root/run/cups-web" "$root/run/fnos"
+    mount --bind "$runtime" "$root/run/fnos"
+}
+
+if [[ "$action" == init || "$action" == run ]]; then
+    mount_runtime
+    mount --bind "$database" "$root/data"
+    if [[ "$action" == init ]]; then
+        exec chroot --userspec="$TRIM_UID:$TRIM_GID" "$root" /opt/fnos/service init
+    fi
+    rm -f -- "$runtime/warning"
+    for dir in uploads scans; do
+        mount --bind "$TRIM_PKGVAR/$dir" "$root/$dir"
+    done
+    for pair in home:data/home; do
+        mkdir -p "$root/${pair#*:}"
+        mount --bind "$TRIM_PKGVAR/${pair%:*}" "$root/${pair#*:}"
+    done
+    chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$root/etc/ghostscript/cidfmap.local"
+    find "$root/usr/share/ghostscript" -path "*/Resource/Init/cidfmap" -exec chown "$TRIM_UID:$TRIM_GID" {} +
+    mkdir -p "$database/fonts"
+    chown "$TRIM_UID:$TRIM_GID" "$database/fonts"
+    if [[ -f /etc/resolv.conf ]]; then
+        cp -L /etc/resolv.conf "$root/etc/resolv.conf"
+    fi
+    connection=$(cat "$settings/connection")
+    cups_host=$(cat "$settings/host")
+    cups_socket=""
+    host_bus=false
+    if [[ "$variant" == aio ]]; then
+        for pair in cups:etc/cups cups-spool:var/spool/cups cups-cache:var/cache/cups \
+                    ipp-usb:var/ipp-usb ppds:usr/share/cups/model/custom; do
+            mkdir -p "$root/${pair#*:}"
+            mount --bind "$TRIM_PKGVAR/${pair%:*}" "$root/${pair#*:}"
+        done
+        if [[ -d /dev/bus/usb ]]; then
+            mkdir -p "$root/dev/bus/usb"
+            mount --bind /dev/bus/usb "$root/dev/bus/usb"
+        fi
+        mount --bind /sys "$root/sys"
+        mount -o remount,bind,ro "$root/sys"
+        if [[ -S /run/dbus/system_bus_socket ]] && command -v busctl >/dev/null &&
+            timeout 3 busctl --system --no-pager --acquired list 2>/dev/null |
+                grep -q '^org.freedesktop.Avahi[[:space:]]'; then
+            mkdir -p "$root/run/dbus"
+            mount --bind /run/dbus "$root/run/dbus"
+            host_bus=true
+        fi
+        cups_socket=/run/cups/cups.sock
+    elif [[ "$connection" == socket ]]; then
+        socket=$(cat "$settings/socket")
+        mkdir -p "$root/run/external-cups"
+        mount --bind "$(dirname "$socket")" "$root/run/external-cups"
+        mount -o remount,bind,ro "$root/run/external-cups"
+        cups_socket="/run/external-cups/${socket##*/}"
+    fi
+    exec chroot "$root" /opt/fnos/service run "$variant" "$(cat "$settings/port")" \
+        "$(cat "$settings/share")" "$host_bus" "$cups_host" "$cups_socket"
+fi
+
+# The parent of these paths remains owned by fnOS. Only data subdirectories
+# intended for CUPS Web are owned by the package account.
+install -d -m 0755 -o root -g root "$TRIM_PKGVAR"
+install -d -m 0700 -o root -g root "$settings" "$runtime"
+exec 9>"$runtime/lifecycle.lock"
+flock 9
+
+birth() {
+    local stat
+    IFS= read -r stat 2>/dev/null < "/proc/$1/stat" || return 1
+    local -a fields
+    read -r -a fields <<< "${stat##*) }"
+    [[ ${fields[0]:-Z} != Z ]] && printf '%s\n' "${fields[19]}"
+}
+
+running() {
+    [[ -s "$runtime/pid" ]] && read -r pid started < "$runtime/pid" &&
+        [[ "$pid" =~ ^[1-9][0-9]*$ && "$(birth "$pid")" == "$started" ]]
+}
+
+stop() {
+    if ! running; then return 0; fi
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    for ((attempt=0; attempt<100; attempt++)); do
+        if ! running; then return 0; fi
+        sleep .2
+    done
+    message 'The CUPS Web service did not stop within 20 seconds.'
+    return 1
+}
+
+setup_runtime() {
+    local stage
+    [[ -f "$root/.ready" ]] && return 0
+    stage=$(mktemp -d "$TRIM_APPDEST/runtime.XXXXXX")
+    if ! (
+        set -e
+        tar -xzf "$TRIM_APPDEST/runtime.tar" -C "$stage" --numeric-owner
+        mkdir -p "$stage"/{run,tmp,proc,sys,dev,opt/fnos,data,uploads,scans}
+        mkdir -p "$stage"/usr/share/cups/model/custom
+        mkdir -p "$stage"/usr/share/fonts/truetype/custom
+        mkdir -p "$stage"/etc/ghostscript
+        cp "$TRIM_APPDEST/inside" "$stage/opt/fnos/service"
+        cp "$TRIM_APPDEST/usb-access.py" "$stage/opt/fnos/"
+        cp "$TRIM_APPDEST"/cups*.conf "$stage/opt/fnos/"
+        if [[ "$variant" == aio ]]; then
+            sed -n '/^<Policy default>/,/^<\/Policy>/p' "$stage/etc/cups/cupsd.conf" >> "$stage/opt/fnos/cupsd.conf"
+        fi
+        # Keep package UIDs in sync with fnOS without changing host accounts.
+        chroot "$stage" groupadd --non-unique --gid "$TRIM_GID" cups-web
+        chroot "$stage" useradd --non-unique --uid "$TRIM_UID" --gid cups-web --no-create-home --home-dir /data/home cups-web
+        chmod 0755 "$stage"
+        touch "$stage/.ready"
+    ); then
+        rm -rf -- "$stage"
+        message 'Failed to prepare the bundled runtime.'
+        return 1
+    fi
+    mv -T -- "$stage" "$root"
+}
+
+prepare_data() {
+    local dir
+    for dir in database uploads scans ppds home; do
+        install -d -m 0750 -o "$TRIM_UID" -g "$TRIM_GID" "$TRIM_PKGVAR/$dir"
+    done
+    if [[ "$variant" == aio ]]; then
+        for dir in cups cups-spool cups-cache ipp-usb; do
+            install -d -m 0755 -o root -g root "$TRIM_PKGVAR/$dir"
+        done
+        if [[ ! -f "$TRIM_PKGVAR/cups/.initialized" ]]; then
+            cp -a -n "$root/etc/cups/." "$TRIM_PKGVAR/cups/"
+            install -d -m 0700 "$TRIM_PKGVAR/cups/ssl"
+            touch "$TRIM_PKGVAR/cups/.initialized"
+        fi
+    fi
+}
+
+save_settings() {
+    printf '%s\n' "$port" > "$settings/port"
+    printf '%s\n' "${wizard_share:-false}" > "$settings/share"
+    printf '%s\n' "${wizard_connection:-tcp}" > "$settings/connection"
+    printf '%s\n' "${wizard_cups_host:-localhost:631}" > "$settings/host"
+    printf '%s\n' "${wizard_cups_socket:-}" > "$settings/socket"
+}
+
+start() {
+    if running; then return 0; fi
+    setup_runtime
+    prepare_data
+    port=$(cat "$settings/port")
+    rm -f -- "$runtime/ready"
+    mv -f -- "$log" "$log.previous" 2>/dev/null || true
+    # Only the mount namespace is private. The services use the NAS network for
+    # LAN IPP and mDNS. Mounts disappear with the last process in the namespace.
+    env -u wizard_password setsid unshare --mount --propagation private -- "$0" run         </dev/null >"$log" 2>&1 9>&- &
+    local child=$! marker
+    if ! marker=$(birth "$child"); then
+        message 'CUPS Web exited during startup.'
+        return 1
+    fi
+    printf '%s %s\n' "$child" "$marker" > "$runtime/pid"
+    for ((attempt=0; attempt<150; attempt++)); do
+        if ! running; then break; fi
+        if [[ -f "$runtime/ready" ]]; then
+            if [[ -s "$runtime/warning" ]]; then
+                message "$(cat "$runtime/warning")"
+            fi
+            return 0
+        fi
+        sleep .2
+    done
+    stop
+    message "CUPS Web failed to start. See $log."
+    return 1
+}
+
+# The namespace child must skip the lifecycle lock held by the parent start.
+case "$action" in
+    install)
+        validate
+        setup_runtime
+        prepare_data
+        # The database bind mount must also be confined to a private namespace.
+        printf %s "${wizard_password:-}" | env -u wizard_password unshare --mount --propagation private -- "$0" init
+        save_settings
+        ;;
+    start) start ;;
+    stop) stop ;;
+    status)
+        if ! running || [[ ! -f "$runtime/ready" ]]; then exit 3; fi
+        if [[ -s "$runtime/warning" ]]; then message "$(cat "$runtime/warning")"; fi
+        ;;
+    configure)
+        validate
+        local_running=false
+        if running; then local_running=true; fi
+        if [[ "$local_running" == true ]]; then stop; fi
+        backup=$(mktemp -d "$runtime/config.XXXXXX")
+        cp -a "$settings/." "$backup/"
+        save_settings
+        if [[ "$local_running" == true ]] && ! start; then
+            cp -a "$backup/." "$settings/"
+            start || true
+            rm -rf -- "$backup"
+            message 'Could not apply settings. The previous settings were restored.'
+            exit 1
+        fi
+        rm -rf -- "$backup"
+        ;;
+    upgrade) setup_runtime ;;
+    *) exit 1 ;;
+esac

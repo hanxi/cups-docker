@@ -186,6 +186,7 @@ func cupsGetPrintersResponse() ([]byte, error) {
 			goipp.MakeAttribute("printer-info", goipp.TagText, goipp.String("三楼财务室")),
 			goipp.MakeAttribute("printer-location", goipp.TagText, goipp.String("3F")),
 			goipp.MakeAttribute("printer-make-and-model", goipp.TagText, goipp.String("HP LaserJet 1020")),
+			goipp.MakeAttribute("printer-is-shared", goipp.TagBoolean, goipp.Boolean(true)),
 		}},
 		{Tag: goipp.TagPrinterGroup, Attrs: goipp.Attributes{
 			goipp.MakeAttribute("printer-name", goipp.TagName, goipp.String("HP_1020_2")),
@@ -242,6 +243,9 @@ func TestListPrintersIPP(t *testing.T) {
 	if want := "http://" + hostOnly + "/printers/HP_1020"; p.URI != want {
 		t.Errorf("printer[0].URI = %q, want %q", p.URI, want)
 	}
+	if p.Shared == nil || !*p.Shared || printers[1].Shared != nil {
+		t.Errorf("unexpected printer-is-shared values: %+v", printers)
+	}
 	if printers[1].Info != "一楼前台" {
 		t.Errorf("printer[1].Info = %q, want trimmed 一楼前台", printers[1].Info)
 	}
@@ -250,7 +254,7 @@ func TestListPrintersIPP(t *testing.T) {
 	if len(gotRequested) == 0 {
 		t.Error("request did not carry requested-attributes")
 	}
-	for _, want := range []string{"printer-name", "printer-info"} {
+	for _, want := range []string{"printer-name", "printer-info", "printer-is-shared"} {
 		if !slices.Contains(gotRequested, want) {
 			t.Errorf("requested-attributes missing %q: %v", want, gotRequested)
 		}

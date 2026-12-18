@@ -223,9 +223,14 @@ Automation scripts can upload a file to `POST /api/print` with `preset_name` to 
 
 ## 🚀 Quick Start
 
+### Native fnOS installation
+
+Install the FPK manually in the fnOS App Center. AIO includes CUPS, print drivers, scanning, and AirPrint. Web connects to an existing CUPS server. Both variants bundle document conversion tools and are available for amd64 and arm64. See the [fnOS installation guide](docs/en/fnos.md).
+
 Choose a deployment:
 
-- [Docker Deployment](#docker-deployment) runs CUPS and the web app together and is recommended for a new installation.
+- [Native fnOS installation](docs/en/fnos.md) installs an FPK through App Center.
+- [Docker Deployment](#docker-deployment) runs CUPS and the web app together.
 - [Web-Only Image](#web-only-image-external-cups) connects to an existing CUPS server or a separate CUPS image.
 - [Standalone Binary](#standalone-binary) runs the web app on a host with CUPS already configured.
 

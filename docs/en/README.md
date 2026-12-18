@@ -6,6 +6,7 @@ This directory covers the architecture, troubleshooting, and decisions behind th
 
 | Document | Contents |
 | --- | --- |
+| [Install on fnOS](fnos.md) | Package selection, native installation, LAN IPP, and AirPrint |
 | [Architecture](architecture.md) | Technology choices and external dependencies |
 | [PDF pipeline](pdf-pipeline.md) | PDF normalization, CJK fonts, preview behavior, and timeouts |
 | [Driver management](driver-management.md) | Driver persistence, package uploads, printer discovery, and asynchronous jobs |

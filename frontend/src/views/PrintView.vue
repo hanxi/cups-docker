@@ -92,12 +92,16 @@
           :total-size="multiImageTotalSize"
           :gs-applying="gsApplying"
           :gs-applied="gsApplied"
+          :preprocess-applying="preprocessApplying"
+          :preprocess-applied="preprocessApplied"
+          :preprocess-available="preprocessAvailable"
           @file-selected="processFile"
           @files-selected="processMultipleImages"
           @files-batch-selected="processBatchFiles"
           @clear="clearFile"
           @convert="convertToPdf"
           @apply-gs="applyGsNormalization"
+          @apply-preprocess="applyPreprocess"
           @print="uploadAndPrint"
         />
 
@@ -456,6 +460,10 @@ const displayName = computed(() => typeof fileDisplayName.value === 'string' ? f
 // 是否对当前 PDF 应用了后端 gs 规范化（仅 PDF 上传后通过 UI 按钮显式触发）
 const gsApplying = ref(false)
 const gsApplied = ref(false)
+// 是否对当前 PDF 应用了可选上传预处理，以及后端是否配置了预处理命令
+const preprocessApplying = ref(false)
+const preprocessApplied = ref(false)
+const preprocessAvailable = ref(false)
 
 // ─── 批量打印 ────────────────────────────────────────────
 const batchFiles = ref([])
@@ -877,12 +885,27 @@ function clearFile() {
   fileDisplayName.value = ''
   gsApplying.value = false
   gsApplied.value = false
+  preprocessApplying.value = false
+  preprocessApplied.value = false
   batchFiles.value = []
+}
+
+async function loadPreprocessAvailability() {
+  try {
+    const resp = await fetch('/api/public-settings')
+    if (!resp.ok) return
+    const data = await resp.json()
+    preprocessAvailable.value = data?.preprocessAvailable === true
+  } catch (e) {
+    preprocessAvailable.value = false
+  }
 }
 
 function processFile(f) {
   clearFile()
   selectedFile.value = f
+  preprocessApplying.value = false
+  preprocessApplied.value = false
   fileDisplayName.value = ''
   downloadName.value = f.name.replace(/\.[^/.]+$/, '') + '.pdf'
 
@@ -1325,6 +1348,58 @@ async function applyGsNormalization(forceAllowFallback = false) {
   }
 }
 
+// 对当前 PDF 显式应用管理员配置的上传预处理脚本。
+// 后端 /api/convert 在 preprocess=true 时先跑钩子，再把（可能被替换的）PDF 回传；
+// 这里用返回的 blob 同步替换预览与打印字节，打印时不再带 preprocess 避免重复执行。
+async function applyPreprocess() {
+  const f = selectedFile.value
+  if (!f || f.type !== 'application/pdf' || !preprocessAvailable.value) return
+  if (preprocessApplying.value || preprocessApplied.value) return
+  preprocessApplying.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', f, f.name)
+    fd.append('preprocess', 'true')
+    const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+    if (!resp.ok) throw new Error(await readError(resp))
+    const status = (resp.headers.get('X-Preprocess-Status') || '').trim()
+    const blob = await resp.blob()
+    // 用户在期间换/清了文件，丢弃结果
+    if (selectedFile.value !== f) return
+    clearPreviewUrl()
+    previewUrl.value = URL.createObjectURL(blob)
+    previewType.value = 'pdf'
+    textPreview.value = ''
+    pdfBlob.value = blob
+    const notAppliedTitles = {
+      timeout: 'ui.preprocess_timeout_showing_original',
+      failed: 'ui.preprocess_failed_showing_original',
+      unchanged: 'ui.preprocess_unchanged_showing_original',
+      disabled: 'ui.preprocess_disabled_showing_original'
+    }
+    const notAppliedKey = notAppliedTitles[status]
+    // 空头（如配置读取失败）或未知状态都不能当成功；保留按钮可重试。
+    if (!status) {
+      toast.add({ title: t('ui.preprocess_result_unconfirmed'), color: 'warning', icon: 'i-lucide-alert-triangle' })
+      return
+    }
+    if (notAppliedKey) {
+      toast.add({ title: t(notAppliedKey), description: status, color: 'warning', icon: 'i-lucide-alert-triangle' })
+      return
+    }
+    if (status !== 'ok') {
+      toast.add({ title: t('ui.preprocess_result_unconfirmed'), description: status, color: 'warning', icon: 'i-lucide-alert-triangle' })
+      return
+    }
+    preprocessApplied.value = true
+    toast.add({ title: t('ui.preprocess_applied'), color: 'success', icon: 'i-lucide-check-circle' })
+  } catch (e) {
+    toast.add({ title: t('ui.preprocess_request_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+  } finally {
+    preprocessApplying.value = false
+  }
+}
+
 // ─── 打印 ─────────────────────────────────────────────────
 async function uploadAndPrint(forceAllowFallback = false) {
   if (!printer.value) { toast.add({ title: t('ui.select_a_printer_2'), color: 'warning' }); return }
@@ -1710,7 +1785,7 @@ let unmounted = false
 
 // ─── 生命周期 ─────────────────────────────────────────────
 onMounted(async () => {
-  await Promise.all([loadPrinters(), loadDefaultPreset()])
+  await Promise.all([loadPrinters(), loadDefaultPreset(), loadPreprocessAvailability()])
   if (unmounted) return
   if (printMode.value === 'standard') {
     applyPrintSettings(readLastPrintSettings())

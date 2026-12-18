@@ -18,6 +18,7 @@
 | [conventions.md](conventions.md) | 常见开发任务步骤模板（新增 API/DB/页面/文件类型/驱动）、调试测试、Go/Vue 代码风格、Git 提交约定 |
 | [printer-options.md](printer-options.md) | 驱动纸张、无边距、介质与质量选项，参数快照及照片队列批量执行（issue #122） |
 | [print-preset-api.md](print-preset-api.md) | 按名称使用打印预置，包含认证、参数覆盖、切换打印机及 curl 示例 |
+| [upload-preprocess.md](upload-preprocess.md) | 上传预处理：单脚本配置、请求参数、脚本怎么调、结果状态、预览一致性和大文件超时 |
 | [windows-shared-printer.md](windows-shared-printer.md) | 将 Windows SMB 共享添加到 CUPS，配置打印专用账号、驱动与 Docker 桥接网络，验证打印链路 |
 | [界面截图](screenshots/README.md) | 桌面、平板和手机上的全部页面，以及打印模式和定时任务表单 |
 | [版本日志](../CHANGELOG.md) | 正式版本的更新内容和相关提交 |

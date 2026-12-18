@@ -50,6 +50,17 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 
+	ctx, cancel := convertTimeoutContext(r.Context())
+	defer cancel()
+
+	var preprocessState preprocessStatus
+	if parsePreprocessValue(r.FormValue("preprocess")) {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			preprocessState = runUploadPreprocess(ctx, inPath, timeoutSec)
+		}
+	}
+
 	if !fileHasPDFHeader(inPath) {
 		writeJSONError(w, http.StatusBadRequest, "不是有效的 PDF 文件")
 		return
@@ -60,9 +71,6 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "ghostscript not found, cannot render PDF to images")
 		return
 	}
-
-	ctx, cancel := convertTimeoutContext(r.Context())
-	defer cancel()
 
 	// 页数不可信（estimated）时不拦截越界，交给 gs 渲染结果判断。
 	pages, estimated, _ := countPDFPagesWithFallback(ctx, inPath)
@@ -77,6 +85,9 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if preprocessState != "" {
+		w.Header().Set("X-Preprocess-Status", string(preprocessState))
+	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
 	if !estimated {

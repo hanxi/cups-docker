@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -46,13 +48,15 @@ type adminUserResponse struct {
 }
 
 type settingsPayload struct {
-	RetentionDays     *int64  `json:"retentionDays"`
-	SaveHistory       *bool   `json:"saveHistory"`
-	MaxPagesPerJob    *int64  `json:"maxPagesPerJob"`
-	MaxUploadBytes    *int64  `json:"maxUploadBytes"`
-	CustomCSS         *string `json:"customCss"`
-	GuestMode         *bool   `json:"guestMode"`
-	AllowFontFallback *bool   `json:"allowFontFallback"`
+	RetentionDays              *int64  `json:"retentionDays"`
+	SaveHistory                *bool   `json:"saveHistory"`
+	MaxPagesPerJob             *int64  `json:"maxPagesPerJob"`
+	MaxUploadBytes             *int64  `json:"maxUploadBytes"`
+	CustomCSS                  *string `json:"customCss"`
+	GuestMode                  *bool   `json:"guestMode"`
+	AllowFontFallback          *bool   `json:"allowFontFallback"`
+	UploadPreprocessCmd        *string `json:"uploadPreprocessCmd"`
+	UploadPreprocessTimeoutSec *int64  `json:"uploadPreprocessTimeoutSec"`
 }
 
 // customCSSMaxLen 是自定义 CSS 的字节上限（32 KiB）。
@@ -273,6 +277,8 @@ func adminGetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	var customCSS string
 	var guestMode int64
 	var allowFontFallback int64
+	var uploadPreprocessCmd string
+	var uploadPreprocessTimeout int64
 	err := appStore.WithTx(r.Context(), true, func(tx *sql.Tx) error {
 		val, err := store.GetSettingInt(r.Context(), tx, store.SettingRetentionDays, 0)
 		if err != nil {
@@ -309,6 +315,16 @@ func adminGetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		allowFontFallback = aff
+		upc, err := store.GetSettingString(r.Context(), tx, store.SettingUploadPreprocessCmd, "")
+		if err != nil {
+			return err
+		}
+		uploadPreprocessCmd = upc
+		upt, err := store.GetSettingInt(r.Context(), tx, store.SettingUploadPreprocessTimeoutSec, int64(defaultPreprocessTimeoutSec))
+		if err != nil {
+			return err
+		}
+		uploadPreprocessTimeout = upt
 		return nil
 	})
 	if err != nil {
@@ -316,13 +332,15 @@ func adminGetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]interface{}{
-		"retentionDays":     retention,
-		"saveHistory":       saveHistory != 0,
-		"maxPagesPerJob":    maxPages,
-		"maxUploadBytes":    maxBytes,
-		"customCss":         customCSS,
-		"guestMode":         guestMode != 0,
-		"allowFontFallback": allowFontFallback != 0,
+		"retentionDays":              retention,
+		"saveHistory":                saveHistory != 0,
+		"maxPagesPerJob":             maxPages,
+		"maxUploadBytes":             maxBytes,
+		"customCss":                  customCSS,
+		"guestMode":                  guestMode != 0,
+		"allowFontFallback":          allowFontFallback != 0,
+		"uploadPreprocessCmd":        uploadPreprocessCmd,
+		"uploadPreprocessTimeoutSec": uploadPreprocessTimeout,
 	})
 }
 
@@ -334,6 +352,7 @@ func adminGetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 func publicSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	var customCSS string
 	var guestMode int64
+	var preprocessCmd string
 	_ = appStore.WithTx(r.Context(), true, func(tx *sql.Tx) error {
 		if v, err := store.GetSettingString(r.Context(), tx, store.SettingCustomCSS, ""); err == nil {
 			customCSS = v
@@ -341,11 +360,15 @@ func publicSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		if v, err := store.GetSettingInt(r.Context(), tx, store.SettingGuestMode, 0); err == nil {
 			guestMode = v
 		}
+		if v, err := store.GetSettingString(r.Context(), tx, store.SettingUploadPreprocessCmd, ""); err == nil {
+			preprocessCmd = v
+		}
 		return nil
 	})
 	writeJSON(w, map[string]interface{}{
-		"customCss": customCSS,
-		"guestMode": guestMode != 0,
+		"customCss":           customCSS,
+		"guestMode":           guestMode != 0,
+		"preprocessAvailable": strings.TrimSpace(preprocessCmd) != "",
 	})
 }
 
@@ -413,6 +436,33 @@ func adminUpdateSettingsHandler(w http.ResponseWriter, r *http.Request) {
 				v = 1
 			}
 			if err := store.SetSettingInt(r.Context(), tx, store.SettingAllowFontFallback, v); err != nil {
+				return err
+			}
+		}
+		if payload.UploadPreprocessCmd != nil {
+			cmd := strings.TrimSpace(*payload.UploadPreprocessCmd)
+			if cmd != "" {
+				if !filepath.IsAbs(cmd) || len(strings.Fields(cmd)) != 1 {
+					return errors.New("invalid uploadPreprocessCmd")
+				}
+				info, err := os.Stat(cmd)
+				if err != nil {
+					return errors.New("uploadPreprocessCmd not accessible: " + err.Error())
+				}
+				if info.IsDir() || info.Mode()&0111 == 0 {
+					return errors.New("uploadPreprocessCmd is not an executable file")
+				}
+			}
+			if err := store.SetSettingString(r.Context(), tx, store.SettingUploadPreprocessCmd, cmd); err != nil {
+				return err
+			}
+		}
+		if payload.UploadPreprocessTimeoutSec != nil {
+			v := *payload.UploadPreprocessTimeoutSec
+			if v < 1 || v > int64(maxPreprocessTimeoutSec) {
+				return errors.New("invalid uploadPreprocessTimeoutSec")
+			}
+			if err := store.SetSettingInt(r.Context(), tx, store.SettingUploadPreprocessTimeoutSec, v); err != nil {
 				return err
 			}
 		}

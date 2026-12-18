@@ -102,6 +102,14 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := convertTimeoutContext(r.Context())
 	defer cancel()
 
+	var preprocessState preprocessStatus
+	if parsePreprocessValue(r.FormValue("preprocess")) {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			preprocessState = runUploadPreprocess(ctx, inPath, timeoutSec)
+		}
+	}
+
 	kind := detectFileKind(inPath, fh.Filename)
 	if kind == fileKindOffice || (kind == fileKindPDF && r.FormValue("normalize") == "true") {
 		if !isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback")) {
@@ -161,6 +169,9 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	name := base[0 : len(base)-len(ext)]
 	outFilename = name + ".pdf"
 
+	if preprocessState != "" {
+		w.Header().Set("X-Preprocess-Status", string(preprocessState))
+	}
 	streamPDF(w, outPath, outFilename)
 }
 

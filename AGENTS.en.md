@@ -124,6 +124,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 | GET | `/api/csrf` | Refresh CSRF token |
 | GET | `/api/session` | Query session |
 | GET | `/api/version` | Build version |
+| GET | `/api/public-settings` | Small set of settings readable before login: `customCss`, `guestMode`, `preprocessAvailable` (boolean: is an upload-preprocess command set; the path is never exposed) |
 | GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText, localDevices}`; the login page renders from it |
 | GET | `/api/oidc/login` · `/api/oidc/callback` | OIDC sign-in redirect / callback. Registered only when `OIDC_ENABLED=true`; see [docs/en/oidc.md](docs/en/oidc.md) |
 | POST | `/api/passkey/login/begin` · `login/finish` | Passkey discoverable-credential sign-in (no username). Registered only when `PASSKEY_ENABLED=true` |
@@ -287,6 +288,8 @@ Each `customDebs[]` item is an informational `CustomDebPackage` with `filename`,
 | `photo_date_watermark` | `"true"` / `"false"` | Photo date watermark |
 | `watermark_text` | string | Text watermark. An empty string clears the inherited watermark. |
 | `allow_font_fallback` | `"true"` / `"false"` | Allow font fallback for this request. System settings can also enable it globally. |
+| `preprocess` | `"true"` / `"false"` | Opt in to upload preprocessing. Only exactly `"true"` runs the script; other values (including future numbered or comma-separated forms) mean "not processed" and return no error. The value syntax has room to grow. |
+| `preprocess_timeout` | int (seconds, 1–60) | Budget for this run. Clamped to 1–60 and capped by the `upload_preprocess_timeout_sec` setting and the endpoint's remaining budget (≤60s); it can only shorten the budget, never raise it above the setting key. |
 | `per_page` | `1` / `2` / `4` / `6` / `9` | Number of photos per page. Defaults to one. |
 | `rotations` | Comma-separated `0` / `90` / `180` / `270` | Rotation in degrees for each photo. Defaults to zero for every photo. |
 | `name` | string | File name of the PDF created from multiple photos |
@@ -351,7 +354,7 @@ Index: `idx_scan_records_user_time (user_id, created_at)`. Administrators can vi
 
 ### `settings`
 
-Key-value table. Current keys are `retention_days` (`0` means keep forever), `save_history`, `max_pages_per_job`, `max_upload_bytes`, `custom_css`, `guest_mode`, `allow_font_fallback` (`0` means block on missing fonts, `1` allows automatic substitution), `session_hash_key`, and `session_block_key`.
+Key-value table. Current keys are `retention_days` (`0` means keep forever), `save_history`, `max_pages_per_job`, `max_upload_bytes`, `custom_css`, `guest_mode`, `allow_font_fallback` (`0` means block on missing fonts, `1` allows automatic substitution), `upload_preprocess_cmd` (absolute path to the preprocessing script; empty disables it; must already exist and be executable before saving), `upload_preprocess_timeout_sec` (default 30, 1–60; both the default budget and the ceiling), `session_hash_key`, and `session_block_key`. See [docs/en/upload-preprocess.md](docs/en/upload-preprocess.md).
 
 ### `webauthn_credentials` (passkeys)
 

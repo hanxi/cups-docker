@@ -94,6 +94,15 @@
             @click="$emit('apply-gs')"
           >{{ gsApplied ? t('ui.normalised') : t('ui.apply_ghostscript_normalisation') }}</UButton>
           <UButton
+            v-if="isPdf && preprocessAvailable"
+            variant="ghost"
+            size="xs"
+            :icon="preprocessApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
+            :loading="preprocessApplying"
+            :disabled="preprocessApplied || preprocessApplying"
+            @click="$emit('apply-preprocess')"
+          >{{ preprocessApplied ? t('ui.preprocess_applied') : t('ui.apply_preprocess') }}</UButton>
+          <UButton
             v-if="converted && pdfBlob && previewUrl"
             variant="ghost"
             size="xs"
@@ -129,10 +138,13 @@ const props = defineProps({
   isMultiImage: { type: Boolean, default: false },
   totalSize: { type: Number, default: 0 },
   gsApplying: { type: Boolean, default: false },
-  gsApplied: { type: Boolean, default: false }
+  gsApplied: { type: Boolean, default: false },
+  preprocessApplying: { type: Boolean, default: false },
+  preprocessApplied: { type: Boolean, default: false },
+  preprocessAvailable: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'apply-gs', 'print', 'download'])
+const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'apply-gs', 'apply-preprocess', 'print', 'download'])
 
 const isPdf = computed(() => props.selectedFile?.type === 'application/pdf')
 

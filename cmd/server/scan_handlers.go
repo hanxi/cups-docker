@@ -345,14 +345,12 @@ func isM1136Scanner(device string) bool {
 // buildScanGeometryArgs 探测设备的几何选项并返回需要追加给 scanimage 的参数。
 //
 // 优先级:
-//   - 同时有 --tl-x/--tl-y/--br-x/--br-y 的 range max → 追加左上顶到 0、
+//   - 同时有 --br-x/--br-y 的 range max → 追加左上顶到 0、
 //     右下顶到 max(escl 后端语义)
-//   - 否则同时有 -x/-y 的 range max → 追加 -x max -y max(老式 SANE 语义,
-//     -x/-y 是窗口宽/高;单靠 -x/-y 时不需要指定原点)
+//   - 否则同时有 -x/-y 的 range max → 追加窗口宽/高，应用对应机型的尺寸上限
 //   - 都没有 → 返回空切片,行为不变
 //
-// listScanOptions 报错、返回值缺失或抽出的 max 无法通过数字守卫时,一律降级
-// 到「不追加」并把原因写进日志,保留扫描任务本身继续跑的机会。
+// 探测失败或找不到有效范围时使用驱动默认区域。
 func buildScanGeometryArgs(ctx context.Context, logBuf *scanBuffer, device string) []string {
 	// -A 有时候会因为设备刚断连等原因失败;别让它拖垮扫描任务本身,
 	// 给一个独立的短超时。
@@ -385,6 +383,17 @@ func buildScanGeometryArgs(ctx context.Context, logBuf *scanBuffer, device strin
 			}
 		}
 	}
+	model, _, _ := strings.Cut(device, "?")
+	if model == "hpaio:/usb/Deskjet_1050_J410_series" {
+		// J410 拒绝驱动报告的最大扫描区域，使用实扫验证过的尺寸作为上限 (issue #147)。
+		x, okX := limitScanDimensionMM(opts["x"], 215.8)
+		y, okY := limitScanDimensionMM(opts["y"], 296.9)
+		if !okX || !okY {
+			fmt.Fprintln(logBuf, "warn: 无法根据设备报告的范围设置 J410 扫描区域，使用驱动默认区域")
+			return nil
+		}
+		return []string{"-x", x, "-y", y}
+	}
 	if x, okX := maxOf("x"); okX {
 		if y, okY := maxOf("y"); okY {
 			if isM1136Scanner(device) {
@@ -398,6 +407,21 @@ func buildScanGeometryArgs(ctx context.Context, logBuf *scanBuffer, device strin
 		}
 	}
 	return nil
+}
+
+func limitScanDimensionMM(opt ScanOption, limit float64) (string, bool) {
+	if opt.Type != "range" || opt.Unit != "mm" || !isNumericScanValue(opt.Min) || !isNumericScanValue(opt.Max) {
+		return "", false
+	}
+	minSize, minErr := strconv.ParseFloat(opt.Min, 64)
+	maxSize, maxErr := strconv.ParseFloat(opt.Max, 64)
+	if minErr != nil || maxErr != nil || minSize < 0 || maxSize <= 0 || maxSize < minSize || limit < minSize {
+		return "", false
+	}
+	if maxSize <= limit {
+		return opt.Max, true
+	}
+	return strconv.FormatFloat(limit, 'f', -1, 64), true
 }
 
 // runImg2pdfPNG2PDF 用 img2pdf 把 PNG 无损嵌入 PDF 容器。

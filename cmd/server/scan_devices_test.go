@@ -134,14 +134,14 @@ func TestParseScanOptions_MinimalNoGeometry(t *testing.T) {
 	}
 }
 
-func TestBuildScanGeometryArgs_M1136Height(t *testing.T) {
+func TestBuildScanGeometryArgs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mock scanimage requires /bin/sh")
 	}
 	binDir := t.TempDir()
 	const scanimage = `#!/bin/sh
 [ "$1" = "-A" ] && [ "$2" = "-d" ] || exit 1
-printf '%s\n' '-x 0..215.9mm [215.9]' "-y 0..${CUPS_TEST_SCAN_HEIGHT}mm [${CUPS_TEST_SCAN_HEIGHT}]"
+printf '%s\n' "$CUPS_TEST_SCAN_OPTIONS"
 `
 	if err := os.WriteFile(filepath.Join(binDir, "scanimage"), []byte(scanimage), 0755); err != nil {
 		t.Fatal(err)
@@ -149,23 +149,33 @@ printf '%s\n' '-x 0..215.9mm [215.9]' "-y 0..${CUPS_TEST_SCAN_HEIGHT}mm [${CUPS_
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	const m1136 = "hpaio:/usb/HP_LaserJet_Professional_M1136_MFP"
+	const j410 = "hpaio:/usb/Deskjet_1050_J410_series"
+	const width = "-x 0..215.9mm [215.9]\n"
+	const j410Options = width + "-y 0..297.011mm [297.011]"
 	for _, tc := range []struct {
-		name   string
-		device string
-		maxY   string
-		wantY  string
+		name    string
+		device  string
+		options string
+		want    []string
 	}{
-		{"reported legal height", m1136 + "?serial=test", "381", "297"},
-		{"fraction above A4", m1136, "297.1", "297"},
-		{"lower than A4", m1136, "290.5", "290.5"},
-		{"other model", m1136 + "_Other?serial=test", "381", "381"},
+		{"M1136 reported legal height", m1136 + "?serial=test", width + "-y 0..381mm", []string{"-x", "215.9", "-y", "297"}},
+		{"M1136 fraction above A4", m1136, width + "-y 0..297.1mm", []string{"-x", "215.9", "-y", "297"}},
+		{"M1136 lower than A4", m1136, width + "-y 0..290.5mm", []string{"-x", "215.9", "-y", "290.5"}},
+		{"other hpaio height", m1136 + "_Other?serial=test", width + "-y 0..381mm", []string{"-x", "215.9", "-y", "381"}},
+		{"J410 reported maxima", j410 + "?serial=test", j410Options, []string{"-x", "215.8", "-y", "296.9"}},
+		{"J410 smaller maxima", j410, "-x 0..200mm\n-y 0..290mm", []string{"-x", "200", "-y", "290"}},
+		{"J410 size limit outside range", j410, width + "-y 297..297.011mm", nil},
+		{"J410 invalid maximum", j410, width + "-y 0..0mm", nil},
+		{"J410 unexpected unit", j410, width + "-y 0..500px", nil},
+		{"J410 missing height", j410, width, nil},
+		{"similar hpaio model", j410 + "_Other?serial=test", j410Options, []string{"-x", "215.9", "-y", "297.011"}},
+		{"eSCL", "escl:https://192.0.2.10:443", scanOptionsEsclSample, []string{"--tl-x", "0", "--tl-y", "0", "--br-x", "215.9", "--br-y", "297"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("CUPS_TEST_SCAN_HEIGHT", tc.maxY)
+			t.Setenv("CUPS_TEST_SCAN_OPTIONS", tc.options)
 			got := buildScanGeometryArgs(t.Context(), &scanBuffer{}, tc.device)
-			want := []string{"-x", "215.9", "-y", tc.wantY}
-			if !slices.Equal(got, want) {
-				t.Errorf("scan geometry = %q, want %q", got, want)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("scan geometry = %q, want %q", got, tc.want)
 			}
 		})
 	}

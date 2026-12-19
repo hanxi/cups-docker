@@ -1,4 +1,4 @@
-// check-parity compares native conversion with the production WASM worker.
+// check-parity compares native conversion with the production WASM worker and optional reference PDFs.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,19 +25,20 @@ var workerHarness string
 func main() {
 	worker := flag.String("worker", "../frontend/public/docconvert-worker.js", "production worker script")
 	assets := flag.String("assets", "../frontend/public/docconvert", "directory with the WASM, runtime and Noto Sans SC assets")
+	ref := flag.String("reference-dir", "", "compare against reference PDFs named <source filename>.pdf")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: check-parity [flags] document...")
 		flag.PrintDefaults()
 		os.Exit(2)
 	}
-	if err := check(*worker, *assets, flag.Args()); err != nil {
+	if err := check(*worker, *assets, *ref, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func check(worker, assets string, paths []string) error {
+func check(worker, assets, referenceDir string, paths []string) error {
 	fontPath := filepath.Join(assets, "NotoSansSC.ttf")
 	font, err := os.ReadFile(fontPath)
 	if err != nil {
@@ -45,18 +47,18 @@ func check(worker, assets string, paths []string) error {
 	converter := docconvert.NewOfficeConverter(font, fontPath)
 	failures := 0
 	for _, path := range paths {
-		if err := checkDocument(converter, font, worker, assets, path); err != nil {
+		if err := checkDocument(converter, font, worker, assets, referenceDir, path); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
 			failures++
 		}
 	}
 	if failures != 0 {
-		return fmt.Errorf("%d of %d documents failed native/WASM verification", failures, len(paths))
+		return fmt.Errorf("%d of %d documents failed verification", failures, len(paths))
 	}
 	return nil
 }
 
-func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, path string) error {
+func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, referenceDir, path string) error {
 	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
 	switch format {
 	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd":
@@ -89,6 +91,21 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, a
 	}
 
 	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+	pages, err := describePDF(ctx, bytes.NewReader(native.Bytes()), int64(native.Len()))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("native PDF: %w", err)
+	}
+	if referenceDir != "" {
+		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+		err := checkReference(ctx, os.Stdout, referenceDir, path, pages)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	var stderr bytes.Buffer
 	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", worker, assets, path, format)
 	command.Stderr = &stderr
@@ -104,12 +121,8 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, a
 
 	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	pages, err := describePDF(ctx, native.Bytes())
-	if err != nil {
-		return fmt.Errorf("native PDF: %w", err)
-	}
 	if !bytes.Equal(native.Bytes(), browser) {
-		browserPages, err := describePDF(ctx, browser)
+		browserPages, err := describePDF(ctx, bytes.NewReader(browser), int64(len(browser)))
 		if err != nil {
 			return fmt.Errorf("WASM PDF: %w", err)
 		}
@@ -140,9 +153,8 @@ type pdfPage struct {
 	png           [sha256.Size]byte
 }
 
-func describePDF(ctx context.Context, data []byte) ([]pdfPage, error) {
-	reader := bytes.NewReader(data)
-	doc, err := pdf.Open(ctx, reader, int64(len(data)))
+func describePDF(ctx context.Context, reader io.ReaderAt, size int64) ([]pdfPage, error) {
+	doc, err := pdf.Open(ctx, reader, size)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +172,7 @@ func describePDF(ctx context.Context, data []byte) ([]pdfPage, error) {
 		}
 		pages[i].text = text.Text
 	}
-	err = docconvert.RenderPDFPNGPages(ctx, reader, int64(len(data)), len(pages), 72, func(page int, data []byte) error {
+	err = docconvert.RenderPDFPNGPages(ctx, reader, size, len(pages), 72, func(page int, data []byte) error {
 		pages[page-1].png = sha256.Sum256(data)
 		return nil
 	})

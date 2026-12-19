@@ -121,12 +121,13 @@ Web 和 AIO 默认在浏览器准备 Office、OFD 和 PDF。标准打印中，�
 
 PDF.js 无法显示 PDF 时，浏览器会用 Go WASM 渲染预览。两个浏览器引擎均失败时，完整版会询问是否将当前 PDF 上传到 `/api/preview-page`，换一份 PDF 后需要重新确认。Web Lite 的预览始终在本地处理。
 
-使用 Go 1.26 和 Node.js 22，可以对本地样本运行原生和 WASM 输出的一致性检查。命令在 Node.js 中加载前端实际使用的 worker，并逐页比较尺寸、可搜索文字和 72 DPI 渲染结果。它会列出带有可搜索文字的页数和原生转换警告。样本在本地读取。仍需用原转换引擎或已验收的参考 PDF 核对版式。
+使用 Go 1.26 和 Node.js 22，可以对本地样本运行原生和 WASM 输出的一致性检查。命令在 Node.js 中加载前端实际使用的 worker，并逐页比较尺寸、可搜索文字和 72 DPI 渲染结果。它会列出带有可搜索文字的页数和原生转换警告。样本在本地读取。可传入 `-reference-dir`，将纯 Go 结果与旧引擎或已验收的 PDF 对照。参考文件名在源文件全名后加 `.pdf`，例如 `book.xls.pdf`。报告逐页列出尺寸、文字顺序和 72 DPI 渲染差异，并统计整份文档缺失和新增的可见字符，避免把重新分页误计为文字丢失。报告用于版式复核。原生 Go 与 WASM 不一致、参考文件缺失或不可读时，命令会失败。
 
 ```sh
 make docconvert-wasm
 cd docconvert
 go run ./cmd/check-parity /path/to/corpus/*
+go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
 
 发票和证件优先在浏览器拼版，预览和提交打印使用同一份 PDF。完整版只有在用户确认后才会将所选文件上传给服务端拼版，Web Lite 全程在浏览器准备并只提交成品 PDF。Docker 的 Web、AIO 和 Web Lite 前端均包含所需 WASM。Docker 镜像和独立可执行文件在打包时对转换模块和 Noto Sans SC 字体预压缩。支持 gzip 的客户端直接接收压缩资源，其他客户端由 Go 服务流式解压。浏览器支持时会边接收边编译 WASM。

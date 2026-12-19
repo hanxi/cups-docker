@@ -113,12 +113,13 @@ Web and AIO prepare Office, OFD, and PDF files in the browser by default. In sta
 
 If PDF.js cannot display a PDF, the browser tries Go WASM. When both browser renderers fail, the full edition asks before sending the current PDF to `/api/preview-page`. Switching PDFs requires new approval. Web Lite renders previews locally.
 
-Use Go 1.26 and Node.js 22 to compare native and WASM output on a local corpus. The command loads the frontend's production worker in Node.js and compares dimensions, searchable text, and 72 DPI rendering for each page. It reports how many pages contain searchable text and lists native conversion warnings. The command reads documents locally. Check layout against the previous conversion engine or an approved reference PDF as a separate acceptance step.
+Use Go 1.26 and Node.js 22 to compare native and WASM output on a local corpus. The command loads the frontend's production worker in Node.js and compares dimensions, searchable text, and 72 DPI rendering for each page. It reports how many pages contain searchable text and lists native conversion warnings. The command reads documents locally. Pass `-reference-dir` to compare pure Go output against PDF files from the previous engine or an approved source. Name each reference by appending `.pdf` to the full input filename, for example `book.xls.pdf`. The report lists page-size, text-order, and 72 DPI rendering differences. It counts missing and extra visible characters across the entire document so repagination does not count as lost text. Use the report to review layout. The command fails when native Go and WASM differ or a reference file is missing or unreadable.
 
 ```sh
 make docconvert-wasm
 cd docconvert
 go run ./cmd/check-parity /path/to/corpus/*
+go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
 
 Invoices and ID cards are composed in the browser first. Preview and print submission use the same PDF. The full edition uploads the selected source files for server imposition only after confirmation. Web Lite prepares sheets in the browser and submits only the finished PDF. The Web, AIO, and Web Lite images include the required WASM assets. Docker images and standalone binaries package the conversion module and Noto Sans SC font precompressed. Clients that accept gzip receive compressed assets directly, and the Go server streams decompressed assets to other clients. Browsers use streaming WASM compilation when supported.

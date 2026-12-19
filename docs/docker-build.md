@@ -123,6 +123,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 旧版 DOC 页眉、页脚及其中的表格支持默认制表距离，以及从段落样式继承或直接设置的左对齐、居中、右对齐和点号小数对齐制表位。制表引导符仍需兼容性验收。提供上传文件名时，普通 `FILENAME` 域使用其基名。日期及请求完整路径的文件名域使用文档中的缓存结果。
 
+Word 97 及更新版本保存的 DOC 支持正文的多级编号与常见项目符号。纯 Go 转换保留十进制、罗马数字和拉丁字母编号，按文件记录续排或重启编号，并使用保存的首行缩进、悬挂缩进和制表位。PDF 中的列表标记和正文均可搜索。原文件缺失列表定义时，仍会导出可搜索的段落正文。Word 6/95 列表、图片项目符号、其他地区编号格式和特殊标记对齐仍需兼容性验收。 [Word 列表格式](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/1a0bc623-211f-44f6-828b-51993f16e586)
+
 旧版 DOC 中 Arial Narrow、Arial Black 和 DejaVu Sans 对应的拉丁字符使用随库打包的 DejaVu Sans 或其粗体。服务端和 WASM 使用同一字体计算字宽，并将用到的字形嵌入 PDF，文字仍可搜索。同一段落中的中文和替代字体缺少的字符继续使用文档转换的回退字体。
 
 原生 Go 和 WASM 转换 PPTX 时会为缺少字形的哥特字母嵌入 Noto Sans Gothic，混排文字在 PDF 中可搜索。超出字体覆盖范围的字符会报告缺少字形。启用形状自动扩展的文本框按内容和边距计算尺寸，即使原始高度为零，也会输出框中的文字。

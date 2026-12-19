@@ -59,12 +59,6 @@ func (l *layout) measureWordBlock(block legacydoc.Block, width float64, replaceF
 		if err != nil {
 			return nil, 0, err
 		}
-		if block.DefaultTab > 0 {
-			text.tabs, err = l.measureWordTabs(text, block.Tabs, block.DefaultTab)
-			if err != nil {
-				return nil, 0, err
-			}
-		}
 		lines, err := l.wordRunLines(text, width)
 		if err != nil {
 			return nil, 0, err

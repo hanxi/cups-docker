@@ -33,25 +33,41 @@ func (l *layout) prepareWordRuns(block legacydoc.Block, size float64, replace fu
 		if run.Size == 0 {
 			run.Size = size
 		}
-		if block.DefaultTab > 0 {
-			for before, after, found := strings.Cut(text, "\t"); found; before, after, found = strings.Cut(text, "\t") {
-				if err := l.appendWordText(&body, before, run.Size, run.Face); err != nil {
-					return wordRunText{}, err
-				}
-				if err := body.append("\t", run.Size, 0, run.Face); err != nil {
-					return wordRunText{}, err
-				}
-				text = after
-			}
-		}
-		if err := l.appendWordText(&body, text, run.Size, run.Face); err != nil {
+		if err := l.appendWordParagraphText(&body, text, run.Size, run.Face, block.DefaultTab > 0); err != nil {
 			return wordRunText{}, err
 		}
 	}
 	if start != len(block.Text) {
 		return wordRunText{}, ErrInvalidOfficeDocument
 	}
-	return body.text(size), nil
+	return l.positionWordParagraph(body.text(size), block)
+}
+
+func (l *layout) appendWordParagraphText(body *wordRunBuilder, text string, size float64, face legacydoc.FontFace, preserveTabs bool) error {
+	if preserveTabs {
+		for before, after, found := strings.Cut(text, "\t"); found; before, after, found = strings.Cut(text, "\t") {
+			if err := l.appendWordText(body, before, size, face); err != nil {
+				return err
+			}
+			if err := body.append("\t", size, 0, face); err != nil {
+				return err
+			}
+			text = after
+		}
+	}
+	return l.appendWordText(body, text, size, face)
+}
+
+func (l *layout) positionWordParagraph(text wordRunText, block legacydoc.Block) (wordRunText, error) {
+	if block.DefaultTab > 0 {
+		tabs, err := l.measureWordTabs(text, block.Tabs, block.DefaultTab)
+		if err != nil {
+			return wordRunText{}, err
+		}
+		text.tabs = tabs
+	}
+	text.listLeft, text.listFirst = block.ListLeft, block.ListFirst
+	return text, nil
 }
 
 type placedWordRunLine struct {

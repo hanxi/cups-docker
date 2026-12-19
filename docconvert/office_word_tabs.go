@@ -83,6 +83,8 @@ func (l *layout) measureWordTabbedRunLine(text wordRunText, span officeLine) (wo
 	tabs := text.tabs
 	text.tabs = nil
 	var result wordRunLine
+	result.indent(text.listIndent(span.start))
+	text.listLeft, text.listFirst = 0, 0
 	for start := span.start; start < span.end; {
 		end := span.end
 		if tab := strings.IndexByte(text.text[start:end], '\t'); tab >= 0 {

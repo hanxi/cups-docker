@@ -28,6 +28,7 @@ type Block struct {
 	FontSizes                []FontSizeRun
 	Tabs                     []TabStop
 	DefaultTab               float64 // Points between automatic tab stops.
+	ListLeft, ListFirst      float64 // Points from the left margin.
 	LineSpacing              LineSpacing
 	SingleLineHeightScale    float64 // Zero when the source font metrics are unavailable.
 	PageBreakBefore          bool
@@ -156,6 +157,8 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	paragraphStart := true
 	paragraphHasPicture := false
 	var props paraProps
+	var marker string
+	var listLevel wordListLevel
 	var tables []wordTableLevel
 	var sizes []FontSizeRun
 	var character wordCharacterProperties
@@ -227,6 +230,10 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			block.FontSizes = sizes
 			sizes = nil
 		}
+		if marker != "" {
+			d.applyListMarker(&block, marker, listLevel, props, defaultTab)
+			marker = ""
+		}
 		text.Reset()
 		sizes = sizes[:0]
 		return block
@@ -240,7 +247,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		if len(level.cells) >= 63 {
 			return fmt.Errorf("%w: Word table row exceeds 63 cells", ErrUnsupportedLayout)
 		}
-		if text.Len() != 0 || len(level.content) == 0 {
+		if text.Len() != 0 || marker != "" || len(level.content) == 0 {
 			appendCellParagraph(level)
 		}
 		level.cells = append(level.cells, level.content)
@@ -287,6 +294,12 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			props, err = d.paraPropsAt(i)
 			if err != nil {
 				return nil, fmt.Errorf("Word paragraph at CP %d: %w", i, err)
+			}
+			if !header && i < d.ccpText && !props.rowEnd && !props.innerRowEnd {
+				marker, listLevel, err = d.listMarker(props.list)
+				if err != nil {
+					return nil, fmt.Errorf("Word paragraph at CP %d: %w", i, err)
+				}
 			}
 			endOfRun = i
 			if props.tableDepth == 0 && (props.inTable || props.rowEnd) {
@@ -369,14 +382,18 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			image := Block{Image: img.data, ImageWidth: img.width, ImageHeight: img.height, ImageStyle: img.style, Alignment: props.alignment}
 			if len(tables) != 0 {
 				level := &tables[len(tables)-1]
-				if text.Len() > 0 {
+				if text.Len() > 0 || marker != "" {
 					appendCellParagraph(level)
 				}
 				level.content = append(level.content, image)
 				continue
 			}
-			if text.Len() != 0 || len(notes) != 0 {
+			if text.Len() != 0 || marker != "" || len(notes) != 0 {
+				numbered := marker != ""
 				appendParagraph()
+				if numbered {
+					paragraphStart = false // The next run is still part of the numbered paragraph.
+				}
 			}
 			image.PageBreakBefore = pageBreak
 			result = append(result, image)
@@ -393,7 +410,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			if !columns || len(tables) != 0 {
 				return nil, fmt.Errorf("%w: column break outside the body of a multicolumn section", ErrUnsupportedLayout)
 			}
-			if text.Len() > 0 || len(notes) > 0 || len(floating) > 0 || pageBreak {
+			if text.Len() > 0 || marker != "" || len(notes) > 0 || len(floating) > 0 || pageBreak {
 				appendParagraph()
 			}
 			result = append(result, Block{ColumnBreak: true})
@@ -428,7 +445,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 					appendCellParagraph(level)
 				}
 				paragraphStart = true
-			} else if paragraphHasPicture && text.Len() == 0 && len(notes) == 0 {
+			} else if paragraphHasPicture && text.Len() == 0 && marker == "" && len(notes) == 0 {
 				paragraphStart = true
 				paragraphHasPicture = false
 			} else {
@@ -440,7 +457,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			if len(tables) != 0 {
 				return nil, ErrUnsupportedLayout
 			}
-			if text.Len() > 0 || len(notes) != 0 || len(floating) != 0 || pageBreak {
+			if text.Len() > 0 || marker != "" || len(notes) != 0 || len(floating) != 0 || pageBreak {
 				appendParagraph()
 			}
 			pageBreak = true
@@ -462,7 +479,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			return nil, fmt.Errorf("%w: unfinished Word table at the end of the story", ErrUnsupportedLayout)
 		}
 	}
-	if text.Len() > 0 || len(notes) != 0 || len(floating) != 0 || pageBreak {
+	if text.Len() > 0 || marker != "" || len(notes) != 0 || len(floating) != 0 || pageBreak {
 		appendParagraph()
 	}
 	return result, nil

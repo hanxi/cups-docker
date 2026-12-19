@@ -69,6 +69,8 @@ const (
 	fib97BtePapx   = 0x102
 	fib97Fonts     = 0x112
 	fib97Clx       = 0x1A2
+	fib97PlfLst    = 0x2E2
+	fib97PlfLfo    = 0x2EA
 	fib97MinLength = 0x1AA
 
 	// Word 6/95 FIB offsets.
@@ -149,6 +151,9 @@ type document struct {
 	fontNames   []string
 	defaultFont uint16 // One-based ASCII font index.
 	sections    []sectionRange
+	lists       []wordListOverride
+	listError   error
+	listState   wordListState
 }
 
 // parse reads the FIB, the piece table and the text regions.
@@ -297,6 +302,9 @@ func (d *document) parseWord97(ctx context.Context, c *cfb.Container, flags uint
 	d.noteVersion = binary.LittleEndian.Uint16(s[2:])
 	// FibRgCswNew can override the base FIB version.
 	fcLcbCount := int(binary.LittleEndian.Uint16(s[0x98:]))
+	if fcLcbCount >= 75 && len(s) >= fib97PlfLfo+8 {
+		d.readLists(s, table)
+	}
 	cswNew := 0x9a + 8*fcLcbCount
 	if fcLcbCount >= 93 && cswNew+4 <= len(s) && binary.LittleEndian.Uint16(s[cswNew:]) != 0 {
 		d.noteVersion = binary.LittleEndian.Uint16(s[cswNew+2:])
@@ -576,6 +584,7 @@ type paraProps struct {
 	spacing                   paragraphSpacing
 	tabs                      []TabStop
 	tabChanges                []tabChange
+	list                      listProperties
 	fontSize                  uint16 // half-points
 	font                      uint16 // One-based ASCII font index.
 }
@@ -601,6 +610,7 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if int(style) < len(d.styles) && d.styles[style].kind == wordParagraphStyle {
 		props.spacing.inherit(d.styles[style].spacing)
 		props.pagination.inherit(d.styles[style].pagination)
+		props.list.inherit(d.styles[style].list)
 		props.tabs = d.styles[style].tabs
 		props.fontSize = d.styles[style].size
 		props.font = d.styles[style].font
@@ -731,6 +741,14 @@ scan:
 		}
 		set := grpprl[i] != 0
 		switch sprm {
+		case 0x260a: // sprmPIlvl
+			props.list.level, props.list.hasLevel = int(grpprl[i]), true
+		case 0x460b: // sprmPIlfo
+			props.list.index, props.list.hasIndex = int(int16(binary.LittleEndian.Uint16(grpprl[i:]))), true
+		case 0x840f, 0x845e: // sprmPDxaLeft80, sprmPDxaLeft
+			props.list.left, props.list.hasLeft = int16(binary.LittleEndian.Uint16(grpprl[i:])), true
+		case 0x8411, 0x8460: // sprmPDxaLeft180, sprmPDxaLeft1
+			props.list.first, props.list.hasFirst = int16(binary.LittleEndian.Uint16(grpprl[i:])), true
 		case 0xc60d, 0xc615: // sprmPChgTabsPapx, sprmPChgTabs
 			if change, ok := readTabChange(grpprl[i+1:i+size], sprm == 0xc615); ok {
 				props.tabChanges = append(props.tabChanges, change)

@@ -83,6 +83,7 @@ type wordStyle struct {
 	spacing    paragraphSpacing
 	pagination paragraphPagination
 	tabs       []TabStop
+	list       listProperties
 }
 
 // wordStyles resolves the supported inherited properties from the stylesheet.
@@ -136,6 +137,7 @@ func wordStyles(table []byte) []wordStyle {
 			styles[i].spacing = props.spacing
 			styles[i].pagination = props.pagination
 			styles[i].tabChanges = props.tabChanges
+			styles[i].list = props.list
 			upx = next
 			if upxCount < 2 {
 				continue
@@ -159,6 +161,7 @@ func wordStyles(table []byte) []wordStyle {
 			}
 			result[i].spacing.inherit(style.spacing)
 			result[i].pagination.inherit(style.pagination)
+			result[i].list.inherit(style.list)
 			if len(style.tabChanges) != 0 {
 				inheritedTabs = append(inheritedTabs, style.tabChanges)
 			}

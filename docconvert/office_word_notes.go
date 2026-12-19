@@ -105,7 +105,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 					run++
 				}
 			}
-			if err := n.appendWordText(&decorated, block.Text[at:end], points, face); err != nil {
+			if err := n.appendWordParagraphText(&decorated, block.Text[at:end], points, face, block.DefaultTab > 0); err != nil {
 				return err
 			}
 			at = end
@@ -141,7 +141,10 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 	if err := appendBody(len(block.Text)); err != nil {
 		return wordRunText{}, nil, err
 	}
-	text := decorated.text(size)
+	text, err := n.positionWordParagraph(decorated.text(size), block)
+	if err != nil {
+		return wordRunText{}, nil, err
+	}
 	text.atoms = atoms
 	return text, markers, nil
 }

@@ -169,28 +169,5 @@ func wordPageNumber(format byte, number int64) (string, error) {
 	if number < 0 || number > 3999 || format > 4 {
 		return "", fmt.Errorf("%w: page number format %d", legacydoc.ErrUnsupportedLayout, format)
 	}
-	var result strings.Builder
-	switch format {
-	case 1, 2:
-		symbols := [...]struct {
-			value int64
-			glyph string
-		}{{1000, "M"}, {900, "CM"}, {500, "D"}, {400, "CD"}, {100, "C"}, {90, "XC"}, {50, "L"},
-			{40, "XL"}, {10, "X"}, {9, "IX"}, {5, "V"}, {4, "IV"}, {1, "I"}}
-		for _, symbol := range symbols {
-			for number >= symbol.value {
-				result.WriteString(symbol.glyph)
-				number -= symbol.value
-			}
-		}
-	case 3, 4:
-		// Word repeats letters after Z (AA, BB, ...).
-		number--
-		result.WriteString(strings.Repeat(string(rune('A'+number%26)), 1+int(number/26)))
-	}
-	s := result.String()
-	if format == 2 || format == 4 {
-		s = strings.ToLower(s)
-	}
-	return s, nil
+	return legacydoc.FormatNumber(format, number), nil
 }

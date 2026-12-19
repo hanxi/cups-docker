@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 
@@ -13,43 +14,31 @@ import (
 )
 
 const (
-	ppt4Magic         = "\xed\xde\xad\x0b"
-	ppt4Directory     = 0x1748
-	ppt4DirectoryItem = 8
-	ppt4HeaderSize    = 0x84
-	ppt4MaxZones      = 8192
-	ppt4MaxTextBytes  = 4096
-	ppt4MaxTextBlocks = 100_000
-	ppt4BlocksPerPage = 4
+	ppt4Magic          = "\xed\xde\xad\x0b"
+	ppt4HeaderSize     = 24
+	ppt4DirectoryItem  = 8
+	ppt4MaxZones       = 8192
+	ppt4MaxTextBytes   = 4096
+	ppt4MaxTextBlocks  = 100_000
+	ppt4BlocksPerPage  = 4
+	ppt4ZoneLengthMask = 0x1fffffff
 )
 
 var ppt4TextPrefix = []byte{0x00, 0xff, 0xff, 0x64, 0, 0, 0, 0, 0}
 
-// readPowerPoint4 extracts printable ANSI text from the undocumented PP40
-// memory image. Windows PP40 files are not MS-PPT record streams: the stream
-// starts with a fixed header, an eight-byte zone directory and a sequence of
-// in-memory slide zones. The recovered text-run signature is described in the
-// public reverse-engineering notes cited in docs/docker-build.md.
-//
-// PowerPoint 4 did not record enough stable geometry in the recovered public
-// format description to reproduce every drawing safely. This first renderer
-// retains all recovered text in reading order on printable slide pages. It
-// deliberately avoids guessing at drawing coordinates or rasterizing content.
+// readPowerPoint4 reads the PP40 memory-image stream stored inside the OLE
+// compound file. It follows the zone directory and the document's slide list,
+// then decodes the slide text and its saved text rectangles. Unsupported
+// artwork still needs explicit format support.
 func readPowerPoint4(ctx context.Context, stream []byte) ([]Slide, error) {
-	if len(stream) < ppt4HeaderSize || string(stream[:4]) != ppt4Magic || binary.LittleEndian.Uint32(stream[4:8]) != 4 {
-		return nil, malformed("invalid PowerPoint 4.0 PP40 header")
+	parsed, err := parsePowerPoint4Stream(stream)
+	if err != nil {
+		return nil, err
 	}
-	zoneCount := int(binary.LittleEndian.Uint16(stream[12:14]))
-	streamSize := int(binary.LittleEndian.Uint32(stream[16:20]))
-	if zoneCount <= 0 || zoneCount > ppt4MaxZones {
-		return nil, malformed("invalid PowerPoint 4.0 zone count %d", zoneCount)
+	if slides, ok := ppt4DocumentSlides(ctx, stream, parsed); ok {
+		return slides, nil
 	}
-	directoryBytes := zoneCount * ppt4DirectoryItem
-	textStart := ppt4Directory + directoryBytes
-	if textStart < ppt4Directory || textStart > len(stream) || streamSize < textStart || streamSize > len(stream) {
-		return nil, malformed("PowerPoint 4.0 zone directory exceeds PP40 stream")
-	}
-	blocks, err := ppt4TextBlocks(ctx, stream[:streamSize], textStart)
+	blocks, err := ppt4TextBlocks(ctx, stream[:parsed.end], parsed.dataStart)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +79,273 @@ func readPowerPoint4(ctx context.Context, stream []byte) ([]Slide, error) {
 		slides = append(slides, slide)
 	}
 	return slides, nil
+}
+
+// ppt4DocumentSlides follows the document zone to the linked slide list and
+// each slide's text zone. It avoids treating master text and unrelated strings
+// in the PP40 heap as slide content. The older whole-stream text recovery is
+// retained for damaged presentations whose zone graph cannot be followed.
+func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]Slide, bool) {
+	zone := func(id uint32) []byte {
+		if uint64(id) >= uint64(len(file.zones)) {
+			return nil
+		}
+		z := file.zones[id]
+		if z.length == 0 || z.start > file.end || z.length > file.end-z.start {
+			return nil
+		}
+		return stream[z.start : z.start+z.length]
+	}
+	readU16 := func(data []byte, offset int) uint16 {
+		if offset < 0 || offset+2 > len(data) {
+			return 0
+		}
+		return binary.LittleEndian.Uint16(data[offset : offset+2])
+	}
+	readU32 := func(data []byte, offset int) uint32 {
+		if offset < 0 || offset+4 > len(data) {
+			return 0
+		}
+		return binary.LittleEndian.Uint32(data[offset : offset+4])
+	}
+
+	document := zone(uint32(file.docZoneID))
+	if len(document) < 106 {
+		return nil, false
+	}
+	pageLeft := float64(int16(readU16(document, 8))) / 8
+	pageTop := float64(int16(readU16(document, 10))) / 8
+	pageRight := float64(int16(readU16(document, 12))) / 8
+	pageBottom := float64(int16(readU16(document, 14))) / 8
+	width, height := math.Abs(pageRight-pageLeft), math.Abs(pageBottom-pageTop)
+	if width < 36 || width > 3000 || height < 36 || height > 3000 {
+		return nil, false
+	}
+	rootID := readU32(document, 34)
+	root := zone(rootID)
+	if len(root) < 10 {
+		return nil, false
+	}
+	listID := readU32(root, 6)
+	list := zone(listID)
+	if len(list) < 16 {
+		return nil, false
+	}
+	count := int(readU16(list, 0))
+	if count <= 0 || count > 4096 || 16+count*16 > len(list) {
+		return nil, false
+	}
+
+	slides := make([]Slide, 0, count)
+	for index := 0; index < count; index++ {
+		if err := ctx.Err(); err != nil {
+			return nil, false
+		}
+		slideID := readU32(list, 16+index*16+12)
+		slideRecord := zone(slideID)
+		if len(slideRecord) < 32 {
+			return nil, false
+		}
+		contentID := readU32(slideRecord, 8)
+		content := zone(contentID)
+		if len(content) < 38 {
+			return nil, false
+		}
+		textID := readU32(content, 0)
+		textZone := zone(textID)
+		blocks := []ppt4TextBlock(nil)
+		structured := false
+		var err error
+		if len(textZone) > 0 {
+			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom))
+			if err != nil {
+				return nil, false
+			}
+		}
+		page := Slide{Number: index + 1, Width: width, Height: height}
+		if structured {
+			for _, block := range blocks {
+				if block.Text != "" {
+					page.Elements = append(page.Elements, ppt4TextElement(block.Text, block.Bounds))
+				}
+			}
+		} else {
+			fallback, fallbackErr := ppt4TextBlocks(ctx, textZone, 0)
+			if fallbackErr != nil {
+				return nil, false
+			}
+			if text := strings.Join(fallback, "\n\n"); text != "" {
+				page.Elements = append(page.Elements, ppt4TextElement(text, ppt4TextBox{left: 36, top: 36, width: width - 72, height: height - 72}))
+			}
+		}
+		slides = append(slides, page)
+	}
+	return slides, true
+}
+
+// ppt4StructuredTextBlocks follows the 3.x/4.x text-zone block grammar. Empty
+// blocks are retained while decoding because they delimit records and carry
+// their own saved text rectangle even when there is no visible text.
+type ppt4TextBlock struct {
+	Text   string
+	Bounds ppt4TextBox
+}
+
+func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64) ([]ppt4TextBlock, bool, error) {
+	const (
+		firstBlockOffset = 12
+		preambleSize     = 60
+		maxBlocks        = 512
+		maxTextBytes     = 128 << 10
+	)
+	if len(zone) < firstBlockOffset+preambleSize {
+		return nil, false, nil
+	}
+	blocks := make([]ppt4TextBlock, 0, 8)
+	for offset := firstBlockOffset; offset+preambleSize <= len(zone); {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		length := uint64(binary.LittleEndian.Uint32(zone[offset+56 : offset+60]))
+		if length > maxTextBytes || length > uint64(len(zone)-offset-preambleSize) {
+			return nil, false, nil
+		}
+		textEnd := offset + preambleSize + int(length)
+		next := textEnd + int(length&1)
+		if next > len(zone) {
+			return nil, false, nil
+		}
+		for list := 0; list < 2; list++ {
+			if next+12 > len(zone) {
+				return nil, false, nil
+			}
+			header := zone[next : next+12]
+			kind := binary.LittleEndian.Uint16(header)
+			stride := uint64(binary.LittleEndian.Uint16(header[6:8]))
+			count := uint64(binary.LittleEndian.Uint32(header[8:12]))
+			wantKind, minStride := uint16(12), uint64(16)
+			if list == 1 {
+				wantKind, minStride = 24, 28
+			}
+			if kind != wantKind || stride < minStride || stride > 128 || count > 8192 {
+				return nil, false, nil
+			}
+			extent := stride * count
+			if list == 1 && count > 0 {
+				extent -= 2
+			}
+			if extent > uint64(len(zone)-next-12) {
+				return nil, false, nil
+			}
+			next += 12 + int(extent)
+		}
+		decoded, err := charmap.Windows1252.NewDecoder().Bytes(zone[offset+preambleSize : textEnd])
+		if err != nil {
+			return nil, false, fmt.Errorf("decode PowerPoint 4.0 text block: %w", err)
+		}
+		text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\r", "\n"))
+		left := float64(int16(binary.LittleEndian.Uint16(zone[offset+10:offset+12]))) / 8
+		top := float64(int16(binary.LittleEndian.Uint16(zone[offset+12:offset+14]))) / 8
+		right := float64(int16(binary.LittleEndian.Uint16(zone[offset+14:offset+16]))) / 8
+		bottom := float64(int16(binary.LittleEndian.Uint16(zone[offset+16:offset+18]))) / 8
+		boxWidth, boxHeight := math.Abs(right-left), math.Abs(bottom-top)
+		if boxWidth <= 0 || boxHeight <= 0 || boxWidth > 3000 || boxHeight > 3000 {
+			return nil, false, nil
+		}
+		blocks = append(blocks, ppt4TextBlock{
+			Text:   text,
+			Bounds: ppt4TextBox{left: originX + math.Min(left, right), top: originY + math.Min(top, bottom), width: boxWidth, height: boxHeight},
+		})
+		if len(blocks) > maxBlocks {
+			return nil, false, fmt.Errorf("%w: PowerPoint 4.0 text block budget exceeded", ErrUnsupportedLayout)
+		}
+		if next <= offset {
+			return nil, false, nil
+		}
+		offset = next
+	}
+	if len(blocks) == 0 {
+		return nil, false, nil
+	}
+	return blocks, true, nil
+}
+
+type ppt4TextBox struct {
+	left, top, width, height float64
+}
+
+func ppt4TextElement(text string, bounds ppt4TextBox) Element {
+	paragraphs := make([]TextParagraph, 0, strings.Count(text, "\n")+1)
+	for _, paragraph := range strings.Split(text, "\n") {
+		paragraphs = append(paragraphs, TextParagraph{Text: paragraph, FontSize: 18})
+	}
+	return Element{
+		Text:    text,
+		TextBox: &TextBox{AllowOverflow: true, Paragraphs: paragraphs},
+		Kind:    shapeTextBox, Width: bounds.width, Height: bounds.height,
+		Transform: slidegeom.Translate(bounds.left, bounds.top),
+	}
+}
+
+type ppt4Zone struct {
+	start  int
+	length int
+}
+
+type ppt4Stream struct {
+	zones     []ppt4Zone
+	docZoneID int
+	dataStart int
+	end       int
+}
+
+// parsePowerPoint4Stream reads the zone-directory header shared by the flat
+// PowerPoint 2–4 streams and the PP40 stream stored in a compound file. The
+// directory offset is a header value; it is not a fixed offset in the stream.
+func parsePowerPoint4Stream(stream []byte) (ppt4Stream, error) {
+	if len(stream) < ppt4HeaderSize || string(stream[:4]) != ppt4Magic || binary.LittleEndian.Uint32(stream[4:8]) != 4 {
+		return ppt4Stream{}, malformed("invalid PowerPoint 4.0 PP40 header")
+	}
+	directoryStart := uint64(binary.LittleEndian.Uint32(stream[8:12]))
+	zoneCount := uint64(binary.LittleEndian.Uint16(stream[12:14]))
+	streamEnd := uint64(binary.LittleEndian.Uint32(stream[16:20]))
+	docZoneID := int(binary.LittleEndian.Uint16(stream[22:24]))
+	if zoneCount == 0 || zoneCount > ppt4MaxZones {
+		return ppt4Stream{}, malformed("invalid PowerPoint 4.0 zone count %d", zoneCount)
+	}
+	directoryEnd := directoryStart + zoneCount*uint64(ppt4DirectoryItem)
+	if directoryStart < ppt4HeaderSize || directoryEnd < directoryStart || directoryEnd > uint64(len(stream)) {
+		return ppt4Stream{}, malformed("PowerPoint 4.0 zone directory exceeds PP40 stream")
+	}
+	if docZoneID < 0 || uint64(docZoneID) >= zoneCount {
+		return ppt4Stream{}, malformed("PowerPoint 4.0 document zone id %d is outside the zone directory", docZoneID)
+	}
+	end := len(stream)
+	if streamEnd >= directoryEnd && streamEnd <= uint64(len(stream)) {
+		end = int(streamEnd)
+	}
+	parsed := ppt4Stream{
+		zones:     make([]ppt4Zone, int(zoneCount)),
+		docZoneID: docZoneID,
+		dataStart: int(directoryEnd),
+		end:       end,
+	}
+	for i := range parsed.zones {
+		entry := int(directoryStart) + i*ppt4DirectoryItem
+		rawLength := binary.LittleEndian.Uint32(stream[entry : entry+4])
+		start := uint64(binary.LittleEndian.Uint32(stream[entry+4 : entry+8]))
+		length := uint64(rawLength & ppt4ZoneLengthMask)
+		zone := ppt4Zone{}
+		if length > 0 && start >= ppt4HeaderSize && start < uint64(end) {
+			if length > uint64(end)-start {
+				length = uint64(end) - start
+			}
+			zone.start = int(start)
+			zone.length = int(length)
+		}
+		parsed.zones[i] = zone
+	}
+	return parsed, nil
 }
 
 func ppt4TextBlocks(ctx context.Context, stream []byte, start int) ([]string, error) {

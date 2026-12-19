@@ -88,7 +88,7 @@ go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
 
-仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel 5/95/BIFF8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。新增 `PowerPoint4.pp40.ppt` 覆盖 PowerPoint 4.0 的 `PP40` 流。Go 可按公开逆向资料读取其 ANSI 文本并生成可搜索 PDF；当前以四个文字块合并一页，使用标准 10 × 7.5 英寸页面。它尚未还原原始图形、图片、母版、对象位置和精确分页，因此这只是文字恢复路径，不能作为 PP40 版式兼容验收通过的依据。解析参考 [PowerPoint 1–4 区域格式说明](https://old-file-viewer.bobpritchett.com/docs/powerpoint-pre97-format) 与[早期 PP40 结构记录](https://groups.google.com/g/sky-tone/c/OxZLj_r4RTg)。
+仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel 5/95/BIFF8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。`PowerPoint4.pp40.ppt` 覆盖 PowerPoint 4.0 的 `PP40` 流。Go 读取头部区域目录，沿文档区和 slide list 找出各页，再从每页的文字区解析 ANSI 文字及其原始矩形。当前尚未还原母版、矢量图形、嵌入图片、字体/颜色/段落格式及复杂对象关系；区域图或文字记录不可读时仍保留旧的全文扫描恢复路径。因此 PP40 尚未通过版式兼容验收。解析参考 [PowerPoint 1–4 区域格式说明](https://old-file-viewer.bobpritchett.com/docs/powerpoint-pre97-format) 与[早期 PP40 结构记录](https://groups.google.com/g/sky-tone/c/OxZLj_r4RTg)。
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 

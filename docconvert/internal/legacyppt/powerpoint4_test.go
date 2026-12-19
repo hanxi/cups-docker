@@ -1,0 +1,139 @@
+package legacyppt
+
+import (
+	"context"
+	"encoding/binary"
+	"os"
+	"testing"
+)
+
+func TestParsePowerPoint4StreamUsesHeaderZoneDirectory(t *testing.T) {
+	const (
+		directoryStart = 32
+		zoneCount      = 2
+		dataStart      = directoryStart + zoneCount*ppt4DirectoryItem
+	)
+	stream := make([]byte, 96)
+	copy(stream, ppt4Magic)
+	binary.LittleEndian.PutUint32(stream[4:8], 4)
+	binary.LittleEndian.PutUint32(stream[8:12], directoryStart)
+	binary.LittleEndian.PutUint16(stream[12:14], zoneCount)
+	binary.LittleEndian.PutUint16(stream[14:16], ppt4DirectoryItem)
+	binary.LittleEndian.PutUint32(stream[16:20], uint32(len(stream)))
+	binary.LittleEndian.PutUint16(stream[22:24], 1)
+	// The high bits are flags; the low 29 bits carry the zone length.
+	binary.LittleEndian.PutUint32(stream[directoryStart:directoryStart+4], 0xe0000010)
+	binary.LittleEndian.PutUint32(stream[directoryStart+4:directoryStart+8], dataStart)
+	binary.LittleEndian.PutUint32(stream[directoryStart+8:directoryStart+12], 0x20)
+	binary.LittleEndian.PutUint32(stream[directoryStart+12:directoryStart+16], dataStart+16)
+
+	got, err := parsePowerPoint4Stream(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.dataStart != dataStart || got.docZoneID != 1 || got.end != len(stream) {
+		t.Fatalf("header fields = dataStart %d, docZoneID %d, end %d", got.dataStart, got.docZoneID, got.end)
+	}
+	if len(got.zones) != zoneCount || got.zones[0].start != dataStart || got.zones[0].length != 16 {
+		t.Fatalf("first zone = %+v; all zones: %+v", got.zones[0], got.zones)
+	}
+	if got.zones[1].start != dataStart+16 || got.zones[1].length != 32 {
+		t.Fatalf("second zone = %+v", got.zones[1])
+	}
+}
+
+func TestParsePowerPoint4StreamRejectsInvalidDirectoryAndDocumentZone(t *testing.T) {
+	newStream := func() []byte {
+		stream := make([]byte, 64)
+		copy(stream, ppt4Magic)
+		binary.LittleEndian.PutUint32(stream[4:8], 4)
+		binary.LittleEndian.PutUint32(stream[8:12], 24)
+		binary.LittleEndian.PutUint16(stream[12:14], 1)
+		binary.LittleEndian.PutUint16(stream[14:16], ppt4DirectoryItem)
+		binary.LittleEndian.PutUint32(stream[16:20], uint32(len(stream)))
+		return stream
+	}
+	t.Run("directory past end", func(t *testing.T) {
+		stream := newStream()
+		binary.LittleEndian.PutUint32(stream[8:12], uint32(len(stream)-4))
+		if _, err := parsePowerPoint4Stream(stream); err == nil {
+			t.Fatal("expected malformed directory error")
+		}
+	})
+	t.Run("document zone outside directory", func(t *testing.T) {
+		stream := newStream()
+		binary.LittleEndian.PutUint16(stream[22:24], 1)
+		if _, err := parsePowerPoint4Stream(stream); err == nil {
+			t.Fatal("expected invalid document zone error")
+		}
+	})
+}
+
+func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T) {
+	zone := make([]byte, 12)
+	addBlock := func(text string, bounds [4]int16) {
+		start := len(zone)
+		zone = append(zone, make([]byte, 60)...)
+		for i, value := range bounds {
+			binary.LittleEndian.PutUint16(zone[start+10+i*2:], uint16(value*8))
+		}
+		binary.LittleEndian.PutUint32(zone[start+56:], uint32(len(text)))
+		zone = append(zone, text...)
+		if len(text)%2 != 0 {
+			zone = append(zone, 0)
+		}
+		for _, record := range []struct {
+			kind   uint16
+			stride uint16
+		}{{kind: 12, stride: 16}, {kind: 24, stride: 28}} {
+			header := make([]byte, 12)
+			binary.LittleEndian.PutUint16(header, record.kind)
+			binary.LittleEndian.PutUint16(header[6:], record.stride)
+			zone = append(zone, header...)
+		}
+	}
+	addBlock("Visible", [4]int16{80, 160, 480, 240})
+	addBlock("", [4]int16{240, 320, 560, 400})
+
+	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !structured || len(got) != 2 {
+		t.Fatalf("structured=%v, got %d blocks, want two parsed slots", structured, len(got))
+	}
+	want := []ppt4TextBlock{
+		{Text: "Visible", Bounds: ppt4TextBox{left: 85, top: 167, width: 400, height: 80}},
+		{Text: "", Bounds: ppt4TextBox{left: 245, top: 327, width: 320, height: 80}},
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("block %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/PowerPoint4.pp40.ppt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slides, err := Read(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slides) != 87 {
+		t.Fatalf("got %d slides from the PP40 slide list, want 87", len(slides))
+	}
+	positionedText := false
+	for _, slide := range slides {
+		for _, element := range slide.Elements {
+			if element.Text != "" && (element.Transform.X != 36 || element.Transform.Y != 36 || element.Width != slide.Width-72 || element.Height != slide.Height-72) {
+				positionedText = true
+			}
+		}
+	}
+	if !positionedText {
+		t.Fatal("the PP40 corpus did not exercise recorded text-block geometry")
+	}
+}

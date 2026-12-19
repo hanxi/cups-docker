@@ -31,7 +31,13 @@ var ppt4TextPrefix = []byte{0x00, 0xff, 0xff, 0x64, 0, 0, 0, 0, 0}
 // then decodes the slide text and its saved text rectangles. Unsupported
 // artwork still needs explicit format support.
 func readPowerPoint4(ctx context.Context, stream []byte) ([]Slide, error) {
-	parsed, err := parsePowerPoint4Stream(stream)
+	return readPowerPoint34(ctx, stream, 4)
+}
+
+// PowerPoint 3.0 stores this graph as a flat stream; PowerPoint 4.0 wraps the
+// same layout in the PP40 stream of an OLE compound file.
+func readPowerPoint34(ctx context.Context, stream []byte, version uint32) ([]Slide, error) {
+	parsed, err := parsePowerPoint34Stream(stream, version)
 	if err != nil {
 		return nil, err
 	}
@@ -299,26 +305,29 @@ type ppt4Stream struct {
 	end       int
 }
 
-// parsePowerPoint4Stream reads the zone-directory header shared by the flat
-// PowerPoint 2–4 streams and the PP40 stream stored in a compound file. The
-// directory offset is a header value; it is not a fixed offset in the stream.
+// parsePowerPoint4Stream reads the PP40 zone-directory header. The directory
+// offset is a header value; it is not a fixed offset in the stream.
 func parsePowerPoint4Stream(stream []byte) (ppt4Stream, error) {
-	if len(stream) < ppt4HeaderSize || string(stream[:4]) != ppt4Magic || binary.LittleEndian.Uint32(stream[4:8]) != 4 {
-		return ppt4Stream{}, malformed("invalid PowerPoint 4.0 PP40 header")
+	return parsePowerPoint34Stream(stream, 4)
+}
+
+func parsePowerPoint34Stream(stream []byte, version uint32) (ppt4Stream, error) {
+	if len(stream) < ppt4HeaderSize || string(stream[:4]) != ppt4Magic || binary.LittleEndian.Uint32(stream[4:8]) != version {
+		return ppt4Stream{}, malformed("invalid PowerPoint %d zone-stream header", version)
 	}
 	directoryStart := uint64(binary.LittleEndian.Uint32(stream[8:12]))
 	zoneCount := uint64(binary.LittleEndian.Uint16(stream[12:14]))
 	streamEnd := uint64(binary.LittleEndian.Uint32(stream[16:20]))
 	docZoneID := int(binary.LittleEndian.Uint16(stream[22:24]))
 	if zoneCount == 0 || zoneCount > ppt4MaxZones {
-		return ppt4Stream{}, malformed("invalid PowerPoint 4.0 zone count %d", zoneCount)
+		return ppt4Stream{}, malformed("invalid PowerPoint %d zone count %d", version, zoneCount)
 	}
 	directoryEnd := directoryStart + zoneCount*uint64(ppt4DirectoryItem)
 	if directoryStart < ppt4HeaderSize || directoryEnd < directoryStart || directoryEnd > uint64(len(stream)) {
-		return ppt4Stream{}, malformed("PowerPoint 4.0 zone directory exceeds PP40 stream")
+		return ppt4Stream{}, malformed("PowerPoint %d zone directory exceeds stream", version)
 	}
 	if docZoneID < 0 || uint64(docZoneID) >= zoneCount {
-		return ppt4Stream{}, malformed("PowerPoint 4.0 document zone id %d is outside the zone directory", docZoneID)
+		return ppt4Stream{}, malformed("PowerPoint %d document zone id %d is outside the zone directory", version, docZoneID)
 	}
 	end := len(stream)
 	if streamEnd >= directoryEnd && streamEnd <= uint64(len(stream)) {

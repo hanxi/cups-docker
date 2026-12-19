@@ -71,6 +71,9 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if len(data) >= 8 && string(data[:4]) == ppt4Magic && binary.LittleEndian.Uint32(data[4:8]) == 3 {
+		return readPowerPoint34(ctx, data, 3)
+	}
 	container, err := cfb.Open(data)
 	if err != nil {
 		return nil, err

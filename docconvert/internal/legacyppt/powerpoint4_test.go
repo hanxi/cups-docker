@@ -69,6 +69,54 @@ func TestParsePowerPoint4StreamRejectsInvalidDirectoryAndDocumentZone(t *testing
 	})
 }
 
+func TestReadFlatPowerPoint3ZoneGraph(t *testing.T) {
+	const (
+		version = 3
+		count   = 7
+	)
+	zones := make([][]byte, count)
+	zones[0] = nil // no text on the single blank slide
+	zones[1] = make([]byte, 32)
+	zones[2] = make([]byte, 38) // content: text zone, frame zone, remaining metadata
+	binary.LittleEndian.PutUint32(zones[2][4:], 1)
+	zones[3] = make([]byte, 32) // slide record
+	binary.LittleEndian.PutUint32(zones[3][8:], 2)
+	zones[4] = make([]byte, 32) // slide list
+	binary.LittleEndian.PutUint16(zones[4], 1)
+	binary.LittleEndian.PutUint32(zones[4][28:], 3)
+	zones[5] = make([]byte, 10) // document root
+	binary.LittleEndian.PutUint32(zones[5][6:], 4)
+	zones[6] = make([]byte, 106) // document
+	for offset, value := range map[int]int16{8: -2880, 10: -2160, 12: 2880, 14: 2160} {
+		binary.LittleEndian.PutUint16(zones[6][offset:], uint16(value))
+	}
+	binary.LittleEndian.PutUint32(zones[6][34:], 5)
+
+	directoryStart := ppt4HeaderSize
+	dataStart := directoryStart + count*ppt4DirectoryItem
+	stream := make([]byte, dataStart)
+	copy(stream, ppt4Magic)
+	binary.LittleEndian.PutUint32(stream[4:], version)
+	binary.LittleEndian.PutUint32(stream[8:], uint32(directoryStart))
+	binary.LittleEndian.PutUint16(stream[12:], count)
+	binary.LittleEndian.PutUint16(stream[22:], 6)
+	for i, zone := range zones {
+		entry := directoryStart + i*ppt4DirectoryItem
+		binary.LittleEndian.PutUint32(stream[entry:], uint32(len(zone)))
+		binary.LittleEndian.PutUint32(stream[entry+4:], uint32(len(stream)))
+		stream = append(stream, zone...)
+	}
+	binary.LittleEndian.PutUint32(stream[16:], uint32(len(stream)))
+
+	got, err := Read(context.Background(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Width != 720 || got[0].Height != 540 {
+		t.Fatalf("flat PowerPoint 3.0 slides = %+v, want one 720x540 page", got)
+	}
+}
+
 func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T) {
 	zone := make([]byte, 12)
 	addBlock := func(text string, bounds [4]int16) {

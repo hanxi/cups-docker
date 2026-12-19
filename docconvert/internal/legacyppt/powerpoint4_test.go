@@ -170,6 +170,28 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 	if len(paragraphs) != 1 || paragraphs[0].Text != "whole text" || len(paragraphs[0].Runs) != 0 || paragraphs[0].FontSize != 18 {
 		t.Fatalf("incomplete character-style coverage changed the text: %+v", paragraphs)
 	}
+
+	paragraphs = ppt4TextParagraphs(
+		[]byte("red!blue!"), "red!blue!",
+		[]ppt4CharacterStyle{
+			{count: 4, size: 18, color: TextColor{RGB: 0xc00000, Set: true}},
+			{count: 5, size: 18, color: TextColor{RGB: 0x003366, Set: true}},
+		},
+		[]ppt4ParagraphStyle{{count: 9}},
+	)
+	if len(paragraphs) != 1 || len(paragraphs[0].Runs) != 2 ||
+		paragraphs[0].Runs[0].End != 4 || paragraphs[0].Runs[0].Color.RGB != 0xc00000 ||
+		paragraphs[0].Runs[1].End != 9 || paragraphs[0].Runs[1].Color.RGB != 0x003366 {
+		t.Fatalf("character run colors were not retained: %+v", paragraphs)
+	}
+
+	colorRef := make([]byte, 16)
+	binary.LittleEndian.PutUint32(colorRef, 5)
+	binary.LittleEndian.PutUint16(colorRef[6:], 18)
+	binary.LittleEndian.PutUint32(colorRef[10:], 0xfe123456)
+	if got := ppt4CharacterStyleFromRecord(colorRef).color; got != (TextColor{RGB: 0x123456, Set: true}) {
+		t.Fatalf("literal character color = %+v", got)
+	}
 }
 
 func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {

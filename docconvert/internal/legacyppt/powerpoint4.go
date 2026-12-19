@@ -203,6 +203,7 @@ type ppt4TextBlock struct {
 type ppt4CharacterStyle struct {
 	count uint32
 	size  float64
+	color TextColor
 }
 
 type ppt4ParagraphStyle struct {
@@ -263,12 +264,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 			for index := uint64(0); index < count; index++ {
 				record := zone[next+12+int(index*stride) : next+12+int((index+1)*stride)]
 				if list == 0 {
-					fontSize := binary.LittleEndian.Uint16(record[6:8])
-					style := ppt4CharacterStyle{count: binary.LittleEndian.Uint32(record), size: float64(fontSize)}
-					if fontSize > 4000 {
-						style.size = 0
-					}
-					characterStyles = append(characterStyles, style)
+					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record))
 					continue
 				}
 				paragraphStyles = append(paragraphStyles, ppt4ParagraphStyle{
@@ -312,6 +308,21 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 
 type ppt4TextBox struct {
 	left, top, width, height float64
+}
+
+func ppt4CharacterStyleFromRecord(record []byte) ppt4CharacterStyle {
+	if len(record) < 14 {
+		return ppt4CharacterStyle{}
+	}
+	fontSize := binary.LittleEndian.Uint16(record[6:8])
+	style := ppt4CharacterStyle{
+		count: binary.LittleEndian.Uint32(record), size: float64(fontSize),
+		color: (colorIndex{value: binary.LittleEndian.Uint32(record[10:14]), set: true}).resolve(nil),
+	}
+	if fontSize > 4000 {
+		style.size = 0
+	}
+	return style
 }
 
 func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle, styles []ppt4ParagraphStyle) []TextParagraph {
@@ -359,7 +370,7 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 							if decodeErr != nil {
 								return nil
 							}
-							paragraph.Runs = append(paragraph.Runs, TextRun{End: len(utf8End), Size: character.size})
+							paragraph.Runs = append(paragraph.Runs, TextRun{End: len(utf8End), Size: character.size, Color: character.color})
 							if runCursor == 0 && character.size > 0 {
 								paragraph.FontSize = character.size
 							}
@@ -368,7 +379,8 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 					}
 					charCursor = runEnd
 				}
-				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) {
+				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) &&
+					!paragraph.Runs[0].Color.Set && (paragraph.Runs[0].Size == 0 || paragraph.Runs[0].Size == paragraph.FontSize) {
 					paragraph.Runs = nil
 				}
 				paragraphs = append(paragraphs, paragraph)

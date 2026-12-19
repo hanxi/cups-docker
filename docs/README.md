@@ -9,7 +9,7 @@
 | [飞牛 fnOS 安装](fnos.md) | 选包、原生安装、局域网 IPP 和 AirPrint |
 | [architecture.md](architecture.md) | 技术栈选型、纯 Go 文档处理、CUPS 外部依赖与 dpkg-dev 缺失 |
 | [pdf-pipeline.md](pdf-pipeline.md) | Go PDF 修复与缩放、矢量和可搜索文字保留、字体替换与 HTTP 超时 |
-| [driver-management.md](driver-management.md) | 驱动持久化原理、manifest 白名单翻车案例、AIO 单一 EXIT trap、退出码由来、架构探测、`.deb` 上传机制、`lpinfo` 解析、异步任务模型 |
+| [driver-management.md](driver-management.md) | 驱动持久化原理、manifest 白名单翻车案例、CUPS runtime 单一 EXIT trap、退出码由来、架构探测、`.deb` 上传机制、`lpinfo` 解析、异步任务模型 |
 | [container-startup.md](container-startup.md) | 独立 CUPS 启动、旧卷配置迁移、队列默认值和驱动恢复 |
 | [docker-build.md](docker-build.md) | CUPS、Web、Web Lite 构建目标与依赖、多架构构建、ca-certificates、docker-compose 配置理由、CI/CD |
 | [reverse-proxy.md](reverse-proxy.md) | 反代下「登录提示密码错误」的三段成因、两类跨源 403 的分别修法、为什么默认信任 `X-Forwarded-Host`、cookie `Secure` 三态、Caddy/Traefik、子路径限制、限流与真实 IP |

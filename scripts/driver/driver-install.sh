@@ -77,7 +77,7 @@ fi
 # restore-drivers 逐条 `cp -a` 覆盖回系统。任何非"驱动产物"的路径进了
 # manifest，卸载该驱动时就会删掉系统文件。
 # 老实现对 dpkg 来源的文件**完全没有过滤**（`dpkg -L $pkg` 的全部文件直接
-# 追加），AIO 模式下 build-essential / gcc / binutils / libc6-dev 都会被算作
+# 追加），CUPS runtime 模式下 build-essential / gcc / binutils / libc6-dev 都会被算作
 # "新装包" → /usr/bin/gcc、/usr/share/man/**、/etc/** 全部进 manifest →
 # 卸载一次 canon-capt 就把编译工具链和系统库删了，容器直接残废。
 #
@@ -335,7 +335,7 @@ fi
 # 老实现不区分退出码，架构不支持的脚本 `exit 0` 后照样写 manifest.txt，
 # Web UI 于是显示"已安装"，用户以为可用——必须把这两种情况分开。
 log "Installing driver '${DRIVER_NAME}'..."
-export CUPS_AIO=1
+export CUPS_DRIVER_RUNTIME=1
 # 厂商脚本把自己下载的 .deb 拷到这里就能进包级快照（可选，未设置时行为不变）。
 export DRIVER_PKG_DIR="${CAPTURE_DIR}"
 install_rc=0
@@ -404,14 +404,14 @@ fi
 # 归档 .deb、restore 时 dpkg -i 装回去，产物天然完整。
 #
 # 剪枝规则（两个"天然正确"的条件，不需要遍历依赖闭包）：
-#   ① 包在 install-*.sh 退出后**仍处于 installed 状态** —— AIO 编译型脚本会在自己
+#   ① 包在 install-*.sh 退出后**仍处于 installed 状态** —— CUPS runtime 编译型脚本会在自己
 #      的 EXIT trap 里 `apt-get purge --auto-remove` 掉 build-essential/gcc 之类，
 #      于是它们自动被剪掉，无需维护列表；
 #   ② 包**不在 baseline-packages.txt 里** —— 绝不归档镜像自带组件，否则 restore 时
 #      会把系统组件降级回旧版本。
 # 再叠一层包名 DENY 作为"purge 失败时"的第二道保险（与本仓库其它地方的偏执风格一致）。
 PKG_NAME_DENY_PATTERNS=(
-    # 编译工具链（AIO 模式下编译型脚本会临时装，正常会被它们自己的 EXIT trap purge
+    # 编译工具链（CUPS runtime 模式下编译型脚本会临时装，正常会被它们自己的 EXIT trap purge
     # 掉；这里是"purge 失败"时的第二道保险）
     'build-essential' 'gcc*' 'g++*' 'cpp*' 'binutils*' '*-dev' 'autoconf' 'automake'
     'libtool' 'make' 'pkg-config' 'pkgconf*' 'git' 'git-*' 'dpkg-dev' 'linux-libc-dev'

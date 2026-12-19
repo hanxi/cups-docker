@@ -76,7 +76,7 @@ Linux Docker 宿主机可通过 SSH 临时访问桥接容器的 CUPS 管理页�
 
 1. 先用 `Get-Printer`、`lpstat -p` 和 `lpinfo -m` 核对目标，再创建账号或修改指定队列。SSH 自动化可让 PowerShell 从标准输入读入密码并转换成 `SecureString`。通过 `smbclient //192.0.2.50/EPSON-L380 -A /dev/stdin -t 5 -c quit` 验证认证时，将 `username`、`password`、`domain` 作为三行 `键 = 值` 经标准输入传入。
 2. 可先用 `lpadmin -p EPSON-L380 -E -v smb://192.0.2.50/EPSON-L380 -m MODEL_ID` 建立队列。将 `MODEL_ID` 换成 `lpinfo -m` 输出中匹配型号的第一列。
-3. 在 `cupsd` 所在环境使用有管理权限的 libcups 客户端。先用 `cupsSetServer` 指向本地 Unix socket（AIO 为 `/run/cups/cups.sock`），再通过 `cupsDoRequest` 向 `/admin/` 发送 `CUPS-Add-Modify-Printer`（`0x4003`）。操作属性 `printer-uri` 指向已有队列，如 `ipp://localhost/printers/EPSON-L380`。打印机属性 `device-uri` 填含凭据的 SMB URI，同时将 `auth-info-required` 设为 `none`，由后端使用队列凭据完成认证。检查 IPP 状态和配置落盘后再测试打印。[CUPS IPP 扩展](https://openprinting.github.io/cups/doc/spec-ipp.html#CUPS_ADD_MODIFY_PRINTER) · [libcups 接口](https://openprinting.github.io/cups/doc/cupspm.html)
+3. 在 `cupsd` 所在环境使用有管理权限的 libcups 客户端。先用 `cupsSetServer` 指向本地 Unix socket（独立 CUPS 服务为 `/run/cups/cups.sock`），再通过 `cupsDoRequest` 向 `/admin/` 发送 `CUPS-Add-Modify-Printer`（`0x4003`）。操作属性 `printer-uri` 指向已有队列，如 `ipp://localhost/printers/EPSON-L380`。打印机属性 `device-uri` 填含凭据的 SMB URI，同时将 `auth-info-required` 设为 `none`，由后端使用队列凭据完成认证。检查 IPP 状态和配置落盘后再测试打印。[CUPS IPP 扩展](https://openprinting.github.io/cups/doc/spec-ipp.html#CUPS_ADD_MODIFY_PRINTER) · [libcups 接口](https://openprinting.github.io/cups/doc/cupspm.html)
 4. 通过标准输入或受保护的凭据来源传递密码。报告队列名、状态和验证结果，避免在命令参数、日志、Compose 文件、临时文件或提交记录中输出完整设备 URI。
 
 ## 5. 验证与排查

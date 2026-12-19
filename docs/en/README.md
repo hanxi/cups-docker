@@ -9,7 +9,7 @@ This directory covers the architecture, troubleshooting, and decisions behind th
 | [Install on fnOS](fnos.md) | Package selection, native installation, LAN IPP, and AirPrint |
 | [Architecture](architecture.md) | Technology choices and external dependencies |
 | [PDF pipeline](pdf-pipeline.md) | Go PDF repair and scaling, vector and searchable-text preservation, font substitution, and timeouts |
-| [Driver management](driver-management.md) | Driver persistence, package uploads, printer discovery, and asynchronous jobs |
+| [Driver management](driver-management.md) | Driver persistence, CUPS runtime cleanup, package uploads, printer discovery, and asynchronous jobs |
 | [Container startup](container-startup.md) | Standalone CUPS startup, configuration migration, queue defaults, and driver restore |
 | [Docker build](docker-build.md) | CUPS, Web, and Web Lite targets, image dependencies, multi-architecture builds, Compose settings, and CI |
 | [Reverse proxy](reverse-proxy.md) | Origins, cookies, proxy configuration, and troubleshooting |

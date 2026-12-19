@@ -214,8 +214,8 @@ Each item contains `name`, `uri`, `info`, `location`, and `makeAndModel`. `info`
 | GET | `/api/admin/drivers/queues` | Queues and LAN sharing status in the legacy integrated fnOS package |
 | PUT | `/api/admin/drivers/queues/{name}/sharing` | Update sharing for a queue in the legacy integrated fnOS package with `{shared}` |
 | POST | `/api/admin/drivers/install` | Asynchronous install. Returns `202` and `jobId`. |
-| POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO asynchronous download and signature verification. The job result contains `version`, `license`, and `digest`. |
-| POST | `/api/admin/drivers/hplip-plugin/install` | AIO asynchronous install. Submit `{acceptedLicense: true, digest}` to bind the install to the reviewed package. |
+| POST | `/api/admin/drivers/hplip-plugin/prepare` | CUPS runtime asynchronous download and signature verification. The job result contains `version`, `license`, and `digest`. |
+| POST | `/api/admin/drivers/hplip-plugin/install` | CUPS runtime asynchronous install. Submit `{acceptedLicense: true, digest}` to bind the install to the reviewed package. |
 | POST | `/api/admin/drivers/remove` | Asynchronous uninstall. Returns `202` and `jobId`. |
 | GET | `/api/admin/drivers/detect` | Detect printers and recommend drivers |
 | GET | `/api/admin/drivers/ppds` | PPD candidates (`?deviceUri=&deviceId=&manufacturer=&model=&limit=8`) |
@@ -540,9 +540,9 @@ Load package names into a Bash associative array for O(1) lookup to avoid a grep
 >
 > Keep CUPS packages out of driver snapshots. `PKG_NAME_DENY_PATTERNS` in `driver-install.sh` covers `cups`, `cups-core-drivers`, `cups-ppdc`, `libcups*`, and related names. The image builds CUPS 2.4.19 from source and overlays the tar archive in `/usr`. apt installs `cups-daemon`, `cups-client`, and `cups-filters` and omits the `cups` metapackage. Packages such as `printer-driver-gutenprint` and the Konica deb depend on the metapackage. Resolving it through apt installs Debian's `cups-core-drivers` and overwrites the compiled backends in `/usr/lib/cups/backend/{usb,socket,lpd,...}` and filters. The Konica installation once caused 564 CUPS files to be captured as driver files. The `install-*.sh` scripts use `dpkg -i --force-depends` to avoid pulling in the metapackage. The denylist adds a second check.
 
-### AIO installer build scripts
+### CUPS runtime installer build scripts
 
-> Compiler-based scripts must register only one `trap _cleanup EXIT` because Bash keeps the last handler for each signal. In AIO mode use only `apt-get clean` and keep `/var/lib/apt/lists/*`. See [driver management](docs/en/driver-management.md) for the single-trap contract.
+> Compiler-based scripts must register only one `trap _cleanup EXIT` because Bash keeps the last handler for each signal. In CUPS runtime mode use only `apt-get clean` and keep `/var/lib/apt/lists/*`. See [driver management](docs/en/driver-management.md) for the single-trap contract.
 
 ### Custom driver uploads
 

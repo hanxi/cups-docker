@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Reload HP host-based firmware after power cycles or hotplug in the AIO image.
+"""Reload HP host-based firmware after power cycles or hotplug in the CUPS image.
 
 Inspired by tzishue/cloud-printer's fix-foo2zjs-printer.sh. Use the existing CUPS
 USB backend for device IDs and transfers, so no usblp nodes or pyusb are needed.

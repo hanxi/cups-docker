@@ -334,7 +334,7 @@ func findQueueByURI(queues map[string]string, uri string) string {
 
 // ── 命令执行辅助 ───────────────────────────────────────────────────────────────
 
-// runDriverCommandOutput 与 runDriverCommand 行为一致（$ cmd 回显 + CUPS_AIO=1 + stderr 进 logBuf），
+// runDriverCommandOutput 与 runDriverCommand 行为一致（$ cmd 回显 + CUPS_DRIVER_RUNTIME=1 + stderr 进 logBuf），
 // 额外把 stdout 作为字符串返回。
 //
 // 抽这个 helper 是因为 detect（lpinfo -l -v）、listCUPSModels（lpinfo -m）、
@@ -343,7 +343,7 @@ func findQueueByURI(queues map[string]string, uri string) string {
 func runDriverCommandOutput(ctx context.Context, logBuf *safeBuffer, name string, args ...string) (string, error) {
 	fmt.Fprintf(logBuf, "$ %s %s\n", name, strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "CUPS_AIO=1")
+	cmd.Env = append(os.Environ(), "CUPS_DRIVER_RUNTIME=1")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = logBuf

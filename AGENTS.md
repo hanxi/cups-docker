@@ -214,8 +214,8 @@ cups-web/
 | GET | `/api/admin/drivers/queues` | 旧版 fnOS 集成包的队列及局域网共享状态 |
 | PUT | `/api/admin/drivers/queues/{name}/sharing` | 旧版 fnOS 集成包更新队列共享，提交 `{shared}` |
 | POST | `/api/admin/drivers/install` | **异步**安装，`202` + `jobId` |
-| POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO 异步下载并验签，任务结果含 `version`、`license` 和 `digest` |
-| POST | `/api/admin/drivers/hplip-plugin/install` | AIO 异步安装，提交 `{acceptedLicense: true, digest}` 绑定已审阅的包 |
+| POST | `/api/admin/drivers/hplip-plugin/prepare` | CUPS 运行时异步下载并验签，任务结果含 `version`、`license` 和 `digest` |
+| POST | `/api/admin/drivers/hplip-plugin/install` | CUPS 运行时异步安装，提交 `{acceptedLicense: true, digest}` 绑定已审阅的包 |
 | POST | `/api/admin/drivers/remove` | **异步**卸载，`202` + `jobId` |
 | GET | `/api/admin/drivers/detect` | 扫描打印机推荐驱动 |
 | GET | `/api/admin/drivers/ppds` | 候选 PPD 列表（`?deviceUri=&deviceId=&manufacturer=&model=&limit=8`） |
@@ -557,9 +557,9 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 >
 > 🚫 **CUPS 自身的包绝不能进驱动快照**（`driver-install.sh` 的 `PKG_NAME_DENY_PATTERNS` 里列了 `cups` / `cups-core-drivers` / `cups-ppdc` / `libcups*` 等）。本镜像的 CUPS 是源码编译的（2.4.19，overlay tar 解包进 `/usr`），apt 侧只装了 `cups-daemon` / `cups-client` / `cups-filters`，**故意没有 `cups` 元包**。某些驱动包（`printer-driver-gutenprint`、Konica 的 deb）硬依赖 `cups` 元包，一旦让 apt 去满足就会装上 Debian 的 `cups-core-drivers` —— 那里面正是 `/usr/lib/cups/backend/{usb,socket,lpd,...}` 和一批 filter，**直接覆盖源码编译的同名文件**。实测 Konica 那条路径会让 564 个 CUPS 自身的文件被算进驱动快照。各 `install-*.sh` 用 `dpkg -i --force-depends` 从根上避免，DENY 再兜一层。
 
-### AIO 编译脚本约定
+### CUPS runtime 编译脚本约定
 
-> ⚠️ 编译型脚本**只允许一个 `trap _cleanup EXIT`**（bash 同信号只保留最后注册的 handler）。AIO 模式下只 `apt-get clean`，**绝不 `rm -rf /var/lib/apt/lists/*`**。详见 [docs/driver-management.md](docs/driver-management.md#-aio-编译脚本的单一-exit-trap约定)。
+> ⚠️ 编译型脚本**只允许一个 `trap _cleanup EXIT`**（bash 同信号只保留最后注册的 handler）。CUPS runtime 模式下只 `apt-get clean`，**绝不 `rm -rf /var/lib/apt/lists/*`**。详见 [docs/driver-management.md](docs/driver-management.md#-cups-runtime-编译脚本约定)。
 
 ### 上传自定义驱动
 

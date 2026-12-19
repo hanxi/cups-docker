@@ -82,9 +82,13 @@ PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时�
 ```sh
 make docconvert-wasm
 cd docconvert
+go test . -run TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF -count=1
+go run ./cmd/check-parity testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt
 go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
+
+仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel 5/95/BIFF8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 

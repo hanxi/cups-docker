@@ -118,8 +118,13 @@ if [[ "$variant" == cups ]]; then
 fi
 export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
 export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT=fnos-web SCAN_DEVICES_CACHE_TTL=0
+case $(cat /opt/fnos/document-engine) in
+    go-only) export DOCUMENT_ENGINE=go-only ;;
+    compat) ;;
+    *) echo 'Invalid packaged document engine.' >&2; exit 1 ;;
+esac
 
-# Ghostscript and Fontconfig consume fonts in the same writable application directory.
+# Fontconfig uses the writable application directory for custom fonts.
 mkdir -p /data/home /data/fonts
 chown cups-web:cups-web /data/home /data/fonts
 exec_as_web=(setpriv --no-new-privs --reuid=cups-web --regid=cups-web --init-groups --)

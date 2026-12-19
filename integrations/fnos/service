@@ -112,8 +112,13 @@ if [[ "$action" == init || "$action" == run ]]; then
         done
         mkdir -p "$root/data/home" "$database/fonts"
         mount --bind "$TRIM_PKGVAR/home" "$root/data/home"
-        chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$root/etc/ghostscript/cidfmap.local" "$database/fonts"
-        find "$root/usr/share/ghostscript" -path "*/Resource/Init/cidfmap" -exec chown "$TRIM_UID:$TRIM_GID" {} +
+        chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$database/fonts"
+        if [[ -f "$root/etc/ghostscript/cidfmap.local" ]]; then
+            chown "$TRIM_UID:$TRIM_GID" "$root/etc/ghostscript/cidfmap.local"
+        fi
+        if [[ -d "$root/usr/share/ghostscript" ]]; then
+            find "$root/usr/share/ghostscript" -path "*/Resource/Init/cidfmap" -exec chown "$TRIM_UID:$TRIM_GID" {} +
+        fi
         cups_host=$(cat "$settings/host")
         if [[ $(cat "$settings/connection") == socket ]]; then
             socket=$(cat "$settings/socket")
@@ -171,7 +176,8 @@ setup_runtime() {
             cp "$TRIM_APPDEST/usb-access.py" "$TRIM_APPDEST"/cups*.conf "$stage/opt/fnos/"
             sed -n '/^<Policy default>/,/^<\/Policy>/p' "$stage/etc/cups/cupsd.conf" >> "$stage/opt/fnos/cupsd.conf"
         else
-            mkdir -p "$stage"/usr/share/fonts/truetype/custom "$stage"/etc/ghostscript
+            mkdir -p "$stage/usr/share/fonts/truetype/custom"
+            cp "$TRIM_APPDEST/document-engine" "$stage/opt/fnos/document-engine"
             # Keep package UIDs in sync with fnOS without changing host accounts.
             chroot "$stage" groupadd --non-unique --gid "$TRIM_GID" cups-web
             chroot "$stage" useradd --non-unique --uid "$TRIM_UID" --gid cups-web --no-create-home --home-dir /data/home cups-web

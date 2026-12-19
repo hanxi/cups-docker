@@ -55,4 +55,6 @@ for variant in cups web; do
 done
 ```
 
+纯 Go 兼容性验收可以将 Web 运行档案改从 `web-go-runtime` 导出，并给 `build.py` 和 `smoke.py` 都传入 `--web-engine go-only`。该 Web FPK 使用相同的应用 ID 和数据目录，启动时启用 `DOCUMENT_ENGINE=go-only`。默认发布仍使用兼容引擎，待格式覆盖验收通过后切换。
+
 真机验收适用于两种架构的 fnOS 1.2.1200 或更高版本，覆盖离线安装、应用独立启停与升级、Web 提交打印、USB 打印机、局域网 IPP、AirPrint 和 A4 纸型。

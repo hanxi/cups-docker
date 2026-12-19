@@ -173,6 +173,10 @@ func (l *layout) printableOfficeText(text string) string {
 }
 
 func (l *layout) printableOfficeTextWithTabs(text string, keepTabs bool) string {
+	return l.printableOfficeTextWithFallbackTabs(text, keepTabs, false)
+}
+
+func (l *layout) printableOfficeTextWithFallbackTabs(text string, keepTabs, allowFontFallback bool) string {
 	var missing bool
 	text = strings.Map(func(r rune) rune {
 		if r == '\t' {
@@ -189,7 +193,11 @@ func (l *layout) printableOfficeTextWithTabs(text string, keepTabs bool) string 
 		}
 		ok, _ := l.pdf.IsCurrFontContainGlyph(r)
 		if !ok {
-			if _, supported := l.officeGlyphFallback(r); !supported {
+			supported := false
+			if allowFontFallback {
+				_, supported = l.officeGlyphFallback(r)
+			}
+			if !supported {
 				missing = true
 				return '□'
 			}

@@ -105,7 +105,14 @@ func TestLegacyPPTFallbackGlyphRemainsSearchable(t *testing.T) {
 	if err := l.page(); err != nil {
 		t.Fatal(err)
 	}
-	printable := l.printableOfficeText(caption)
+	if err := l.setFont(16); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.printableOfficeText(caption); got != "A□B" || !warnings[OfficeMissingGlyphs] {
+		t.Fatalf("the primary-font path should still report missing glyphs, got %q and warnings %v", got, warnings)
+	}
+	delete(warnings, OfficeMissingGlyphs)
+	printable := l.printableOfficeTextWithFallbackTabs(caption, false, true)
 	if printable != caption {
 		t.Fatalf("fallback glyph was replaced: got %q", printable)
 	}

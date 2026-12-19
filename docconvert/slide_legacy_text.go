@@ -274,13 +274,13 @@ func legacySlideFontSize(size, scale float64) float64 {
 
 func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64) (string, []legacyppt.TextRun) {
 	if len(p.Runs) == 0 {
-		return l.printableOfficeTextWithTabs(p.Text, true), nil
+		return l.printableOfficeTextWithFallbackTabs(p.Text, true, true), nil
 	}
 	var body strings.Builder
 	var runs []legacyppt.TextRun
 	start := 0
 	for _, run := range p.Runs {
-		fragment := l.printableOfficeTextWithTabs(p.Text[start:run.End], true)
+		fragment := l.printableOfficeTextWithFallbackTabs(p.Text[start:run.End], true, true)
 		start = run.End
 		if fragment == "" {
 			continue

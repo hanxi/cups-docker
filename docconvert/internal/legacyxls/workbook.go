@@ -52,6 +52,7 @@ type sink struct {
 	pictureStore   []artRecord
 	pictureCache   map[uint32]officeart.Picture
 	printGrids     map[string]bool
+	printHeadings  map[string]bool
 	printScales    map[string]int
 	cellFormats    map[string]map[int]biff.CellFormat
 	rowBreaks      map[string][]PageBreak
@@ -75,6 +76,7 @@ type Workbook struct {
 	Shapes         map[string][]Shape
 	ChartSheets    map[string]bool
 	PrintGrids     map[string]bool
+	PrintHeadings  map[string]bool
 	PrintScales    map[string]int
 	CellFormats    map[string]map[int]biff.CellFormat
 	RowBreaks      map[string][]PageBreak
@@ -125,7 +127,7 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 		biff8: catalog.biff8, codePage: catalog.codePage, charts: make(map[int][]pendingChart),
 		pictures: make(map[string][]Picture), pictureGroup: catalog.pictureGroup, pictureCache: make(map[uint32]officeart.Picture),
 		shapes: make(map[string][]Shape), drawingFonts: catalog.drawingFonts, drawingPalette: catalog.drawingPalette,
-		printGrids: make(map[string]bool), printScales: make(map[string]int),
+		printGrids: make(map[string]bool), printHeadings: make(map[string]bool), printScales: make(map[string]int),
 		cellFormats: make(map[string]map[int]biff.CellFormat),
 		rowBreaks:   make(map[string][]PageBreak), columnBreaks: make(map[string][]PageBreak),
 		columnWidths: make(map[string]ColumnWidths),
@@ -148,6 +150,7 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	rendered.ColumnWidths = adapter.columnWidths
 	rendered.RowBreaks = adapter.rowBreaks
 	rendered.PrintScales = adapter.printScales
+	rendered.PrintHeadings = adapter.printHeadings
 	rendered.CellFormats = adapter.cellFormats
 	rendered.Pictures = adapter.pictures
 	rendered.Shapes = adapter.shapes

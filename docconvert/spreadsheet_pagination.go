@@ -17,10 +17,11 @@ import (
 )
 
 type sheetPane struct {
-	area        cellRange
-	firstColumn int
-	gap         sheetBand
-	xs          []float64
+	area         cellRange
+	firstColumn  int
+	gap          sheetBand
+	headingWidth float64
+	xs           []float64
 }
 
 func (l *layout) sheetPanes(book *excelize.File, name string, metadata sheetPrintData, area cellRange, titles sheetBand, centered bool, budget *int) ([]sheetPane, float64, error) {
@@ -51,10 +52,15 @@ func (l *layout) sheetPanes(book *excelize.File, name string, metadata sheetPrin
 		return width, err
 	}
 	availableWidth := l.width - l.left - l.right
+	headingWidth := metadata.headingWidth(area.bottom)
 	scale := float64(metadata.printScale) / 100
 	if scale > 0 {
 		var err error
-		after, err = scaledColumnEnds(area.left, after, titles, availableWidth/scale, columnWidth)
+		bodyWidth := availableWidth/scale - headingWidth
+		if bodyWidth <= 0 {
+			return nil, 0, ErrOfficeTooLarge
+		}
+		after, err = scaledColumnEnds(area.left, after, titles, bodyWidth, columnWidth)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -99,15 +105,24 @@ func (l *layout) sheetPanes(book *excelize.File, name string, metadata sheetPrin
 		return nil, 0, nil
 	}
 	if scale == 0 {
-		scale = min(1, availableWidth/widest)
+		scale = min(1, availableWidth/(widest+headingWidth))
 		if scale < .25 {
 			return nil, 0, ErrOfficeTooLarge
 		}
 	}
-	for _, pane := range panes {
-		offset := l.left
+	for i := range panes {
+		pane := &panes[i]
+		pane.headingWidth = headingWidth * scale
+		offset := l.left + pane.headingWidth
 		if centered {
-			offset += (availableWidth - pane.xs[len(pane.xs)-1]*scale) / 2
+			contentWidth := (headingWidth + pane.xs[len(pane.xs)-1]) * scale
+			slack := availableWidth - contentWidth
+			// An oversized fixed-scale column may be clipped, but its row
+			// labels still start within the printable area.
+			if headingWidth > 0 {
+				slack = max(0, slack)
+			}
+			offset += slack / 2
 		}
 		for i := range pane.xs {
 			pane.xs[i] = pane.xs[i]*scale + offset
@@ -305,7 +320,7 @@ func (sheet *sheetPagination) measure(row, blockEnd int, regions []sheetRegion) 
 		heights[i] += heights[i-1]
 	}
 	block.height = heights[len(heights)-1]
-	if math.IsNaN(block.height) || block.height > sheet.l.height-sheet.l.top-sheet.l.bottom {
+	if math.IsNaN(block.height) || block.height > sheet.bodyPageHeight() {
 		return block, ErrOfficeTooLarge
 	}
 	return block, nil
@@ -419,7 +434,7 @@ func (sheet *sheetPagination) plan(area cellRange, title sheetBand, budget *int)
 	}
 	var pages []sheetPage
 	var repeatedTitle *sheetRowBlock
-	pageHeight := sheet.l.height - sheet.l.top - sheet.l.bottom
+	pageHeight := sheet.bodyPageHeight()
 	states := make([]sheetPanePagination, len(sheet.panes))
 	markers := slices.Clone(sheet.metadata.rowBreaks)
 	slices.SortFunc(markers, func(a, b legacyxls.PageBreak) int {
@@ -522,14 +537,14 @@ func (sheet *sheetPagination) draw(pages []sheetPage, overThenDown bool) error {
 		right := l.width - l.right
 		bottom := l.height - l.bottom
 		if sheet.centerVertically {
-			var contentHeight float64
+			contentHeight := sheet.columnHeadingHeight()
 			for _, block := range page.blocks {
 				contentHeight += block.height
 			}
 			l.y += (bottom - l.top - contentHeight) / 2
 		}
 		pane := sheet.panes[page.pane]
-		clipped := pane.xs[0] < l.left-.001 || pane.xs[len(pane.xs)-1] > right+.001
+		clipped := pane.xs[0]-pane.headingWidth < l.left-.001 || pane.xs[len(pane.xs)-1] > right+.001
 		if clipped {
 			l.pdf.SaveGraphicsState()
 			l.pdf.ClipPolygon([]gopdf.Point{
@@ -537,7 +552,17 @@ func (sheet *sheetPagination) draw(pages []sheetPage, overThenDown bool) error {
 				{X: right, Y: bottom}, {X: l.left, Y: bottom},
 			})
 		}
+		if sheet.metadata.printHeadings {
+			if err := sheet.drawColumnHeadings(pane); err != nil {
+				return err
+			}
+		}
 		for _, block := range page.blocks {
+			if sheet.metadata.printHeadings {
+				if err := sheet.drawRowHeadings(pane, block); err != nil {
+					return err
+				}
+			}
 			if err := sheet.drawBlock(block, page.pane); err != nil {
 				return err
 			}

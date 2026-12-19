@@ -185,7 +185,7 @@ func TestSheetRowBreakAppliesOnlyToItsColumnPane(t *testing.T) {
 			t.Run(format+"/"+order, func(t *testing.T) {
 				var input []byte
 				if format == "xls" {
-					input = biffPrintTitlesFixture(order, true)
+					input = biffPrintTitlesFixture(order, true, false)
 				} else {
 					input = scopedXLSXRowBreak(t, sheetTitlesFixture(t, format, order))
 				}
@@ -234,7 +234,7 @@ func scopedXLSXRowBreak(t *testing.T, input []byte) []byte {
 func sheetTitlesFixture(t *testing.T, format, order string) []byte {
 	t.Helper()
 	if format == "xls" {
-		return biffPrintTitlesFixture(order, false)
+		return biffPrintTitlesFixture(order, false, false)
 	}
 	book := excelize.NewFile()
 	defer book.Close()
@@ -319,7 +319,7 @@ func titleTestCells(split bool) map[string]string {
 	return values
 }
 
-func biffPrintTitlesFixture(order string, scopedBreak bool) []byte {
+func biffPrintTitlesFixture(order string, scopedBreak, headings bool) []byte {
 	le := binary.LittleEndian
 	words := func(values ...uint16) []byte {
 		var data []byte
@@ -360,6 +360,10 @@ func biffPrintTitlesFixture(order string, scopedBreak bool) []byte {
 	le.PutUint32(stream[offset:], uint32(len(stream)))
 
 	bof(0x0010)
+	if headings {
+		record(0x002a, words(1))
+		record(0x0208, words(3, 0, 4, 300, 0, 0, 0x0120, 0)) // Hide row four.
+	}
 	if scopedBreak {
 		record(0x001b, words(1, 5, 2, 2)) // Row six starts a new page in column C.
 	} else {

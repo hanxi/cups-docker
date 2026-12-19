@@ -222,6 +222,11 @@ func (s *sink) readSheetGeometry(offset int) error {
 			}
 			sides := [...]*float64{margins.Left, margins.Right, margins.Top, margins.Bottom}
 			*sides[r.code-0x0026] = value
+		case 0x002a: // PrintRowCol
+			if len(r.data) != 2 {
+				return errors.New("invalid workbook print headings setting")
+			}
+			s.printHeadings[s.sheet] = le.Uint16(r.data) != 0
 		case 0x002b: // PRINTGRIDLINES
 			if len(r.data) != 2 {
 				return errors.New("invalid workbook gridline setting")

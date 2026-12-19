@@ -96,24 +96,35 @@ func TestXLSXPrintGridlinesRequireWorksheetPrintOptions(t *testing.T) {
 	const part = "xl/worksheets/sheet1.xml"
 	sheet := files[part]
 	for _, sample := range []struct {
-		name, options string
-		grid          bool
+		name, options   string
+		lines, headings bool
 	}{
-		{"default", "", false},
-		{"explicit", `<printOptions gridLines="1"/>`, true},
-		{"disabled", `<printOptions gridLines="1" gridLinesSet="0"/>`, false},
-		{"saved view", `<customSheetViews><customSheetView guid="{9bd97f9b-50a4-4ffa-94ad-422665887d2d}"><printOptions gridLines="1"/></customSheetView></customSheetViews>`, false},
+		{"default", "", false, false},
+		{"explicit", `<printOptions gridLines="1"/>`, true, false},
+		{"disabled", `<printOptions gridLines="1" gridLinesSet="0"/>`, false, false},
+		{"headings without grid", `<printOptions headings="1"/>`, true, true},
+		{"saved view", `<customSheetViews><customSheetView guid="{9bd97f9b-50a4-4ffa-94ad-422665887d2d}"><printOptions gridLines="1" headings="1"/></customSheetView></customSheetViews>`, false, false},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			files[part] = strings.Replace(sheet, "</sheetData>", "</sheetData>"+sample.options, 1)
 			list := printLayoutTestList(t, officeTestArchive(t, files))
 			found := false
+			labels := make(map[string]bool)
 			for _, item := range list.Items {
-				_, isPath := item.(*displaylist.Path)
-				found = found || isPath
+				switch item := item.(type) {
+				case *displaylist.Path:
+					found = true
+				case *displaylist.TextRun:
+					if len(item.Glyphs) == 1 {
+						labels[item.Glyphs[0].Text] = true
+					}
+				}
 			}
-			if found != sample.grid {
-				t.Errorf("grid paths present = %t, want %t", found, sample.grid)
+			if found != sample.lines {
+				t.Errorf("vector paths present = %t, want %t", found, sample.lines)
+			}
+			if labels["A"] != sample.headings || labels["1"] != sample.headings {
+				t.Errorf("unexpected heading labels: %v", labels)
 			}
 		})
 	}

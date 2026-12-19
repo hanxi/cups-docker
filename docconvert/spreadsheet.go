@@ -169,6 +169,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			metadata.pictures = legacy.Pictures[name]
 			metadata.shapes = legacy.Shapes[name]
 			metadata.printGridlines = legacy.PrintGrids[name]
+			metadata.printHeadings = legacy.PrintHeadings[name]
 			metadata.printScale = legacy.PrintScales[name]
 			metadata.legacyBandFontSize = legacy.BandFontSize
 			metadata.cellFormats = legacy.CellFormats[name]
@@ -459,6 +460,7 @@ type sheetPrintData struct {
 	pictures           []legacyxls.Picture
 	shapes             []legacyxls.Shape
 	printGridlines     bool
+	printHeadings      bool
 	xlsx               bool
 	printScale         int
 	legacyBandFontSize float64
@@ -561,12 +563,14 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 			}
 		case "printOptions":
 			var options struct {
+				Headings     bool  `xml:"headings,attr"`
 				GridLines    bool  `xml:"gridLines,attr"`
 				GridLinesSet *bool `xml:"gridLinesSet,attr"`
 			}
 			if err := decoder.DecodeElement(&options, &start); err != nil {
 				return data, err
 			}
+			data.printHeadings = options.Headings
 			data.printGridlines = options.GridLines && (options.GridLinesSet == nil || *options.GridLinesSet)
 		case "col":
 			if data.xlsx {

@@ -63,17 +63,16 @@ type pptRun struct {
 }
 
 type pptParagraph struct {
-	Runs  []pptRun `xml:",any"`
-	Style struct {
-		Alignment string      `xml:"algn,attr"`
-		Default   pptRunStyle `xml:"defRPr"`
-	} `xml:"pPr"`
-	End pptRunStyle `xml:"endParaRPr"`
+	Runs  []pptRun          `xml:",any"`
+	Style pptParagraphStyle `xml:"pPr"`
+	End   pptRunStyle       `xml:"endParaRPr"`
 }
 
 type pptShape struct {
-	Transform pptTransform `xml:"spPr>xfrm"`
-	Geometry  struct {
+	Transform   *pptTransform   `xml:"spPr>xfrm"`
+	Placeholder *pptPlaceholder `xml:"nvSpPr>nvPr>ph"`
+	ListStyle   pptListStyle    `xml:"txBody>lstStyle"`
+	Geometry    struct {
 		Form string `xml:"prst,attr"`
 	} `xml:"spPr>prstGeom"`
 	Fill   pptColor `xml:"spPr>solidFill"`
@@ -295,12 +294,15 @@ func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden b
 	tableTheme := sync.OnceValues(func() (pptTableThemeContext, error) {
 		return loadPPTTableTheme(l.ctx, files, targets, deck, slide.ColorMap)
 	})
+	placeholders := sync.OnceValues(func() (pptPlaceholderStyles, error) {
+		return loadPPTPlaceholderStyles(l.ctx, files, targets)
+	})
 	decoder := xml.NewDecoder(bytes.NewReader(slide.Tree.Body))
 	fallbackY := l.height * .09
 	count := 0
 	return l.pptShapes(decoder, targets, files, &fallbackY, &count, 0, pptPlacement{
 		points: slidegeom.Translate(0, 0), sx: 1, sy: 1,
-	}, styles, tableTheme)
+	}, styles, tableTheme, placeholders)
 }
 
 type pptPlacement struct {
@@ -339,7 +341,7 @@ func (p pptPlacement) group(t pptTransform) (pptPlacement, error) {
 	}, nil
 }
 
-func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement, styles pptTableStyleList, tableTheme func() (pptTableThemeContext, error)) error {
+func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement, styles pptTableStyleList, tableTheme func() (pptTableThemeContext, error), placeholders func() (pptPlaceholderStyles, error)) error {
 	if depth > slidegeom.MaxGroupDepth {
 		return ErrOfficeTooLarge
 	}
@@ -367,7 +369,7 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 		}
 		switch element.Name.Local {
 		case "grpSp":
-			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement, styles, tableTheme); err != nil {
+			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement, styles, tableTheme, placeholders); err != nil {
 				return err
 			}
 		case "grpSpPr":
@@ -391,7 +393,15 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 			if element.Name.Local == "cxnSp" && shape.Geometry.Form == "" {
 				shape.Geometry.Form = "line"
 			}
-			if err := l.pptElement(shape, targets, files, fallbackY, placement, depth > 0); err != nil {
+			var inherited pptPlaceholderStyles
+			if shape.Placeholder != nil && depth == 0 {
+				inherited, err = placeholders()
+				if err != nil {
+					return err
+				}
+			}
+			styled := inherited.apply(&shape)
+			if err := l.pptElement(shape, targets, files, fallbackY, placement, depth > 0, styled); err != nil {
 				return err
 			}
 		case "graphicFrame":
@@ -434,8 +444,11 @@ func rgbColor(raw string) (uint8, uint8, uint8, bool) {
 	return uint8(value >> 16), uint8(value >> 8), uint8(value), len(raw) == 6 && err == nil
 }
 
-func (l *layout) pptElement(shape pptShape, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, placement pptPlacement, grouped bool) error {
-	coords := shape.Transform
+func (l *layout) pptElement(shape pptShape, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, placement pptPlacement, grouped, styled bool) error {
+	var coords pptTransform
+	if shape.Transform != nil {
+		coords = *shape.Transform
+	}
 	box := coords.box()
 	if box.W < 0 || box.H < 0 {
 		return ErrInvalidOfficeDocument
@@ -462,6 +475,13 @@ func (l *layout) pptElement(shape pptShape, targets map[string]packageTarget, fi
 		default:
 			box = slidegeom.Rect{X: .08 * l.width, Y: *fallbackY, W: .84 * l.width, H: max(25, .16*l.height)}
 			*fallbackY += box.H
+		}
+	}
+	if frame == nil && styled {
+		var err error
+		frame, err = l.measurePPTTextFrame(shape.Body, shape.Lines, box.W, pptTableThemeContext{}, pptTextAppearance{})
+		if err != nil {
+			return err
 		}
 	}
 	matrix := placement.shapeMatrix(box, coords)

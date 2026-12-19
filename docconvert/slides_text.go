@@ -26,9 +26,10 @@ type pptTextFrame struct {
 }
 
 type pptTextLine struct {
-	line   wordRunLine
-	height float64
-	align  string
+	line, bullet       wordRunLine
+	height             float64
+	left, right, markX float64
+	align              string
 }
 
 func (p pptParagraph) text() (string, float64) {
@@ -73,7 +74,7 @@ func (appearance pptTextAppearance) withStyle(theme pptTableThemeContext, style 
 	return appearance
 }
 
-func (l *layout) measurePPTStyledParagraph(p pptParagraph, width float64, theme pptTableThemeContext, inherited pptTextAppearance) ([]wordRunLine, error) {
+func (l *layout) measurePPTStyledParagraph(p pptParagraph, width, firstWidth float64, theme pptTableThemeContext, inherited pptTextAppearance) ([]wordRunLine, error) {
 	paragraphSize := cmp.Or(p.Style.Default.Size, p.End.Size, 2000)
 	defaults := inherited.withStyle(theme, p.Style.Default)
 	var styled wordRunBuilder
@@ -107,7 +108,29 @@ func (l *layout) measurePPTStyledParagraph(p pptParagraph, width float64, theme 
 			return nil, err
 		}
 	}
-	return l.wordRunLines(styled.text(pptTextPointSize(paragraphSize)), width)
+	return l.wordRunLinesWithFirstWidth(styled.text(pptTextPointSize(paragraphSize)), width, firstWidth)
+}
+
+func (l *layout) pptBullet(paragraph pptParagraph, theme pptTableThemeContext, inherited pptTextAppearance) (wordRunLine, error) {
+	style := paragraph.Style
+	if style.Bullet == nil || strings.TrimSpace(style.Bullet.Char) == "" {
+		return wordRunLine{}, nil
+	}
+	body, firstSize := paragraph.text()
+	if strings.TrimSpace(body) == "" {
+		return wordRunLine{}, nil
+	}
+	size := firstSize
+	if style.Default.Size != 0 {
+		size = pptTextPointSize(style.Default.Size)
+	}
+	c := inherited.withStyle(theme, style.Default).Color
+	mark := wordRunBuilder{foreground: color.NRGBA{R: c.r, G: c.g, B: c.b, A: 255}}
+	if err := l.appendWordText(&mark, style.Bullet.Char, size, legacydoc.DefaultFont); err != nil {
+		return wordRunLine{}, err
+	}
+	text := mark.text(size)
+	return l.measureWordRunLine(text, officeLine{start: 0, end: len(text.text)})
 }
 
 func pptTextPointSize(size int) float64 {
@@ -133,7 +156,24 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 		width = math.Inf(1)
 	}
 	for _, paragraph := range paragraphs {
-		lines, err := l.measurePPTStyledParagraph(paragraph, width, theme, appearance)
+		style := paragraph.Style
+		left, right := pptInset(style.Left, 0), pptInset(style.Right, 0)
+		first := left
+		if style.Indent != nil {
+			first = max(0, left+float64(*style.Indent)/emuPerPoint)
+		}
+		bullet, err := l.pptBullet(paragraph, theme, appearance)
+		if err != nil {
+			return nil, err
+		}
+		markX := first
+		if len(bullet.fragments) != 0 {
+			first = max(left, markX+bullet.width+bullet.size*.25)
+			if style.Left == nil {
+				left = first
+			}
+		}
+		lines, err := l.measurePPTStyledParagraph(paragraph, max(1, width-left-right), max(1, width-first-right), theme, appearance)
 		if err != nil {
 			return nil, err
 		}
@@ -144,11 +184,16 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 		case "r":
 			alignment = "right"
 		}
-		for _, line := range lines {
+		for i, line := range lines {
+			placed := pptTextLine{line: line, left: left, right: right, align: alignment}
+			if i == 0 {
+				placed.left, placed.bullet, placed.markX = first, bullet, markX
+			}
 			height := line.size * 1.25
-			frame.width = max(frame.width, line.width)
+			placed.height = height
+			frame.width = max(frame.width, placed.left+line.width+right)
 			frame.height += height
-			frame.lines = append(frame.lines, pptTextLine{line: line, height: height, align: alignment})
+			frame.lines = append(frame.lines, placed)
 		}
 	}
 	return frame, nil
@@ -165,7 +210,12 @@ func (l *layout) drawPPTTextFrame(frame *pptTextFrame, x, y, w, h float64, ancho
 		top += remaining
 	}
 	for _, line := range frame.lines {
-		if err := l.drawWordRunLine(line.line, x+frame.left, top, width, line.height, line.align); err != nil {
+		if len(line.bullet.fragments) != 0 {
+			if err := l.drawWordRunLine(line.bullet, x+frame.left+line.markX, top, 0, line.height, ""); err != nil {
+				return err
+			}
+		}
+		if err := l.drawWordRunLine(line.line, x+frame.left+line.left, top, width-line.left-line.right, line.height, line.align); err != nil {
 			return err
 		}
 		top += line.height

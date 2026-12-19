@@ -116,13 +116,21 @@ func (l *layout) measureWordRunLine(text wordRunText, span officeLine) (wordRunL
 }
 
 func (l *layout) wordRunSpans(text wordRunText, width float64) ([]officeLine, error) {
-	return wrapOfficeLineSpans(l.ctx, text.text, width, width, func(line string, available float64, start int) (int, bool, error) {
+	return l.wordRunSpansWithFirstWidth(text, width, width)
+}
+
+func (l *layout) wordRunSpansWithFirstWidth(text wordRunText, width, firstWidth float64) ([]officeLine, error) {
+	return wrapOfficeLineSpans(l.ctx, text.text, width, firstWidth, func(line string, available float64, start int) (int, bool, error) {
 		return l.fitWordRuns(text, line, start, available)
 	})
 }
 
 func (l *layout) wordRunLines(text wordRunText, width float64) ([]wordRunLine, error) {
-	spans, err := l.wordRunSpans(text, width)
+	return l.wordRunLinesWithFirstWidth(text, width, width)
+}
+
+func (l *layout) wordRunLinesWithFirstWidth(text wordRunText, width, firstWidth float64) ([]wordRunLine, error) {
+	spans, err := l.wordRunSpansWithFirstWidth(text, width, firstWidth)
 	if err != nil {
 		return nil, err
 	}

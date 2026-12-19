@@ -1,0 +1,46 @@
+package docconvert
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+
+	pdf "github.com/F31/go-pdf"
+)
+
+func TestOfficePDFSupplementaryIdeographRemainsSearchable(t *testing.T) {
+	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const caption = "A\U00020087B"
+	ctx := t.Context()
+	layout, err := NewOfficeConverter(font, "").newLayout(ctx, make(map[OfficeWarning]bool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.paragraph(caption, 12, 0); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := layout.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.Text, caption) {
+		t.Errorf("expected searchable caption %q, got %q", caption, text.Text)
+	}
+}

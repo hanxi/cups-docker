@@ -115,9 +115,14 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 	warnings[OfficeLayoutChanged] = true
 	budget := maxCells
 	chartBudget := maxCells
-	var styles map[int]biff.CellFormat
+	var styles map[int]xlsxCellPrintStyle
+	var sharedRich map[int][]xlsxRichRun
 	if legacy == nil {
-		styles = make(map[int]biff.CellFormat)
+		styles = make(map[int]xlsxCellPrintStyle)
+		sharedRich, err = readXLSXRichStrings(ctx, files)
+		if err != nil {
+			return err
+		}
 	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
@@ -133,7 +138,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			}
 			continue
 		}
-		metadata, err := readSheetPrintData(ctx, files[paths[name]], book, styles)
+		metadata, err := readSheetPrintData(ctx, files[paths[name]], book, styles, sharedRich)
 		if err != nil {
 			return fmt.Errorf("worksheet %q: %w", label, err)
 		}
@@ -446,6 +451,7 @@ type sheetPrintData struct {
 	hiddenRows         map[int]bool
 	missing            map[int]bool
 	formulaCells       map[int]bool
+	richCells          map[int]xlsxRichCell
 	rowBreaks          []legacyxls.PageBreak
 	columnBreaks       []legacyxls.PageBreak
 	columnMetrics      sheetColumnMetrics
@@ -490,11 +496,12 @@ func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]
 	return result, nil
 }
 
-func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File, styles map[int]biff.CellFormat) (sheetPrintData, error) {
+func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File, styles map[int]xlsxCellPrintStyle, sharedRich map[int][]xlsxRichRun) (sheetPrintData, error) {
 	data := sheetPrintData{missing: make(map[int]bool), hiddenRows: make(map[int]bool), xlsx: styles != nil}
 	if data.xlsx {
 		data.cellFormats = make(map[int]biff.CellFormat)
 		data.formulaCells = make(map[int]bool)
+		data.richCells = make(map[int]xlsxRichCell)
 	}
 	if file == nil {
 		return data, ErrInvalidOfficeDocument
@@ -608,12 +615,12 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 				return data, ErrOfficeTooLarge
 			}
 			var cell struct {
-				Address string    `xml:"r,attr"`
-				Type    string    `xml:"t,attr"`
-				Style   *int      `xml:"s,attr"`
-				Value   *string   `xml:"v"`
-				Formula *struct{} `xml:"f"`
-				Inline  *struct{} `xml:"is"`
+				Address string          `xml:"r,attr"`
+				Type    string          `xml:"t,attr"`
+				Style   *int            `xml:"s,attr"`
+				Value   *string         `xml:"v"`
+				Formula *struct{}       `xml:"f"`
+				Inline  *xlsxRichString `xml:"is"`
 			}
 			if err := decoder.DecodeElement(&cell, &start); err != nil {
 				return data, err
@@ -644,7 +651,19 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 				if err != nil {
 					return data, err
 				}
-				data.cellFormats[index] = format
+				data.cellFormats[index] = format.layout
+				switch cell.Type {
+				case "s":
+					if cell.Value != nil {
+						if sharedID, err := strconv.Atoi(*cell.Value); err == nil && len(sharedRich[sharedID]) > 0 {
+							data.richCells[index] = xlsxRichCell{runs: sharedRich[sharedID], font: format.font}
+						}
+					}
+				case "inlineStr":
+					if cell.Inline != nil && len(cell.Inline.Runs) > 0 {
+						data.richCells[index] = xlsxRichCell{runs: cell.Inline.Runs, font: format.font}
+					}
+				}
 			}
 		case "rowBreaks":
 			var breaks struct {

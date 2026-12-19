@@ -5,6 +5,7 @@ go 1.26.1
 require (
 	github.com/F31/go-pdf v0.6.0
 	github.com/gpdf-dev/gpdf v1.0.20
+	github.com/go-fonts/dejavu v0.3.4
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/zc310/ofd v0.2.1
 )

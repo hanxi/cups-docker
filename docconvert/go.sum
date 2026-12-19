@@ -36,6 +36,8 @@ github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6 h1:hHPgbpPdcaSXtpL
 github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6/go.mod h1:2Ij0rpAVy1tZ+PQ9FM1jCpnVo/OOCMCD6rLtSp4JkEI=
 github.com/emmansun/gmsm v0.45.3 h1:HARYZrtG4JqFl4ZKwk01Oym1WnSPmafQME7TxuTaGYk=
 github.com/emmansun/gmsm v0.45.3/go.mod h1:RfnfrzyB9XbDi73nF1NHbJeqJj+a6pg/pXr5lrZKMok=
+github.com/go-fonts/dejavu v0.3.4 h1:Qqyx9IOs5CQFxyWTdvddeWzrX0VNwUAvbmAzL0fpjbc=
+github.com/go-fonts/dejavu v0.3.4/go.mod h1:D1z0DglIz+lmpeNYMYlxW4r22IhcdOYnt+R3PShU/Kg=
 github.com/go-text/typesetting v0.3.6-0.20261212171048-72a3276dd134 h1:UuKSfuRoGo7ubBUAfSwfe/Lv9I1xYo2DOhSKdEhwTN8=
 github.com/go-text/typesetting v0.3.6-0.20261212171048-72a3276dd134/go.mod h1:pYi2/IwM3pS/mJbB1xGZpca3vzy6N6Zo9ZPfQKtdKzo=
 github.com/go-text/typesetting-utils v0.0.0-20261009215314-bb530f4842f3 h1:KResIOnpMBFzipNLItjFgCoby7E3EjY/ZZC5u0dgSgo=

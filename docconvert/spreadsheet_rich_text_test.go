@@ -1,0 +1,102 @@
+package docconvert
+
+import (
+	"archive/zip"
+	"bytes"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/F31/go-pdf/displaylist"
+	"github.com/xuri/excelize/v2"
+)
+
+func TestXLSXRichTextPreservesSearchableRunsAndVectorDecoration(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	if err := book.SetColWidth("Sheet1", "A", "A", 28); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetCellRichText("Sheet1", "A1", []excelize.RichTextRun{
+		{Text: "Bold", Font: &excelize.Font{Bold: true, Size: 14, Color: "C00000", Underline: "single"}},
+		{Text: " "},
+		{Text: "Small", Font: &excelize.Font{Italic: true, Size: 8, Color: "0070C0"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetCellValue("Sheet1", "A2", "Plain"); err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(buffer.Bytes()), int64(buffer.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string)
+	for _, entry := range archive.File {
+		data, err := readFile(t.Context(), entry, maxText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name] = string(data)
+	}
+	const sheet = "xl/worksheets/sheet1.xml"
+	const inline = `<row r="3"><c r="A3" t="inlineStr"><is><r><rPr><rFont val="Courier"/><sz val="12"/><color rgb="FF007000"/><strike/></rPr><t>Inline</t></r></is></c></row>`
+	files[sheet] = strings.Replace(files[sheet], "</sheetData>", inline+"</sheetData>", 1)
+	list := printLayoutTestList(t, officeTestArchive(t, files))
+	want := map[string]struct {
+		font string
+		size float64
+		rgb  [3]uint8
+	}{
+		"Bold":   {"DejaVuSans-Bold", 14, [3]uint8{192, 0, 0}},
+		"Small":  {"DejaVuSans-Oblique", 8, [3]uint8{0, 112, 192}},
+		"Plain":  {"", 0, [3]uint8{0, 0, 0}},
+		"Inline": {"DejaVuSansMono", 12, [3]uint8{0, 112, 0}},
+	}
+	matchColor := func(p displaylist.Paint, rgb [3]uint8) bool {
+		for i, channel := range rgb {
+			if math.Abs(p.RGBA[i]*255-float64(channel)) > 1 {
+				return false
+			}
+		}
+		return true
+	}
+	var paths int
+	baseline := make(map[string]float64)
+	for _, item := range list.Items {
+		switch run := item.(type) {
+		case *displaylist.Path:
+			if run.Stroke != nil && (matchColor(*run.Stroke, [3]uint8{192, 0, 0}) || matchColor(*run.Stroke, [3]uint8{0, 112, 0})) {
+				paths++
+			}
+		case *displaylist.TextRun:
+			var text strings.Builder
+			for _, glyph := range run.Glyphs {
+				text.WriteString(glyph.Text)
+			}
+			label := strings.TrimSpace(text.String())
+			expect, ok := want[label]
+			if !ok {
+				continue
+			}
+			baseline[label] = run.Glyphs[0].Origin.Y
+			if expect.font != "" && (run.Font == nil || !strings.HasSuffix(run.Font.BaseFont, expect.font) || math.Abs(run.Size-expect.size) > .1) {
+				t.Errorf("%s font or size changed: %v %g", label, run.Font, run.Size)
+			}
+			if !matchColor(run.Fill, expect.rgb) {
+				t.Errorf("%s color = %v, want %v", label, run.Fill.RGBA, expect.rgb)
+			}
+			delete(want, label)
+		}
+	}
+	if len(want) != 0 || paths != 2 {
+		t.Fatalf("missing text or vector decorations: %v, %d paths", want, paths)
+	}
+	if math.Abs(baseline["Bold"]-baseline["Small"]) > .01 {
+		t.Errorf("mixed-size runs use different baselines: %v", baseline)
+	}
+}

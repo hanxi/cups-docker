@@ -42,6 +42,8 @@ type layout struct {
 	left, right, top, bottom float64
 	y                        float64
 	fontSize                 float64
+	fontFamily               string
+	wordFonts                map[string]bool
 	widths                   map[rune]float64
 	warnings                 map[OfficeWarning]bool
 	beforePage               func() error
@@ -124,13 +126,17 @@ func (l *layout) ensurePageSpace(height float64) error {
 }
 
 func (l *layout) setFont(size float64) error {
-	if size == l.fontSize {
+	return l.setTextFont("workbench", size)
+}
+
+func (l *layout) setTextFont(family string, size float64) error {
+	if size == l.fontSize && family == l.fontFamily {
 		return nil
 	}
-	if err := l.pdf.SetFont("workbench", "", size); err != nil {
+	if err := l.pdf.SetFont(family, "", size); err != nil {
 		return err
 	}
-	l.fontSize = size
+	l.fontSize, l.fontFamily = size, family
 	clear(l.widths)
 	return nil
 }

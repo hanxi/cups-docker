@@ -190,6 +190,7 @@ type sheetRegion struct {
 type sheetPlacedCell struct {
 	r         cellRange
 	lines     []string
+	richLines []wordRunLine
 	clipRight int
 	alignment biff.HorizontalAlignment
 }
@@ -348,27 +349,44 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				value = "=" + formula
 			}
 			placement := sheetPlacedCell{r: cell}
-			format, known := sheet.metadata.cellFormats[cell.left+excelize.MaxColumns*(y-1)]
+			index := cell.left + excelize.MaxColumns*(y-1)
+			format, known := sheet.metadata.cellFormats[index]
+			wrapWidth := width - 4*sheet.scale
+			var textHeight float64
+			if rich := sheet.metadata.richCells[index]; len(rich.runs) > 0 && value != "" {
+				richWidth := max(1, wrapWidth)
+				if !format.Wrap {
+					richWidth = math.Inf(1)
+				}
+				var err error
+				placement.richLines, textHeight, err = sheet.measureXLSXRichText(rich, value, richWidth)
+				if err != nil {
+					return err
+				}
+			}
 			placement.alignment = format.Horizontal
 			if placement.alignment == biff.AlignGeneral && format.Numeric {
 				placement.alignment = biff.AlignRight
 			}
-			if (known || sheet.metadata.printScale > 0) && !format.Wrap {
-				if value != "" {
-					placement.lines = strings.Split(sheet.l.printableOfficeText(value), "\n")
+			if len(placement.richLines) == 0 {
+				if (known || sheet.metadata.printScale > 0) && !format.Wrap {
+					if value != "" {
+						placement.lines = strings.Split(sheet.l.printableOfficeText(value), "\n")
+					}
+				} else {
+					lines, err := sheet.l.lines(value, sheet.size, wrapWidth)
+					if err != nil {
+						return err
+					}
+					placement.lines = lines
 				}
-			} else {
-				lines, err := sheet.l.lines(value, sheet.size, width-4*sheet.scale)
-				if err != nil {
-					return err
-				}
-				placement.lines = lines
+				textHeight = float64(len(placement.lines)) * sheet.lineHeight
 			}
 			if sheet.metadata.printScale == 0 {
-				delta := max(0, float64(len(placement.lines))*sheet.lineHeight+4*sheet.scale-heights[displayRow-row+1])
+				delta := max(0, textHeight+4*sheet.scale-heights[displayRow-row+1])
 				heights[displayRow-row+1] += delta
 			}
-			if len(placement.lines) > 0 && (sheet.metadata.printScale > 0 || sheet.metadata.xlsx && !format.Wrap) {
+			if len(placement.lines)+len(placement.richLines) > 0 && (sheet.metadata.printScale > 0 || sheet.metadata.xlsx && !format.Wrap) {
 				placement.clipRight = cell.right
 				if !format.Wrap && !format.Numeric &&
 					(placement.alignment == biff.AlignGeneral || placement.alignment == biff.AlignLeft) &&
@@ -561,6 +579,12 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 			sheet.l.pdf.ClipPolygon([]gopdf.Point{{X: x, Y: y}, {X: right, Y: y}, {X: right, Y: bottom}, {X: x, Y: bottom}})
 			padding = 0
 			lineHeight = min(lineHeight, bottom-y)
+		}
+		if len(cell.richLines) > 0 {
+			right := pane.xs[cell.r.right-pane.area.left+1]
+			if err := sheet.drawXLSXRichCell(cell, x, right, y+padding); err != nil {
+				return err
+			}
 		}
 		for i, line := range cell.lines {
 			left := x + 2*sheet.scale

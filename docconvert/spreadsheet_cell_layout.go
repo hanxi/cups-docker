@@ -5,23 +5,29 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-func xlsxPrintFormat(book *excelize.File, cache map[int]biff.CellFormat, id int, valueType string, missing bool) (biff.CellFormat, error) {
+type xlsxCellPrintStyle struct {
+	layout biff.CellFormat
+	font   *excelize.Font
+}
+
+func xlsxPrintFormat(book *excelize.File, cache map[int]xlsxCellPrintStyle, id int, valueType string, missing bool) (xlsxCellPrintStyle, error) {
 	format, found := cache[id]
 	if !found {
 		style, err := book.GetStyle(id)
 		if err != nil {
 			return format, err
 		}
+		format.font = style.Font
 		if alignment := style.Alignment; alignment != nil {
-			format.HasAlignment = true
-			format.Wrap = alignment.WrapText
+			format.layout.HasAlignment = true
+			format.layout.Wrap = alignment.WrapText
 			switch alignment.Horizontal {
 			case "left":
-				format.Horizontal = biff.AlignLeft
+				format.layout.Horizontal = biff.AlignLeft
 			case "center":
-				format.Horizontal = biff.AlignCenter
+				format.layout.Horizontal = biff.AlignCenter
 			case "right":
-				format.Horizontal = biff.AlignRight
+				format.layout.Horizontal = biff.AlignRight
 			}
 		}
 		cache[id] = format
@@ -31,10 +37,10 @@ func xlsxPrintFormat(book *excelize.File, cache map[int]biff.CellFormat, id int,
 	}
 	switch valueType {
 	case "", "n", "d":
-		format.Numeric = true
+		format.layout.Numeric = true
 	case "b", "e":
-		if format.Horizontal == biff.AlignGeneral {
-			format.Horizontal = biff.AlignCenter
+		if format.layout.Horizontal == biff.AlignGeneral {
+			format.layout.Horizontal = biff.AlignCenter
 		}
 	}
 	return format, nil

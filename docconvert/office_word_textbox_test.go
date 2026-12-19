@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -160,6 +161,8 @@ func TestFitWordTextboxPaginatesWithItsAnchor(t *testing.T) {
 func TestLegacyWordTextboxDrawsGradientBeforeSearchableText(t *testing.T) {
 	ctx := t.Context()
 	source := docWithTextbox(0,
+		wordTextboxProperty{0x0087, 6},
+		wordTextboxProperty{0x01ce, 2}, wordTextboxProperty{0x01ff, 1<<19 | 1<<3},
 		wordTextboxProperty{0x01bf, 1<<20 | 1<<4},
 		wordTextboxProperty{0x0180, 7}, wordTextboxProperty{0x0181, 0x0000ff},
 		wordTextboxProperty{0x0183, 0xff0000}, wordTextboxProperty{0x018c, 100},
@@ -182,11 +185,13 @@ func TestLegacyWordTextboxDrawsGradientBeforeSearchableText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shaded, found := false, false
+	shaded, dashed, found := false, false, false
 	for _, item := range list.Items {
 		switch item := item.(type) {
 		case *displaylist.Shading:
 			shaded = true
+		case *displaylist.Path:
+			dashed = dashed || item.Stroke != nil && slices.Equal(item.Line.Dash, []float64{.75, .75})
 		case *displaylist.Image:
 			t.Fatal("the gradient must retain its vector shading")
 		case *displaylist.TextRun:
@@ -204,6 +209,9 @@ func TestLegacyWordTextboxDrawsGradientBeforeSearchableText(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the box title must remain searchable")
+	}
+	if !dashed {
+		t.Fatal("expected a vector outline with the original preset dash")
 	}
 }
 

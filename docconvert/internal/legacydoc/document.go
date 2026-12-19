@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/hanxi/cups-web/docconvert/internal/officeart"
@@ -14,19 +15,45 @@ import (
 var ErrUnsupportedLayout = errors.New("unsupported legacy Word print feature")
 
 type Block struct {
-	Text                    string
-	Floating                []FloatingPicture
-	Notes                   []NoteRef
-	Alignment               string
-	AfterSpacing            float64
-	LineSpacing             LineSpacing
-	PageBreakBefore         bool
-	ColumnBreak             bool
-	Cells                   [][]Block
-	CellEdges               []int
-	Image                   officeart.Picture
-	ImageWidth, ImageHeight float64
-	ImageStyle              PictureStyle
+	Text                     string
+	Floating                 []FloatingPicture
+	Notes                    []NoteRef
+	Alignment                string
+	BeforeSpacing            float64
+	AfterSpacing             float64
+	SeparateParagraphSpacing bool
+	FontSize                 float64
+	FontSizes                []FontSizeRun
+	LineSpacing              LineSpacing
+	SingleLineHeightScale    float64 // Zero when the source font metrics are unavailable.
+	PageBreakBefore          bool
+	KeepLines                bool
+	KeepWithNext             bool
+	WidowControl             bool
+	ColumnBreak              bool
+	Cells                    [][]Block
+	CellEdges                []int
+	Image                    officeart.Picture
+	ImageWidth, ImageHeight  float64
+	ImageStyle               PictureStyle
+}
+
+// LineHeight computes the advance at a resolved line size using the source's
+// single-line metrics when both the face and its script are known.
+func (b Block) LineHeight(size, fallback float64) float64 {
+	scale := b.SingleLineHeightScale
+	if scale == 0 {
+		scale = fallback
+	}
+	return b.LineSpacing.Height(size, size*scale)
+}
+
+// FontSizeRun ends at a UTF-8 byte offset in Block.Text. Zero size and
+// DefaultFont use the layout's defaults for the story.
+type FontSizeRun struct {
+	End  int
+	Size float64
+	Face FontFace
 }
 
 // Each table level has its own row and current cell. A row at the next
@@ -95,6 +122,9 @@ func Read(ctx context.Context, data []byte) ([]Section, error) {
 }
 
 func (d *document) paragraphs(ctx context.Context, start, end int, header, columns bool) ([]Block, error) {
+	// Dop2000.Copts supersedes the older additive paragraph spacing.
+	// Its second DWORD includes fDontUseHTMLParagraphAutoSpacing.
+	separateSpacing := len(d.noteDop) < 516 || d.noteDop[512]&4 != 0
 	var result []Block
 	var text strings.Builder
 	var notes []NoteRef
@@ -111,10 +141,81 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	paragraphHasPicture := false
 	var props paraProps
 	var tables []wordTableLevel
-	appendCellParagraph := func(level *wordTableLevel) {
-		level.content = append(level.content, Block{Text: text.String(), Alignment: props.alignment,
-			AfterSpacing: float64(props.spacing.after) / 20, LineSpacing: props.spacing.line})
+	var sizes []FontSizeRun
+	var character wordCharacterProperties
+	var endOfRun int
+	var singleLineScale float64
+	var face FontFace
+	var runSeen bool
+	cp := start
+	resolveCharacter := func(i int) (wordCharacterProperties, int) {
+		font := props.font
+		if font == 0 {
+			font = d.defaultFont
+		}
+		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font})
+	}
+	putText := func(i int, content string) {
+		if !runSeen || i >= endOfRun {
+			character, endOfRun = resolveCharacter(i)
+			face = d.fontFace(character.font)
+			scale := d.fontLineHeightScale(character.font)
+			if !runSeen {
+				singleLineScale = scale
+				runSeen = true
+			} else if singleLineScale != scale {
+				singleLineScale = -1
+			}
+		}
+		text.WriteString(content)
+		size := float64(character.size) / 2
+		if n := len(sizes); n != 0 && sizes[n-1].Size == size && sizes[n-1].Face == face {
+			sizes[n-1].End = text.Len()
+		} else {
+			sizes = append(sizes, FontSizeRun{End: text.Len(), Size: size, Face: face})
+		}
+	}
+	takeText := func(block Block) Block {
+		block.Text = text.String()
+		block.SeparateParagraphSpacing = separateSpacing
+		block.KeepLines = props.pagination.value&keepParagraphLines != 0
+		block.KeepWithNext = props.pagination.value&keepWithFollowingParagraph != 0
+		block.WidowControl = props.pagination.widowControl()
+		block.FontSize = float64(props.fontSize) / 2
+		if len(sizes) == 0 && d.text[cp] == '\r' {
+			// The paragraph mark carries the font for a blank line.
+			mark, _ := resolveCharacter(cp)
+			singleLineScale = d.fontLineHeightScale(mark.font)
+			if mark.size != 0 {
+				block.FontSize = float64(mark.size) / 2
+			}
+		}
+		if singleLineScale > 0 && strings.IndexFunc(block.Text, func(r rune) bool {
+			return r > 127 && unicode.IsLetter(r) && !unicode.In(r, unicode.Latin)
+		}) < 0 {
+			block.SingleLineHeightScale = singleLineScale
+		}
+		singleLineScale, runSeen = 0, false
+		switch len(sizes) {
+		case 0:
+		case 1:
+			block.FontSize = sizes[0].Size
+			if sizes[0].Face != DefaultFont {
+				block.FontSizes = sizes
+				sizes = nil
+			}
+		default:
+			block.FontSizes = sizes
+			sizes = nil
+		}
 		text.Reset()
+		sizes = sizes[:0]
+		return block
+	}
+	appendCellParagraph := func(level *wordTableLevel) {
+		level.content = append(level.content, takeText(Block{Alignment: props.alignment,
+			BeforeSpacing: float64(props.spacing.before) / 20,
+			AfterSpacing:  float64(props.spacing.after) / 20, LineSpacing: props.spacing.line}))
 	}
 	closeCell := func(level *wordTableLevel) error {
 		if len(level.cells) >= 63 {
@@ -145,9 +246,9 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		return nil
 	}
 	appendParagraph := func() {
-		result = append(result, Block{Text: text.String(), Floating: floating, Notes: notes, Alignment: props.alignment,
-			AfterSpacing: float64(props.spacing.after) / 20, LineSpacing: props.spacing.line, PageBreakBefore: pageBreak})
-		text.Reset()
+		result = append(result, takeText(Block{Floating: floating, Notes: notes, Alignment: props.alignment,
+			BeforeSpacing: float64(props.spacing.before) / 20,
+			AfterSpacing:  float64(props.spacing.after) / 20, LineSpacing: props.spacing.line, PageBreakBefore: pageBreak}))
 		notes = nil
 		floating = nil
 		pageBreak = false
@@ -155,6 +256,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		paragraphHasPicture = false
 	}
 	for i := start; i < end; i++ {
+		cp = i
 		ch := d.text[i]
 		if i%4096 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -163,6 +265,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		}
 		if paragraphStart {
 			props, _ = d.paraPropsAt(i)
+			endOfRun = i
 			if props.tableDepth == 0 && (props.inTable || props.rowEnd) {
 				props.tableDepth = 1
 			}
@@ -181,7 +284,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			for len(tables) < depth {
 				tables = append(tables, wordTableLevel{})
 			}
-			pageBreak = pageBreak || props.pageBreakBefore
+			pageBreak = pageBreak || props.pagination.value&startParagraphOnNewPage != 0
 			paragraphStart = false
 		}
 		if note := d.notes[i]; note != nil {
@@ -212,7 +315,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 					}
 				}
 				if marker != 0 {
-					text.WriteRune(marker) // Keep suppressing the cached result.
+					putText(i, string(marker)) // Keep suppressing the cached result.
 				} else if ch == 0x14 {
 					skipped--
 					field.instruction = false
@@ -309,7 +412,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 				appendParagraph()
 			}
 		case '\v':
-			text.WriteByte('\n')
+			putText(i, "\n")
 		case '\f':
 			if len(tables) != 0 {
 				return nil, ErrUnsupportedLayout
@@ -320,10 +423,10 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			pageBreak = true
 			paragraphStart = true
 		case '\t':
-			text.WriteString("    ")
+			putText(i, "    ")
 		default:
 			if ch >= 0x20 {
-				text.WriteRune(ch)
+				putText(i, string(ch))
 			}
 		}
 	}

@@ -18,17 +18,74 @@ func TestWordStyleSpacingInheritsSettingsIndependently(t *testing.T) {
 		table = le.AppendUint16(table, uint16(len(body)))
 		table = append(table, body...)
 	}
-	addStyle(0xfff, []byte{0x14, 0xa4, 200, 0, 0x12, 0x64, 0x14, 1, 1, 0})
+	addStyle(0xfff, []byte{0x13, 0xa4, 240, 0, 0x14, 0xa4, 200, 0, 0x12, 0x64, 0x14, 1, 1, 0,
+		0x05, 0x24, 1, 0x06, 0x24, 1, 0x07, 0x24, 1})
 	addStyle(0, nil)
-	addStyle(1, []byte{0x14, 0xa4, 0, 0})
-	addStyle(2, []byte{0x12, 0x64, 0x70, 0xfe, 0, 0}) // Exactly 20 pt.
+	addStyle(1, []byte{0x14, 0xa4, 0, 0, 0x05, 0x24, 0, 0x07, 0x24, 0})
+	addStyle(2, []byte{0x13, 0xa4, 0, 0, 0x12, 0x64, 0x70, 0xfe, 0, 0}) // Exactly 20 pt.
 	relative := LineSpacing{Amount: 276, Multiple: true, Set: true}
 	exact := LineSpacing{Amount: -400, Set: true}
 	want := []paragraphSpacing{
-		{after: 200, hasAfter: true, line: relative}, {after: 200, hasAfter: true, line: relative},
-		{hasAfter: true, line: relative}, {hasAfter: true, line: exact},
+		{before: 240, after: 200, hasBefore: true, hasAfter: true, line: relative},
+		{before: 240, after: 200, hasBefore: true, hasAfter: true, line: relative},
+		{before: 240, hasBefore: true, hasAfter: true, line: relative},
+		{hasBefore: true, hasAfter: true, line: exact},
 	}
-	if got := wordStyleSpacing(table); !slices.Equal(got, want) {
+	var got []paragraphSpacing
+	var pagination []uint8
+	for _, style := range wordStyles(table) {
+		got = append(got, style.spacing)
+		pagination = append(pagination, style.pagination.value)
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("style spacing = %v, want %v", got, want)
+	}
+	all := keepParagraphLines | keepWithFollowingParagraph | startParagraphOnNewPage
+	if want := []uint8{all, all, keepWithFollowingParagraph, keepWithFollowingParagraph}; !slices.Equal(pagination, want) {
+		t.Errorf("style pagination = %v, want %v", pagination, want)
+	}
+}
+
+func TestWordStyleFontSizesAndDirectFormatting(t *testing.T) {
+	le := binary.LittleEndian
+	table := []byte{4, 0, 3, 0, 10, 0}
+	add := func(parent, kind, size uint16) {
+		body := make([]byte, 14)
+		le.PutUint16(body[2:], parent<<4|kind)
+		body[4] = 1
+		if kind == wordParagraphStyle {
+			body[4] = 2
+			// Odd-sized paragraph UPX, with one byte of padding.
+			body = append(body, 5, 0, 0, 0, 3, 0x24, 1, 0)
+		}
+		if size != 0 {
+			body = append(body, 4, 0, 0x43, 0x4a)
+			body = le.AppendUint16(body, size)
+		} else {
+			body = append(body, 0, 0)
+		}
+		table = le.AppendUint16(table, uint16(len(body)))
+		table = append(table, body...)
+	}
+	add(0xfff, wordParagraphStyle, 28)
+	add(0, wordParagraphStyle, 0)
+	add(0xfff, wordCharacterStyle, 36)
+	styles := wordStyles(table)
+	if len(styles) != 3 || styles[0].size != 28 || styles[1].size != 28 || styles[2].size != 36 {
+		t.Fatalf("unexpected inherited style sizes: %+v", styles)
+	}
+	characterStyle := []byte{0x30, 0x4a, 2, 0}
+	for _, test := range []struct {
+		suffix []byte
+		want   uint16
+	}{
+		{nil, 36},
+		{[]byte{0x43, 0x4a, 32, 0}, 32},
+		{[]byte{0x33, 0x2a, 0}, 28},
+		{[]byte{0x43, 0x4a, 1, 0}, 36},
+	} {
+		if got := scanWordFontSize(append(slices.Clone(characterStyle), test.suffix...), styles, styles[1].size); got != test.want {
+			t.Errorf("font size after %x = %d, want %d", test.suffix, got, test.want)
+		}
 	}
 }

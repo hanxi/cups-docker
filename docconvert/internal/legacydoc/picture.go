@@ -54,43 +54,51 @@ func (d *document) pictureAt(cp int) (*picture, error) {
 }
 
 func (d *document) chpx(fc uint32) []byte {
+	properties, _ := d.chpxRun(fc)
+	return properties
+}
+
+// chpxRun also reports the exclusive file offset of the run. Empty
+// property lists still have a boundary in the FKP.
+func (d *document) chpxRun(fc uint32) ([]byte, uint32) {
 	const fkpDataEnd = fkpSize - 1
 	n := (len(d.bteChpx) - 4) / 8
 	if n < 1 {
-		return nil
+		return nil, 0
 	}
 	page := sort.Search(n+1, func(i int) bool {
 		return binary.LittleEndian.Uint32(d.bteChpx[i*4:]) > fc
 	}) - 1
 	if page < 0 || page >= n {
-		return nil
+		return nil, 0
 	}
 	number := binary.LittleEndian.Uint32(d.bteChpx[(n+1+page)*4:]) & 0x3FFFFF
 	offset := uint64(number) * fkpSize
 	if offset+fkpSize > uint64(len(d.stream)) {
-		return nil
+		return nil, 0
 	}
 	fkp := d.stream[offset : offset+fkpSize]
 	runs := int(fkp[fkpDataEnd])
 	indexEnd := 4 * (runs + 1)
 	if indexEnd+runs > fkpDataEnd {
-		return nil
+		return nil, 0
 	}
 	run := sort.Search(runs+1, func(i int) bool {
 		return binary.LittleEndian.Uint32(fkp[i*4:]) > fc
 	}) - 1
 	if run < 0 || run >= runs {
-		return nil
+		return nil, 0
 	}
+	limit := binary.LittleEndian.Uint32(fkp[4*(run+1):])
 	start := int(fkp[indexEnd+run]) * 2
 	if start < indexEnd+runs || start >= fkpDataEnd {
-		return nil
+		return nil, limit
 	}
 	end := start + 1 + int(fkp[start])
 	if end > fkpDataEnd {
-		return nil
+		return nil, limit
 	}
-	return fkp[start+1 : end]
+	return fkp[start+1 : end], limit
 }
 
 func readPicture(data []byte) (*picture, error) {

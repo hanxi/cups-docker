@@ -94,7 +94,12 @@ func (l *layout) wordStoryDrawings(section legacydoc.Section, story []wordStoryB
 		for _, picture := range block.drawings {
 			savedY := l.y
 			l.y = y
-			images = append(images, l.positionWordFloatingPicture(section, picture, block.height))
+			lineHeight := block.height
+			if len(block.items) != 0 {
+				l.y += block.items[0].before
+				lineHeight -= block.items[0].before + block.items[len(block.items)-1].after
+			}
+			images = append(images, l.positionWordFloatingPicture(section, picture, lineHeight))
 			l.y = savedY
 		}
 		y += block.height
@@ -116,7 +121,7 @@ func (l *layout) measureWordStory(blocks []legacydoc.Block, numberFormat byte, n
 	}
 	story := make([]wordStoryBlock, 0, len(blocks))
 	var height float64
-	for _, block := range blocks {
+	for i, block := range blocks {
 		if block.PageBreakBefore {
 			return nil, 0, legacydoc.ErrUnsupportedLayout
 		}
@@ -128,7 +133,7 @@ func (l *layout) measureWordStory(blocks []legacydoc.Block, numberFormat byte, n
 			story = append(story, wordStoryBlock{row: row, height: row.height})
 			height += row.height
 		} else {
-			lines, itemHeight, err := l.measureWordBlock(block, l.width-l.left-l.right, replaceField)
+			lines, itemHeight, err := l.measureSpacedWordBlock(blocks, i, l.width-l.left-l.right, replaceField)
 			if err != nil {
 				return nil, 0, err
 			}

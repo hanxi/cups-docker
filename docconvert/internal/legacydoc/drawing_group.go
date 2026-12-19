@@ -25,6 +25,7 @@ type DrawingMember struct {
 	FillColor, StrokeColor uint32
 	Fill, Stroke           bool
 	StrokeWidth            float64
+	StrokeDashes           []float64
 }
 
 type drawingResources struct {
@@ -141,6 +142,13 @@ func (shape wordDrawingShape) drawingMember(w, h float64, m slidegeom.Matrix, re
 	}
 	if member.Stroke && (shape.unsupportedBorder || member.StrokeWidth < 0 || member.StrokeWidth > 256 || member.StrokeColor > 0xffffff) {
 		return member, fmt.Errorf("%w: Word group member paint", ErrUnsupportedLayout)
+	}
+	if stroke && shape.borderDash != 0 {
+		dashes, ok := officeart.DashPattern(shape.borderDash)
+		if !ok {
+			return member, fmt.Errorf("%w: Word preset stroke dash", ErrUnsupportedLayout)
+		}
+		member.StrokeDashes = dashes
 	}
 	if err := shape.fill.apply(&member, resources); err != nil {
 		return member, err

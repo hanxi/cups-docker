@@ -11,9 +11,6 @@ func (l *layout) renderWordColumns(section legacydoc.Section, balance bool) erro
 	if len(l.wordPictureBands) != 0 || l.pageNoteHeight != 0 {
 		return fmt.Errorf("%w: Word columns share a page with wrapped drawings or notes", legacydoc.ErrUnsupportedLayout)
 	}
-	if err := l.setFont(wordBodyFontSize); err != nil {
-		return err
-	}
 	for _, block := range section.Blocks {
 		if len(block.Cells) != 0 || !block.Image.Empty() || len(block.Floating) != 0 || len(block.Notes) != 0 {
 			return fmt.Errorf("%w: non-text content in Word columns", legacydoc.ErrUnsupportedLayout)
@@ -38,7 +35,26 @@ func (l *layout) renderWordColumns(section legacydoc.Section, balance bool) erro
 		l.y = top
 		return nil
 	}
-	for _, block := range section.Blocks {
+	reserve := func(height float64) (bool, error) {
+		bottom := l.height - l.bottom
+		if l.y+height <= bottom {
+			return false, nil
+		}
+		var err error
+		if top+height > bottom {
+			err = startPage()
+		} else {
+			err = advanceColumn()
+		}
+		if err != nil {
+			return false, err
+		}
+		if l.y+height > l.height-l.bottom {
+			return false, fmt.Errorf("%w: Word line spacing exceeds the column height", legacydoc.ErrUnsupportedLayout)
+		}
+		return true, nil
+	}
+	for i, block := range section.Blocks {
 		switch {
 		case block.ColumnBreak:
 			if err := advanceColumn(); err != nil {
@@ -53,24 +69,53 @@ func (l *layout) renderWordColumns(section legacydoc.Section, balance bool) erro
 		if len(block.Text) > maxText {
 			return ErrOfficeTooLarge
 		}
-		height := block.LineSpacing.Height(wordBodyFontSize, wordBodyLineHeight)
+		size, height := wordBodyMetrics(block)
+		gap := wordSpaceBefore(section.Blocks, i)
+		if l.y > top && (block.KeepLines || block.KeepWithNext) {
+			pageHeight := l.height - l.top - l.bottom
+			required, err := l.wordKeepHeight(section.Blocks, i, section.Columns[column].Width, pageHeight, false)
+			if err != nil {
+				return err
+			}
+			startsChain := block.KeepWithNext && (i == 0 || !section.Blocks[i-1].KeepWithNext)
+			if required > 0 && l.y+gap+required > l.height-l.bottom && (required <= pageHeight || startsChain) {
+				if column+1 == len(section.Columns) || top+required > l.height-l.bottom {
+					err = startPage()
+				} else {
+					err = advanceColumn()
+				}
+				if err != nil {
+					return err
+				}
+				gap = 0
+			}
+		}
+		if gap > 0 {
+			if l.y+gap+height <= l.height-l.bottom {
+				l.y += gap
+			} else if l.y > top {
+				if err := advanceColumn(); err != nil {
+					return err
+				}
+			}
+		}
+		if len(block.FontSizes) != 0 {
+			if err := l.drawMixedWordColumns(block, func() legacydoc.Column { return section.Columns[column] }, reserve); err != nil {
+				return err
+			}
+			l.y += block.AfterSpacing
+			continue
+		}
+		if err := l.setFont(size); err != nil {
+			return err
+		}
 		for logicalLine := range strings.SplitSeq(l.printableOfficeText(block.Text), "\n") {
 			for line := logicalLine; ; {
 				if err := l.ctx.Err(); err != nil {
 					return err
 				}
-				bottom := l.height - l.bottom
-				if l.y+height > bottom {
-					if top+height > bottom {
-						if err := startPage(); err != nil {
-							return err
-						}
-					} else if err := advanceColumn(); err != nil {
-						return err
-					}
-					if l.y+height > l.height-l.bottom {
-						return fmt.Errorf("%w: Word line spacing exceeds the column height", legacydoc.ErrUnsupportedLayout)
-					}
+				if _, err := reserve(height); err != nil {
+					return err
 				}
 				region := section.Columns[column]
 				remaining, err := l.drawWordTextFragments(line, block.Alignment, []wordTextSpan{{left: region.Left, right: region.Left + region.Width}}, false, height)
@@ -89,6 +134,50 @@ func (l *layout) renderWordColumns(section legacydoc.Section, balance bool) erro
 	return nil
 }
 
+func (l *layout) drawMixedWordColumns(block legacydoc.Block, column func() legacydoc.Column, reserve func(float64) (bool, error)) error {
+	text, err := l.prepareWordRuns(block, wordBodyFontSize, nil)
+	if err != nil {
+		return err
+	}
+	start := 0
+	for logical := range strings.SplitSeq(text.text, "\n") {
+		end := start + len(logical)
+		for {
+			if err := l.ctx.Err(); err != nil {
+				return err
+			}
+			region := column()
+			n, _, err := l.fitWordRuns(text, text.text[start:end], start, region.Width)
+			if err != nil {
+				return err
+			}
+			line, err := l.measureWordRunLine(text, officeLine{start, start + n})
+			if err != nil {
+				return err
+			}
+			height := block.LineHeight(line.size, 1.45)
+			moved, err := reserve(height)
+			if err != nil {
+				return err
+			}
+			if moved {
+				// The next column can have a different width.
+				continue
+			}
+			if err := l.drawWordRunLine(line, region.Left, l.y, region.Width, height, block.Alignment); err != nil {
+				return err
+			}
+			l.y += height
+			start = end - len(strings.TrimLeft(text.text[start+n:end], " "))
+			if start == end {
+				break
+			}
+		}
+		start++
+	}
+	return nil
+}
+
 // The page with a continuous section break ends at the tallest balanced
 // column. Earlier pages fill their columns to the normal page boundary.
 func (l *layout) balanceWordColumns(section legacydoc.Section) error {
@@ -100,25 +189,46 @@ func (l *layout) balanceWordColumns(section legacydoc.Section) error {
 		}
 	}
 	type columnLine struct {
-		text, align     string
-		height, advance float64
+		runs                  *wordRunLine
+		text, align           string
+		size, height, advance float64
+		before                float64
 	}
 	var lines []columnLine
-	for _, block := range section.Blocks {
+	for i, block := range section.Blocks {
 		if block.ColumnBreak || block.PageBreakBefore {
 			return unsupported
 		}
-		height := block.LineSpacing.Height(wordBodyFontSize, wordBodyLineHeight)
-		wrapped, err := l.lines(block.Text, wordBodyFontSize, width)
-		if err != nil {
-			return err
-		}
-		for i, line := range wrapped {
-			advance := height
-			if i == len(wrapped)-1 {
-				advance += block.AfterSpacing
+		first := len(lines)
+		if len(block.FontSizes) != 0 {
+			text, err := l.prepareWordRuns(block, wordBodyFontSize, nil)
+			if err != nil {
+				return err
 			}
-			lines = append(lines, columnLine{line, block.Alignment, height, advance})
+			wrapped, err := l.wordRunLines(text, width)
+			if err != nil {
+				return err
+			}
+			for i := range wrapped {
+				line := &wrapped[i]
+				height := block.LineHeight(line.size, 1.45)
+				lines = append(lines, columnLine{runs: line, align: block.Alignment, height: height, advance: height})
+			}
+		} else {
+			size, height := wordBodyMetrics(block)
+			wrapped, err := l.lines(block.Text, size, width)
+			if err != nil {
+				return err
+			}
+			for _, line := range wrapped {
+				lines = append(lines, columnLine{text: line, align: block.Alignment, size: size, height: height, advance: height})
+			}
+		}
+		if len(lines) > first {
+			gap := wordSpaceBefore(section.Blocks, i)
+			lines[first].before = gap
+			lines[first].advance += gap
+			lines[len(lines)-1].advance += block.AfterSpacing
 		}
 		if len(lines) > maxPages*120 {
 			return ErrOfficeTooLarge
@@ -164,9 +274,18 @@ func (l *layout) balanceWordColumns(section legacydoc.Section) error {
 					return err
 				}
 				line := lines[0]
-				l.y = top + used
-				if _, err := l.drawWordTextFragments(line.text, line.align, []wordTextSpan{{region.Left, region.Left + region.Width}}, false, line.height); err != nil {
-					return err
+				l.y = top + used + line.before
+				if line.runs != nil {
+					if err := l.drawWordRunLine(*line.runs, region.Left, l.y, region.Width, line.height, line.align); err != nil {
+						return err
+					}
+				} else {
+					if err := l.setFont(line.size); err != nil {
+						return err
+					}
+					if _, err := l.drawWordTextFragments(line.text, line.align, []wordTextSpan{{region.Left, region.Left + region.Width}}, false, line.height); err != nil {
+						return err
+					}
 				}
 				lines = lines[1:]
 				used += line.advance

@@ -91,10 +91,15 @@ func (d *document) drawingTextBox(ctx context.Context, shape wordDrawingShape) (
 		return nil, nil
 	}
 	text := shape.textBox
-	if text.Anchor > 5 || shape.textFlow != 0 || shape.textDirection != 0 ||
+	if text.Anchor > 9 || shape.textFlow != 0 || shape.textDirection != 0 ||
 		shape.textWrap > 2 ||
 		min(text.Top, text.Bottom, text.Left, text.Right) < 0 {
 		return nil, fmt.Errorf("%w: Word textbox text layout", ErrUnsupportedLayout)
+	}
+	// MS-ODRAW leaves the baseline offset to the host. Use its suggested
+	// substitutes for the four baseline modes, keeping horizontal centering.
+	if text.Anchor >= 6 {
+		text.Anchor = [...]uint32{0, 2, 3, 5}[text.Anchor-6]
 	}
 	text.Paragraphs = blocks
 	text.NoWrap = shape.textWrap == 2
@@ -112,28 +117,7 @@ func (d *document) textBoxFontSize(span textBoxRange) float64 {
 		if !ok {
 			break
 		}
-		le := binary.LittleEndian
-		group := d.chpx(uint32(fc))
-		size := float64(fallback)
-		for len(group) >= 2 {
-			sprm := le.Uint16(group)
-			group = group[2:]
-			length := [...]int{1, 1, 2, 4, 2, 2, 0, 3}[sprm>>13]
-			if length == 0 && len(group) > 0 {
-				length = 1 + int(group[0])
-			}
-			if length == 0 || length > len(group) {
-				break
-			}
-			if sprm == 0x4a43 {
-				size = float64(le.Uint16(group)) / 2
-			}
-			group = group[length:]
-		}
-		if size >= 1 && size <= 1638 {
-			return size
-		}
-		break
+		return float64(scanWordFontSize(d.chpx(uint32(fc)), nil, 2*fallback)) / 2
 	}
 	return fallback
 }

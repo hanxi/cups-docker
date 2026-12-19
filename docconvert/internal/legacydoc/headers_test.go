@@ -2,8 +2,45 @@ package legacydoc
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 )
+
+func TestDeletedHeaderStoriesCanLeaveStaleOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		name, header string
+		wantError    bool
+	}{
+		{"only the final paragraph mark", "\r", false},
+		{"missing final paragraph mark", "X", true},
+		{"live header text", "Header\r\r\r", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const body = "Body\r"
+			const footnotes = "Footnote\r"
+			// These are the stale positions in the Word 97 regression fixture.
+			// The story limit still agrees with the declared header length.
+			positions := []uint32{0, 0, 0, 0, 0, 0, 0, 4, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, uint32(len(tc.header) - 1), 3}
+			table := make([]byte, 0, 4*len(positions))
+			for _, offset := range positions {
+				table = binary.LittleEndian.AppendUint32(table, offset)
+			}
+			d := document{
+				text: []rune(body + footnotes + tc.header), ccpText: len(body), ccpFtn: len(footnotes),
+				ccpHdd: len(tc.header), headerTable: table,
+			}
+			sections := make([]Section, 1)
+			err := d.readHeaders(t.Context(), sections)
+			if tc.wantError {
+				if !errors.Is(err, ErrUnsupportedLayout) {
+					t.Fatalf("expected unsupported header layout, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestHeaderStoriesInheritOrClearBySection(t *testing.T) {
 	var d document

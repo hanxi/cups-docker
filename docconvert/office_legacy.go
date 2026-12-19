@@ -143,14 +143,42 @@ func (l *layout) renderLegacyWord(sections []legacydoc.Section, totalPages int) 
 			}
 			continue
 		}
-		for _, p := range section.Blocks {
-			lineHeight := p.LineSpacing.Height(wordBodyFontSize, wordBodyLineHeight)
+		for blockIndex, p := range section.Blocks {
+			fontSize, lineHeight := wordBodyMetrics(p)
 			if len(p.Cells) == 0 && p.Image.Empty() && len(p.Notes) == 0 && lineHeight > l.height-l.top-l.bottom {
 				return fmt.Errorf("%w: Word line spacing exceeds the printable area", legacydoc.ErrUnsupportedLayout)
 			}
 			if p.PageBreakBefore && l.y > l.top {
 				if err := l.page(); err != nil {
 					return err
+				}
+			}
+			gap := wordSpaceBefore(section.Blocks, blockIndex)
+			if l.y > l.top && len(l.wordPictureBands) == 0 && (p.KeepLines || p.KeepWithNext) {
+				pageHeight := l.height - l.top - l.bottom
+				required, err := l.wordKeepHeight(section.Blocks, blockIndex, l.width-l.left-l.right, pageHeight, true)
+				if err != nil {
+					return err
+				}
+				startsChain := p.KeepWithNext && (blockIndex == 0 || !section.Blocks[blockIndex-1].KeepWithNext)
+				if required > 0 && l.y+gap+required+l.pageNoteHeight > l.height-l.bottom &&
+					(required <= pageHeight || startsChain) {
+					if err := l.page(); err != nil {
+						return err
+					}
+					gap = 0
+				}
+			}
+			beforeGap := l.y
+			if gap != 0 {
+				if l.y+gap+lineHeight+l.pageNoteHeight <= l.height-l.bottom {
+					l.y += gap
+				} else if l.y > l.top {
+					// An automatic page break consumes the leading gap.
+					if err := l.page(); err != nil {
+						return err
+					}
+					beforeGap = l.y
 				}
 			}
 			if len(p.Floating) > 0 {
@@ -173,7 +201,7 @@ func (l *layout) renderLegacyWord(sections []legacydoc.Section, totalPages int) 
 				for _, image := range images {
 					pic := image.picture
 					if pic.FittedTextBox {
-						bounds := image.transform().Bounds(pic.Width, pic.Height)
+						bounds := image.paintBounds()
 						if bounds.X < -.001 || bounds.Y < -.001 ||
 							bounds.X+bounds.W > l.width+.001 || bounds.Y+bounds.H > l.height+.001 {
 							return fmt.Errorf("%w: auto-sized Word textbox extends outside its page", legacydoc.ErrUnsupportedLayout)
@@ -198,8 +226,15 @@ func (l *layout) renderLegacyWord(sections []legacydoc.Section, totalPages int) 
 				err = l.drawWordBodyRow(p)
 			} else if len(p.Notes) != 0 {
 				err = notes.paragraph(p)
+				l.y += p.AfterSpacing
 			} else {
-				err = l.wordBodyParagraph(p.Text, p.Alignment, lineHeight)
+				if p.WidowControl && len(l.wordPictureBands) == 0 {
+					err = l.drawWordParagraphWithWidowControl(p, beforeGap > l.top)
+				} else if len(p.FontSizes) != 0 {
+					err = l.drawMixedWordParagraph(p)
+				} else {
+					err = l.wordBodyParagraph(p.Text, p.Alignment, fontSize, lineHeight)
+				}
 				l.y += p.AfterSpacing
 			}
 			if err != nil {
@@ -306,9 +341,18 @@ func (l *layout) drawWordFloatingPicture(image wordFloatingImage) error {
 }
 
 func (l *layout) drawWordDrawingMember(member legacydoc.DrawingMember) error {
-	if member.Image.Empty() && !member.Fill && !member.Stroke && member.TextBox == nil {
-		return nil
+	if !member.Image.Empty() || member.Fill || member.Stroke {
+		if err := l.drawWordDrawingGeometry(member); err != nil {
+			return err
+		}
 	}
+	if member.TextBox != nil {
+		return l.drawWordDrawingText(member)
+	}
+	return nil
+}
+
+func (l *layout) drawWordDrawingGeometry(member legacydoc.DrawingMember) error {
 	img := localImage{}
 	if !member.Image.Empty() {
 		var err error
@@ -328,11 +372,6 @@ func (l *layout) drawWordDrawingMember(member legacydoc.DrawingMember) error {
 		coordinateScale = factor
 		w, h, strokeWidth = w/factor, h/factor, strokeWidth/factor
 		matrix = matrix.Then(slidegeom.Matrix{A: factor, D: factor})
-		if member.TextBox != nil {
-			box := *member.TextBox
-			box.Left, box.Right, box.Top, box.Bottom, box.Size = box.Left/factor, box.Right/factor, box.Top/factor, box.Bottom/factor, box.Size/factor
-			member.TextBox = &box
-		}
 	}
 	if !member.Stroke {
 		strokeWidth = 0
@@ -366,11 +405,8 @@ func (l *layout) drawWordDrawingMember(member legacydoc.DrawingMember) error {
 		solidFill := member.Fill && !specialFill
 		if solidFill || member.Stroke {
 			style := legacyppt.ShapeStyle{Filled: solidFill, Fill: member.FillColor,
-				Stroked: member.Stroke, Stroke: member.StrokeColor, StrokeWidth: strokeWidth}
+				Stroked: member.Stroke, Stroke: member.StrokeColor, StrokeWidth: strokeWidth, StrokeDashes: member.StrokeDashes}
 			layer.drawLegacySlideGeometry(kind, style, x, y, w, h)
-		}
-		if member.TextBox != nil {
-			return layer.drawWordTextBox(*member.TextBox, x, y, w, h, coordinateScale)
 		}
 		return nil
 	})

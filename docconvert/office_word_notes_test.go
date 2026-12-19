@@ -4,15 +4,170 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf16"
 
 	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb/cfbtest"
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestWordNoteCapacityUsesActualLineHeights(t *testing.T) {
+	lines := []wordNoteLine{{height: 10}, {height: 20, after: 1}, {height: 8}, {height: 30}}
+	for _, c := range []struct {
+		space, notice float64
+		want          int
+	}{
+		{41, 8, 2}, {39, 9, 1}, {69, 15, 4}, {9, 0, 0},
+	} {
+		if got := noteCapacity(c.space, c.notice, lines); got != c.want {
+			t.Errorf("space %g with notice %g fits %d lines, want %d", c.space, c.notice, got, c.want)
+		}
+	}
+}
+
+func TestWordNoteReferenceAndTextPreserveMixedFontSizes(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = "Small Large"
+	const footnote = "NoteBig NoteTail"
+	section := legacydoc.Section{Width: 220, Height: 200, Left: 20, Right: 20, Top: 20, Bottom: 20, FlushEndnotes: true}
+	section.Blocks = []legacydoc.Block{{
+		Text: body,
+		FontSizes: []legacydoc.FontSizeRun{
+			{End: len("Small "), Size: 10}, {End: len(body), Size: 22},
+		},
+		Notes: []legacydoc.NoteRef{
+			{Offset: len(body), Note: &legacydoc.Note{Number: 41, Blocks: []legacydoc.Block{{
+				Text: footnote, FontSizes: []legacydoc.FontSizeRun{{End: len("NoteBig "), Size: 20}, {End: len(footnote), Size: 9}},
+			}}}},
+			{Offset: len(body), Note: &legacydoc.Note{Number: 7, Endnote: true, Blocks: []legacydoc.Block{{Text: "Endnote", FontSize: 15}}}},
+		},
+	}}
+	if err := l.renderLegacyWord([]legacydoc.Section{section}, 1); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := l.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	if doc.NumPages() != 1 {
+		t.Fatalf("expected the paragraph and its notes on one page, got %d", doc.NumPages())
+	}
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type placement struct{ size, y float64 }
+	runs := map[string]placement{}
+	for _, item := range list.Items {
+		if run, ok := item.(*displaylist.TextRun); ok && len(run.Glyphs) > 0 {
+			var text strings.Builder
+			for _, glyph := range run.Glyphs {
+				text.WriteString(glyph.Text)
+			}
+			runs[strings.TrimSpace(text.String())] = placement{run.Size, run.Glyphs[0].Origin.Y}
+		}
+	}
+	for text, size := range map[string]float64{
+		"Small": 10, "Large": 22, "417": 8, "NoteBig": 20, "NoteTail": 9, "7  Endnote": 15,
+	} {
+		if got := runs[text].size; got != size {
+			t.Errorf("%q uses %g pt, want %g pt", text, got, size)
+		}
+	}
+	if y := runs["Small"].y; math.Abs(runs["Large"].y-y) > .01 || math.Abs(math.Abs(runs["417"].y-y)-2.5) > .01 {
+		t.Errorf("body and raised references have the wrong baselines: %v", runs)
+	}
+	plain, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var visible strings.Builder
+	for _, line := range plain.Lines {
+		visible.WriteString(line.Text)
+		visible.WriteByte('\n')
+	}
+	for _, word := range []string{"NoteBig", "NoteTail", "Endnote"} {
+		if !strings.Contains(visible.String(), word) {
+			t.Errorf("%q is missing from the searchable notes: %s", word, visible.String())
+		}
+	}
+}
+
+func TestWordFootnoteContinuesAtMeasuredLineHeights(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := &legacydoc.Note{Number: 1}
+	for i := range 6 {
+		size := 22.0
+		if i%2 == 1 {
+			size = 9
+		}
+		note.Blocks = append(note.Blocks, legacydoc.Block{Text: fmt.Sprintf("Note line %d", i+1), FontSize: size})
+	}
+	section := legacydoc.Section{Width: 220, Height: 120, Left: 20, Right: 20, Top: 20, Bottom: 20}
+	section.Blocks = []legacydoc.Block{{
+		Text: "Reference", Notes: []legacydoc.NoteRef{{Offset: len("Reference"), Note: note}},
+	}}
+	if err := l.renderLegacyWord([]legacydoc.Section{section}, 3); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := l.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	if pages := doc.NumPages(); pages != 3 {
+		t.Fatalf("expected three pages for mixed-height notes, got %d", pages)
+	}
+	for i := range 3 {
+		page, err := doc.Page(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := page.Text(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := 2*i + 1
+		for _, line := range content.Lines {
+			if !strings.Contains(line.Text, "Note line ") {
+				continue
+			}
+			if !strings.HasSuffix(line.Text, fmt.Sprintf("Note line %d", next)) {
+				t.Errorf("unexpected note line on page %d: %s", i+1, line.Text)
+			}
+			next++
+		}
+		if next != 2*i+3 {
+			t.Errorf("expected two note lines on page %d, got %d", i+1, next-(2*i+1))
+		}
+	}
+}
 
 func TestLegacyWordNotesStayWithReferencePages(t *testing.T) {
 	source := wordWithNotes("\x02\tFirst footnote\rFirst continuation\r")

@@ -67,6 +67,7 @@ const (
 	fib97Dop       = 0x192
 	fib97BteChpx   = 0xFA
 	fib97BtePapx   = 0x102
+	fib97Fonts     = 0x112
 	fib97Clx       = 0x1A2
 	fib97MinLength = 0x1AA
 
@@ -141,10 +142,12 @@ type document struct {
 	bteFc []uint32
 	btePn []uint32
 
-	floating     map[int]FloatingPicture
-	textboxes    []textBoxRange
-	styleSpacing []paragraphSpacing
-	sections     []sectionRange
+	floating    map[int]FloatingPicture
+	textboxes   []textBoxRange
+	styles      []wordStyle
+	fontNames   []string
+	defaultFont uint16 // One-based ASCII font index.
+	sections    []sectionRange
 }
 
 // parse reads the FIB, the piece table and the text regions.
@@ -205,7 +208,17 @@ func (d *document) parseWord97(ctx context.Context, c *cfb.Container, flags uint
 	}
 	const fibStyles = 0xa2
 	if styles, err := slice(table, int(binary.LittleEndian.Uint32(s[fibStyles:])), int(binary.LittleEndian.Uint32(s[fibStyles+4:])), "STSH"); err == nil {
-		d.styleSpacing = wordStyleSpacing(styles)
+		d.styles = wordStyles(styles)
+		if len(styles) >= 18 && binary.LittleEndian.Uint16(styles) >= 16 {
+			if ascii := binary.LittleEndian.Uint16(styles[14:]); ascii < 0x8000 {
+				d.defaultFont = ascii + 1
+			}
+		}
+	}
+	if size := int(binary.LittleEndian.Uint32(s[fib97Fonts+4:])); size > 0 {
+		if fonts, err := slice(table, int(binary.LittleEndian.Uint32(s[fib97Fonts:])), size, "SttbfFfn"); err == nil {
+			d.fontNames = wordFontNames(fonts)
+		}
 	}
 
 	fcClx := int(binary.LittleEndian.Uint32(s[fib97Clx:]))
@@ -268,14 +281,13 @@ func (d *document) parseWord97(ctx context.Context, c *cfb.Container, flags uint
 			return err
 		}
 	}
-	if ccpHdd > 0 || ccpFtn > 0 || ccpEdn > 0 || slices.ContainsFunc(d.sections, hasWordColumns) {
-		if size := int(binary.LittleEndian.Uint32(s[fib97Dop+4:])); size != 0 {
-			dop, err := slice(table, int(binary.LittleEndian.Uint32(s[fib97Dop:])), size, "Dop")
-			if err != nil {
-				return err
-			}
+	if size := int(binary.LittleEndian.Uint32(s[fib97Dop+4:])); size != 0 {
+		dop, err := slice(table, int(binary.LittleEndian.Uint32(s[fib97Dop:])), size, "Dop")
+		if err == nil {
 			d.facingPages = dop[0]&1 != 0
 			d.noteDop = dop
+		} else if ccpHdd > 0 || ccpFtn > 0 || ccpEdn > 0 || slices.ContainsFunc(d.sections, hasWordColumns) {
+			return err
 		}
 	}
 	if err := d.readRegions(ccpText, ccpFtn, ccpHdd, 0, ccpAtn, ccpEdn); err != nil {
@@ -557,11 +569,12 @@ type paraProps struct {
 	rowEnd                    bool
 	innerCellEnd, innerRowEnd bool
 	tableDepth                int64
-	// pageBreakBefore: the paragraph starts a new page.
-	pageBreakBefore bool
-	cellEdges       []int
-	alignment       string
-	spacing         paragraphSpacing
+	pagination                paragraphPagination
+	cellEdges                 []int
+	alignment                 string
+	spacing                   paragraphSpacing
+	fontSize                  uint16 // half-points
+	font                      uint16 // One-based ASCII font index.
 }
 
 // paraPropsAt returns the properties of the paragraph containing index i
@@ -581,8 +594,11 @@ func (d *document) paraPropsAt(i int) (props paraProps, ok bool) {
 		return paraProps{}, false
 	}
 	props = scanParaSprms(grpprl)
-	if int(style) < len(d.styleSpacing) {
-		props.spacing.inherit(d.styleSpacing[style])
+	if int(style) < len(d.styles) && d.styles[style].kind == wordParagraphStyle {
+		props.spacing.inherit(d.styles[style].spacing)
+		props.pagination.inherit(d.styles[style].pagination)
+		props.fontSize = d.styles[style].size
+		props.font = d.styles[style].font
 	}
 	return props, true
 }
@@ -693,13 +709,23 @@ func scanParaSprms(grpprl []byte) (props paraProps) {
 			props.tableDepth = int64(int32(binary.LittleEndian.Uint32(grpprl[i:])))
 		case 0x664A: // sprmPDtap, adjustment to the table depth.
 			props.tableDepth += int64(int32(binary.LittleEndian.Uint32(grpprl[i:])))
+		case 0x2405: // sprmPFKeep
+			props.pagination.override(keepParagraphLines, set)
+		case 0x2406: // sprmPFKeepFollow
+			props.pagination.override(keepWithFollowingParagraph, set)
 		case sprmPPageBreakBefore:
-			props.pageBreakBefore = props.pageBreakBefore || set
+			props.pagination.override(startParagraphOnNewPage, set)
+		case 0x2431: // sprmPFWidowControl
+			props.pagination.override(controlWidowsAndOrphans, set)
 		case 0x6412: // sprmPDyaLine, an LSPD operand
 			amount := int16(binary.LittleEndian.Uint16(grpprl[i:]))
 			multiple := binary.LittleEndian.Uint16(grpprl[i+2:])
 			if amount >= -31680 && amount <= 31680 && multiple <= 1 {
 				props.spacing.line = LineSpacing{Amount: amount, Multiple: multiple == 1, Set: true}
+			}
+		case 0xa413: // sprmPDyaBefore, in twips
+			if before := binary.LittleEndian.Uint16(grpprl[i:]); before <= 31680 {
+				props.spacing.before, props.spacing.hasBefore = before, true
 			}
 		case 0xa414: // sprmPDyaAfter, in twips
 			props.spacing.hasAfter = true

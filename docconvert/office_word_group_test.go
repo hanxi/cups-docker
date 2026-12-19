@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
@@ -14,6 +15,77 @@ import (
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestWordGroupTextboxKeepsTextInPageUnits(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &legacydoc.DrawingTextBox{
+		Paragraphs: []legacydoc.Block{{Text: "First"}, {Text: "Second"}},
+		Left:       6, Right: 6, Top: 3, Bottom: 3, Size: 10, FitToText: true,
+	}
+	group := legacydoc.FloatingPicture{
+		Group: true, X: 30, Y: 55, Width: 140, Height: 80,
+		HorizontalOrigin: legacydoc.FloatPage, VerticalOrigin: legacydoc.FloatPage,
+		Members: []legacydoc.DrawingMember{
+			{Kind: officeart.TextBox, Width: 64, Height: 15, Transform: slidegeom.Translate(0, 0), TextBox: box, Fill: true},
+			{Kind: officeart.TextBox, Width: 32, Height: 5, Transform: slidegeom.Matrix{A: 2, D: 3, X: 80}, TextBox: box, Fill: true},
+		},
+	}
+	sections := []legacydoc.Section{{
+		Width: 220, Height: 220, Left: 20, Top: 20, Right: 20, Bottom: 20,
+		Blocks: []legacydoc.Block{{Floating: []legacydoc.FloatingPicture{group}}},
+	}}
+	if err := l.fitWordTextBoxes(sections); err != nil {
+		t.Fatal(err)
+	}
+	if group.Members[0].Height != 30 || group.Members[1].Height != 10 {
+		t.Fatalf("fitted heights are %g and %g, want equal 30-point frames", group.Members[0].Height, 3*group.Members[1].Height)
+	}
+	fitted := sections[0].Blocks[0].Floating[0]
+	bounds, _ := (wordFloatingImage{picture: fitted, x: fitted.X, y: fitted.Y}).wordWrapGeometry()
+	if fitted.Width != 140 || bounds.X != 30 || bounds.W != 144 {
+		t.Fatalf("fit moved the group frame or omitted its extended wrap bounds: frame %g, bounds %v", fitted.Width, bounds)
+	}
+	if err := l.renderLegacyWord(sections, 1); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := l.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []displaylist.Rect
+	for _, item := range list.Items {
+		if text, ok := item.(*displaylist.TextRun); ok {
+			words = append(words, text.Bounds)
+		}
+	}
+	if len(words) != 4 {
+		t.Fatalf("got %d searchable text runs, want four", len(words))
+	}
+	for i, left := range words[:2] {
+		right := words[i+2]
+		if math.Abs(left.X0+80-right.X0) > .01 || math.Abs(left.X1+80-right.X1) > .01 ||
+			math.Abs(left.Y0-right.Y0) > .01 || math.Abs(left.Y1-right.Y1) > .01 {
+			t.Errorf("group scaling changed rendered font size or insets: %v versus %v", left, right)
+		}
+	}
+}
 
 func TestWordDrawingGroupPDFKeepsPaintOrderAndOriginalImage(t *testing.T) {
 	var encoded bytes.Buffer

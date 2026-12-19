@@ -76,7 +76,7 @@ func (l *layout) addWordPictureBand(image wordFloatingImage) error {
 func (image wordFloatingImage) wordWrapGeometry() (slidegeom.Rect, []slidegeom.Point) {
 	picture, m := image.picture, image.transform()
 	if len(picture.WrapPolygon) == 0 {
-		return m.Bounds(picture.Width, picture.Height), nil
+		return image.paintBounds(), nil
 	}
 	points := make([]slidegeom.Point, len(picture.WrapPolygon))
 	x1, y1, x2, y2 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -86,6 +86,26 @@ func (image wordFloatingImage) wordWrapGeometry() (slidegeom.Rect, []slidegeom.P
 		x1, y1, x2, y2 = min(x1, x), min(y1, y), max(x2, x), max(y2, y)
 	}
 	return slidegeom.Rect{X: x1, Y: y1, W: x2 - x1, H: y2 - y1}, points
+}
+
+// The saved group dimensions still determine the anchor and member matrices.
+// A fitted textbox can extend the painted and rectangular wrap bounds.
+func (image wordFloatingImage) paintBounds() slidegeom.Rect {
+	picture, m := image.picture, image.transform()
+	bounds := m.Bounds(picture.Width, picture.Height)
+	if !picture.Group || !picture.FittedTextBox {
+		return bounds
+	}
+	left, top, right, bottom := bounds.X, bounds.Y, bounds.X+bounds.W, bounds.Y+bounds.H
+	for _, member := range picture.Members {
+		if member.TextBox == nil || !member.TextBox.FitToText {
+			continue
+		}
+		box := m.Then(member.Transform).Bounds(member.Width, member.Height)
+		left, top = min(left, box.X), min(top, box.Y)
+		right, bottom = max(right, box.X+box.W), max(bottom, box.Y+box.H)
+	}
+	return slidegeom.Rect{X: left, Y: top, W: right - left, H: bottom - top}
 }
 
 // A paragraph-relative picture that would overrun the body goes to the next
@@ -101,7 +121,7 @@ func (l *layout) wordAnchorNeedsNewPage(section legacydoc.Section, pictures []le
 		if !picture.WrapAround && !picture.WrapTopBottom {
 			if picture.FittedTextBox {
 				image := l.positionWordFloatingPicture(section, picture, lineHeight)
-				bounds := image.transform().Bounds(picture.Width, picture.Height)
+				bounds := image.paintBounds()
 				if bounds.Y+bounds.H > l.height+.001 {
 					return true
 				}
@@ -169,14 +189,105 @@ func (l *layout) wordTextSpans(height float64) ([]wordTextSpan, float64) {
 	return spans, next
 }
 
-func (l *layout) wordBodyParagraph(text, alignment string, lineHeight float64) error {
+func wordBodyMetrics(block legacydoc.Block) (size, height float64) {
+	size = block.FontSize
+	if size == 0 {
+		size = wordBodyFontSize
+	}
+	return size, block.LineHeight(size, 1.45)
+}
+
+// The previous paragraph has already advanced by its trailing spacing.
+// Subtract it when the document combines adjacent paragraph gaps.
+func wordSpaceBefore(blocks []legacydoc.Block, i int) float64 {
+	before := blocks[i].BeforeSpacing
+	if i == 0 || blocks[i].PageBreakBefore || blocks[i].SeparateParagraphSpacing {
+		return before
+	}
+	return max(0, before-blocks[i-1].AfterSpacing)
+}
+
+// wordKeepHeight measures a chain of paragraphs that should start together.
+// The last paragraph contributes enough lines to start without an orphan.
+func (l *layout) wordKeepHeight(blocks []legacydoc.Block, first int, width, pageHeight float64, protectWidows bool) (float64, error) {
+	if !blocks[first].KeepLines && (first+1 == len(blocks) || blocks[first+1].PageBreakBefore || blocks[first+1].ColumnBreak) {
+		return 0, nil
+	}
+	var height float64
+	for i := first; i < len(blocks); i++ {
+		block := blocks[i]
+		if i > first {
+			if block.PageBreakBefore || block.ColumnBreak {
+				break
+			}
+			height += blocks[i-1].AfterSpacing + wordSpaceBefore(blocks, i)
+		}
+		if len(block.Floating) != 0 || len(block.Notes) != 0 || !block.Image.Empty() {
+			// These need page-specific placement and cannot be measured here.
+			return 0, nil
+		}
+		firstLineOnly := i > first && !block.KeepLines && !block.KeepWithNext
+		switch {
+		case len(block.Cells) != 0:
+			row, err := l.prepareWordRow(block, width, nil)
+			if err != nil {
+				return 0, err
+			}
+			height += row.height
+		case protectWidows && block.WidowControl && firstLineOnly:
+			_, heights, err := l.measureWordBodyLines(block, width)
+			if err != nil {
+				return 0, err
+			}
+			count := min(2, len(heights))
+			if len(heights) == 3 {
+				count = 3
+			}
+			for _, lineHeight := range heights[:count] {
+				height += lineHeight
+			}
+		case len(block.FontSizes) != 0:
+			text, err := l.prepareWordRuns(block, wordBodyFontSize, nil)
+			if err != nil {
+				return 0, err
+			}
+			lines, err := l.wordRunLines(text, width)
+			if err != nil {
+				return 0, err
+			}
+			for _, line := range lines {
+				height += block.LineHeight(line.size, 1.45)
+				if firstLineOnly {
+					break
+				}
+			}
+		default:
+			size, lineHeight := wordBodyMetrics(block)
+			if firstLineOnly {
+				height += lineHeight
+			} else {
+				lines, err := l.lines(block.Text, size, width)
+				if err != nil {
+					return 0, err
+				}
+				height += float64(len(lines)) * lineHeight
+			}
+		}
+		if !block.KeepWithNext || height > pageHeight {
+			break
+		}
+	}
+	return height, nil
+}
+
+func (l *layout) wordBodyParagraph(text, alignment string, size, lineHeight float64) error {
 	if len(l.wordPictureBands) == 0 {
-		return l.paragraphAlignedWithHeight(text, wordBodyFontSize, 0, alignment, lineHeight)
+		return l.paragraphAlignedWithHeight(text, size, 0, alignment, lineHeight)
 	}
 	if len(text) > maxText {
 		return ErrOfficeTooLarge
 	}
-	if err := l.setFont(wordBodyFontSize); err != nil {
+	if err := l.setFont(size); err != nil {
 		return err
 	}
 	for line := range strings.SplitSeq(l.printableOfficeText(text), "\n") {

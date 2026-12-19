@@ -60,6 +60,15 @@ func (d *document) readHeaders(ctx context.Context, sections []Section) error {
 	if position(0) != 0 || position(count) != d.ccpHdd-1 {
 		return fmt.Errorf("%w: header story bounds", ErrUnsupportedLayout)
 	}
+	// Word can leave stale story offsets after deleting all header content.
+	// If the entire header document is its final paragraph mark, no offset
+	// can refer to a printable header or a note separator.
+	if d.ccpHdd == 1 {
+		if d.text[d.ccpText+d.ccpFtn] != '\r' {
+			return fmt.Errorf("%w: invalid empty header document guard", ErrUnsupportedLayout)
+		}
+		return nil
+	}
 	var notes NoteStories
 	for i := range count {
 		start, end := position(i), position(i+1)

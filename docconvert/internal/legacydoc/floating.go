@@ -248,6 +248,7 @@ type wordDrawingShape struct {
 	invalidWrapPolygon                   bool
 	borderWidth                          float64
 	borderColor                          uint32
+	borderDash                           uint32
 	border, borderSet, unsupportedBorder bool
 	kind                                 uint16
 	flags                                uint32
@@ -412,7 +413,9 @@ func readWordDrawingShape(data []byte) (uint32, wordDrawingShape, error) {
 					shape.borderWidth = float64(int32(value)) / 12700
 				case 0x01c1:
 					shape.unsupportedBorder = shape.unsupportedBorder || value != 0x10000
-				case 0x01c3, 0x01c4, 0x01cd, 0x01ce, 0x01cf, 0x01d0, 0x01d1:
+				case 0x01ce: // lineDashing
+					shape.borderDash = value
+				case 0x01c3, 0x01c4, 0x01cd, 0x01cf, 0x01d0, 0x01d1:
 					shape.unsupportedBorder = shape.unsupportedBorder || value != 0
 				case 0x01ff:
 					if value&(1<<19) != 0 {
@@ -521,7 +524,8 @@ func (shape wordDrawingShape) placement(spa []byte) (FloatingPicture, error) {
 	}
 	pic.Style = shape.style
 	if shape.border && !group {
-		if shape.unsupportedBorder || shape.borderWidth < 0 || shape.borderWidth > 256 || shape.borderColor > 0xffffff {
+		if shape.unsupportedBorder || shape.borderWidth < 0 || shape.borderWidth > 256 || shape.borderColor > 0xffffff ||
+			shape.kind == officeart.PictureFrame && shape.borderDash != 0 {
 			return pic, fmt.Errorf("%w: Word picture border style", ErrUnsupportedLayout)
 		}
 		pic.BorderWidth, pic.BorderColor = shape.borderWidth, shape.borderColor

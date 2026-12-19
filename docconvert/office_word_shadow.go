@@ -26,6 +26,13 @@ func (l *layout) drawWordShadow(member legacydoc.DrawingMember, shadow legacydoc
 	}
 	if member.Stroke {
 		fmt.Fprintf(&path, "%.6f %.6f %.6f RG %.8f w\n", r, g, b, strokeWidth)
+		if len(member.StrokeDashes) != 0 {
+			path.WriteByte('[')
+			for _, dash := range member.StrokeDashes {
+				fmt.Fprintf(&path, " %.8f", dash*max(strokeWidth, .25))
+			}
+			path.WriteString(" ] 0 d\n")
+		}
 	}
 	fmt.Fprintf(&path, "%.8f %.8f m\n", points[0].X, height-points[0].Y)
 	for _, point := range points[1:] {

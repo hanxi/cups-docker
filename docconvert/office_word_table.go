@@ -16,6 +16,9 @@ type wordItem struct {
 	style           legacydoc.PictureStyle
 	placement       wordPicturePlacement
 	width, height   float64
+	before, after   float64
+	fontSize        float64
+	runLine         *wordRunLine
 	row             *wordRow
 }
 
@@ -51,6 +54,25 @@ func (l *layout) measureWordBlock(block legacydoc.Block, width float64, replaceF
 			width: placement.box.W, height: placement.box.H,
 		}}, placement.box.H, nil
 	}
+	if len(block.FontSizes) != 0 {
+		text, err := l.prepareWordRuns(block, wordItemFontSize, replaceField)
+		if err != nil {
+			return nil, 0, err
+		}
+		lines, err := l.wordRunLines(text, width)
+		if err != nil {
+			return nil, 0, err
+		}
+		items := make([]wordItem, 0, len(lines))
+		var total float64
+		for i := range lines {
+			line := &lines[i]
+			height := block.LineHeight(line.size, 1.35)
+			items = append(items, wordItem{alignment: block.Alignment, width: line.width, height: height, runLine: line})
+			total += height
+		}
+		return items, total, nil
+	}
 	text := block.Text
 	if replaceField != nil {
 		var err error
@@ -59,7 +81,12 @@ func (l *layout) measureWordBlock(block legacydoc.Block, width float64, replaceF
 			return nil, 0, err
 		}
 	}
-	lines, err := l.lines(text, wordItemFontSize, width)
+	size, height := wordItemFontSize, wordItemLineHeight
+	if block.FontSize > 0 {
+		size = block.FontSize
+		height = block.LineHeight(size, 1.35)
+	}
+	lines, err := l.lines(text, size, width)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -69,16 +96,25 @@ func (l *layout) measureWordBlock(block legacydoc.Block, width float64, replaceF
 		if err != nil {
 			return nil, 0, err
 		}
-		items = append(items, wordItem{text: line, alignment: block.Alignment, width: w, height: wordItemLineHeight})
+		items = append(items, wordItem{text: line, alignment: block.Alignment, width: w, height: height, fontSize: size})
 	}
-	return items, float64(len(items)) * wordItemLineHeight, nil
+	return items, float64(len(items)) * height, nil
+}
+
+func (l *layout) measureSpacedWordBlock(blocks []legacydoc.Block, index int, width float64, replaceField func(string) (string, error)) ([]wordItem, float64, error) {
+	items, height, err := l.measureWordBlock(blocks[index], width, replaceField)
+	if err != nil || len(items) == 0 {
+		return items, height, err
+	}
+	before, after := wordSpaceBefore(blocks, index), blocks[index].AfterSpacing
+	items[0].before = before
+	items[len(items)-1].after = after
+	return items, height + before + after, nil
 }
 
 func (l *layout) drawWordItems(items []wordItem, left, y, width float64) (float64, error) {
-	if err := l.setFont(wordItemFontSize); err != nil {
-		return 0, err
-	}
 	for _, item := range items {
+		y += item.before
 		x := left
 		if item.alignment == "center" {
 			x += max(0, (width-item.width)/2)
@@ -94,10 +130,19 @@ func (l *layout) drawWordItems(items []wordItem, left, y, width float64) (float6
 			if err := l.drawWordPicture(item.image, item.style, m, item.placement.frame.W, item.placement.frame.H); err != nil {
 				return 0, err
 			}
-		} else if err := l.line(item.text, x, y, item.height); err != nil {
-			return 0, err
+		} else if item.runLine != nil {
+			if err := l.drawWordRunLine(*item.runLine, x, y, width, item.height, ""); err != nil {
+				return 0, err
+			}
+		} else {
+			if err := l.setFont(item.fontSize); err != nil {
+				return 0, err
+			}
+			if err := l.line(item.text, x, y, item.height); err != nil {
+				return 0, err
+			}
 		}
-		y += item.height
+		y += item.height + item.after
 	}
 	return y, nil
 }
@@ -122,8 +167,8 @@ func (l *layout) prepareWordRow(block legacydoc.Block, available float64, replac
 			return wordRow{}, legacydoc.ErrUnsupportedLayout
 		}
 		height := 2 * wordCellPadding
-		for _, content := range contents {
-			items, itemHeight, err := l.measureWordBlock(content, inner, replaceField)
+		for j := range contents {
+			items, itemHeight, err := l.measureSpacedWordBlock(contents, j, inner, replaceField)
 			if err != nil {
 				return wordRow{}, err
 			}

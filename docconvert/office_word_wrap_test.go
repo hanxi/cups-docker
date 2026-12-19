@@ -191,7 +191,7 @@ func TestWordContourWrapPreservesOpeningsOnlyInThroughMode(t *testing.T) {
 			if !slices.Equal(spans, tc.want) {
 				t.Fatalf("text spans = %v, want %v", spans, tc.want)
 			}
-			if err := l.wordBodyParagraph("Alpha Center Gamma", "", wordBodyLineHeight); err != nil {
+			if err := l.wordBodyParagraph("Alpha Center Gamma", "", wordBodyFontSize, wordBodyLineHeight); err != nil {
 				t.Fatal(err)
 			}
 			l.y = 75

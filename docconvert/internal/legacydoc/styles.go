@@ -25,12 +25,15 @@ func (s LineSpacing) Height(fontSize, singleHeight float64) float64 {
 }
 
 type paragraphSpacing struct {
-	after    uint16
-	hasAfter bool
-	line     LineSpacing
+	before, after       uint16
+	hasBefore, hasAfter bool
+	line                LineSpacing
 }
 
 func (s *paragraphSpacing) inherit(parent paragraphSpacing) {
+	if !s.hasBefore {
+		s.before, s.hasBefore = parent.before, parent.hasBefore
+	}
 	if !s.hasAfter {
 		s.after, s.hasAfter = parent.after, parent.hasAfter
 	}
@@ -39,8 +42,50 @@ func (s *paragraphSpacing) inherit(parent paragraphSpacing) {
 	}
 }
 
-// wordStyleSpacing resolves paragraph spacing from the Word 97 stylesheet.
-func wordStyleSpacing(table []byte) []paragraphSpacing {
+const (
+	wordParagraphStyle = 1
+	wordCharacterStyle = 2
+)
+
+const (
+	keepParagraphLines uint8 = 1 << iota
+	keepWithFollowingParagraph
+	startParagraphOnNewPage
+	controlWidowsAndOrphans
+)
+
+type paragraphPagination struct {
+	value uint8
+	set   uint8
+}
+
+func (p paragraphPagination) widowControl() bool {
+	return p.set&controlWidowsAndOrphans == 0 || p.value&controlWidowsAndOrphans != 0
+}
+
+func (p *paragraphPagination) override(flag uint8, enabled bool) {
+	p.set |= flag
+	p.value &^= flag
+	if enabled {
+		p.value |= flag
+	}
+}
+
+func (p *paragraphPagination) inherit(parent paragraphPagination) {
+	p.value |= parent.value &^ p.set
+	p.set |= parent.set
+}
+
+type wordStyle struct {
+	kind       uint16
+	size       uint16 // half-points
+	font       uint16 // One-based ASCII font index.
+	spacing    paragraphSpacing
+	pagination paragraphPagination
+}
+
+// wordStyles resolves the supported inherited properties from the stylesheet.
+func wordStyles(table []byte) []wordStyle {
 	const noParent = 0xfff
 	le := binary.LittleEndian
 	if len(table) < 6 {
@@ -51,11 +96,11 @@ func wordStyleSpacing(table []byte) []paragraphSpacing {
 	if headerEnd < 6 || headerEnd > len(table) || count >= 0xffe || (baseSize != 10 && baseSize != 18) {
 		return nil
 	}
-	type paragraphStyle struct {
-		parent  uint16
-		spacing paragraphSpacing
+	type styleRecord struct {
+		parent uint16
+		wordStyle
 	}
-	styles := make([]paragraphStyle, count)
+	styles := make([]styleRecord, count)
 	data := table[headerEnd:]
 	for i := range styles {
 		styles[i].parent = noParent
@@ -68,32 +113,72 @@ func wordStyleSpacing(table []byte) []paragraphSpacing {
 		}
 		entry := data[2 : 2+length]
 		data = data[2+length:]
-		if len(entry) < baseSize+4 || le.Uint16(entry[2:])&15 != 1 {
+		if len(entry) < baseSize+4 {
+			continue
+		}
+		header := le.Uint16(entry[2:])
+		kind := header & 15
+		if kind != wordParagraphStyle && kind != wordCharacterStyle {
 			continue
 		}
 		// The UTF-16 name is length-prefixed and NUL-terminated.
 		upx := baseSize + 4 + 2*int(le.Uint16(entry[baseSize:]))
-		if upx+4 > len(entry) {
+		styles[i] = styleRecord{parent: header >> 4, wordStyle: wordStyle{kind: kind}}
+		upxCount := entry[4] & 15
+		if kind == wordParagraphStyle {
+			papx, next := wordStyleUPX(entry, upx)
+			if len(papx) < 2 {
+				continue
+			}
+			props := scanParaSprms(papx[2:])
+			styles[i].spacing = props.spacing
+			styles[i].pagination = props.pagination
+			upx = next
+			if upxCount < 2 {
+				continue
+			}
+		} else if upxCount == 0 {
 			continue
 		}
-		length = int(le.Uint16(entry[upx:]))
-		if length < 2 || upx+2+length > len(entry) {
-			continue
-		}
-		props := scanParaSprms(entry[upx+4 : upx+2+length])
-		styles[i] = paragraphStyle{parent: le.Uint16(entry[2:]) >> 4, spacing: props.spacing}
+		chpx, _ := wordStyleUPX(entry, upx)
+		character := scanWordCharacterProperties(chpx, nil, wordCharacterProperties{})
+		styles[i].size, styles[i].font = character.size, character.font
 	}
-	result := make([]paragraphSpacing, count)
+	result := make([]wordStyle, count)
 	for i := range styles {
+		result[i].kind = styles[i].kind
 		// Limit the walk for cyclic or deeply nested styles in malformed files.
 		for parent, depth := i, 0; parent < count && depth < 64; depth++ {
 			style := styles[parent]
-			result[i].inherit(style.spacing)
-			if result[i].hasAfter && result[i].line.Set {
+			if style.kind != result[i].kind {
+				break
+			}
+			result[i].spacing.inherit(style.spacing)
+			result[i].pagination.inherit(style.pagination)
+			if result[i].size == 0 {
+				result[i].size = style.size
+			}
+			if result[i].font == 0 {
+				result[i].font = style.font
+			}
+			if result[i].size != 0 && result[i].font != 0 && style.kind == wordCharacterStyle {
 				break
 			}
 			parent = int(style.parent)
 		}
 	}
 	return result
+}
+
+// An LPUpx is padded to a two-byte boundary before the next LPUpx.
+func wordStyleUPX(entry []byte, start int) ([]byte, int) {
+	if start+2 > len(entry) {
+		return nil, len(entry)
+	}
+	length := int(binary.LittleEndian.Uint16(entry[start:]))
+	end := start + 2 + length
+	if end > len(entry) {
+		return nil, len(entry)
+	}
+	return entry[start+2 : end], end + length%2
 }

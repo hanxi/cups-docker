@@ -9,7 +9,6 @@ import (
 
 const (
 	wordNoteSize      = 9.0
-	wordNoteLine      = wordNoteSize * 1.45
 	wordNoteSeparator = 9.0
 	// The legacy page parser caps the height at 3,000 points.
 	maxWordNoteLines = maxPages * 230
@@ -17,7 +16,7 @@ const (
 
 type wordNoteLayout struct {
 	*layout
-	pageNotes, continuation []string
+	pageNotes, continuation []wordNoteLine
 	beneathText             bool
 	continuedPage           bool
 	sectionNotes, endnotes  []wordNote
@@ -64,46 +63,97 @@ type wordNote struct {
 
 type wordNoteMarker struct {
 	wordNote
-	start, end int
+	start int
 }
 
-func (n *wordNoteLayout) paragraph(block legacydoc.Block) error {
-	const size = 11.0
-	const lineHeight = size * 1.45
+type wordNoteLine struct {
+	wordRunLine
+	before, height, after float64
+	align                 string
+}
+
+func (line wordNoteLine) advance() float64 {
+	return line.before + line.height + line.after
+}
+
+func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wordRunText, []wordNoteMarker, error) {
 	if len(block.Text) > maxText {
-		return ErrOfficeTooLarge
+		return wordRunText{}, nil, ErrOfficeTooLarge
 	}
-	if err := n.setFont(size); err != nil {
-		return err
-	}
-	var decorated strings.Builder
+	var decorated wordRunBuilder
 	markers := make([]wordNoteMarker, 0, len(block.Notes))
 	atoms := make(map[int]int, len(block.Notes))
-	previous := 0
+	at, run := 0, 0
+	appendBody := func(stop int) error {
+		if stop < at || stop > len(block.Text) {
+			return ErrInvalidOfficeDocument
+		}
+		for at < stop {
+			end, points := stop, size
+			face := legacydoc.DefaultFont
+			if len(block.FontSizes) != 0 {
+				if run >= len(block.FontSizes) || block.FontSizes[run].End <= at {
+					return ErrInvalidOfficeDocument
+				}
+				style := block.FontSizes[run]
+				end = min(end, style.End)
+				face = style.Face
+				if style.Size != 0 {
+					points = style.Size
+				}
+				if end == style.End {
+					run++
+				}
+			}
+			if err := n.appendWordText(&decorated, block.Text[at:end], points, face); err != nil {
+				return err
+			}
+			at = end
+		}
+		return nil
+	}
 	for _, ref := range block.Notes {
+		if err := appendBody(ref.Offset); err != nil {
+			return wordRunText{}, nil, err
+		}
 		label := ref.Note.Symbol
 		if label == "" {
 			var err error
 			label, err = wordPageNumber(ref.Note.Format, ref.Note.Number)
 			if err != nil {
-				return err
+				return wordRunText{}, nil, err
 			}
 		}
-		decorated.WriteString(n.printableOfficeText(block.Text[previous:ref.Offset]))
-		start := decorated.Len()
-		decorated.WriteString(n.printableOfficeText(label))
-		end := decorated.Len()
-		atoms[start] = end
-		markers = append(markers, wordNoteMarker{wordNote{ref.Note, label}, start, end})
-		previous = ref.Offset
+		start := decorated.body.Len()
+		if err := n.setFont(8); err != nil {
+			return wordRunText{}, nil, err
+		}
+		marker := n.printableOfficeText(label)
+		if marker == "" || strings.ContainsRune(marker, '\n') {
+			return wordRunText{}, nil, fmt.Errorf("%w: invalid Word note marker", legacydoc.ErrUnsupportedLayout)
+		}
+		if err := decorated.append(marker, 8, 2.5, legacydoc.DefaultFont); err != nil {
+			return wordRunText{}, nil, err
+		}
+		atoms[start] = decorated.body.Len()
+		markers = append(markers, wordNoteMarker{wordNote{ref.Note, label}, start})
 	}
-	decorated.WriteString(n.printableOfficeText(block.Text[previous:]))
-	text := decorated.String()
-	if len(text) > maxText {
-		return ErrOfficeTooLarge
+	if err := appendBody(len(block.Text)); err != nil {
+		return wordRunText{}, nil, err
+	}
+	text := decorated.text(size)
+	text.atoms = atoms
+	return text, markers, nil
+}
+
+func (n *wordNoteLayout) paragraph(block legacydoc.Block) error {
+	size, _ := wordBodyMetrics(block)
+	text, markers, err := n.referenceText(block, size)
+	if err != nil {
+		return err
 	}
 	width := n.width - n.left - n.right
-	lines, err := n.wrapOfficeLines(text, width, atoms)
+	lines, err := n.wordRunSpans(text, width)
 	if err != nil {
 		return err
 	}
@@ -114,51 +164,15 @@ func (n *wordNoteLayout) paragraph(block legacydoc.Block) error {
 		}
 		lineMarkers := markers[:count]
 		markers = markers[count:]
+		line, err := n.measureWordRunLine(text, span)
+		if err != nil {
+			return err
+		}
+		lineHeight := block.LineHeight(line.size, 1.45)
 		if err := n.reserveLine(lineHeight, lineMarkers); err != nil {
 			return err
 		}
-		if err := n.setFont(size); err != nil {
-			return err
-		}
-		x := n.left
-		if block.Alignment == "center" || block.Alignment == "right" {
-			measured, err := n.pdf.MeasureTextWidth(text[span.start:span.end])
-			if err != nil {
-				return err
-			}
-			offset := max(0, width-measured)
-			if block.Alignment == "center" {
-				offset /= 2
-			}
-			x += offset
-		}
-		previous = span.start
-		for _, marker := range lineMarkers {
-			plain := text[previous:marker.start]
-			if err := n.line(plain, x, n.y, lineHeight); err != nil {
-				return err
-			}
-			advance, err := n.pdf.MeasureTextWidth(text[previous:marker.end])
-			if err != nil {
-				return err
-			}
-			plainWidth, err := n.pdf.MeasureTextWidth(plain)
-			if err != nil {
-				return err
-			}
-			if err := n.setFont(8); err != nil {
-				return err
-			}
-			if err := n.line(text[marker.start:marker.end], x+plainWidth, n.y-2.5, lineHeight); err != nil {
-				return err
-			}
-			if err := n.setFont(size); err != nil {
-				return err
-			}
-			x += advance
-			previous = marker.end
-		}
-		if err := n.line(text[previous:span.end], x, n.y, lineHeight); err != nil {
+		if err := n.drawWordRunLine(line, n.left, n.y, width, lineHeight, block.Alignment); err != nil {
 			return err
 		}
 		n.y += lineHeight
@@ -167,7 +181,7 @@ func (n *wordNoteLayout) paragraph(block legacydoc.Block) error {
 }
 
 func (n *wordNoteLayout) reserveLine(height float64, markers []wordNoteMarker) error {
-	var notes []string
+	var notes []wordNoteLine
 	var beneath bool
 	for _, marker := range markers {
 		switch {
@@ -196,7 +210,7 @@ func (n *wordNoteLayout) reserveLine(height float64, markers []wordNoteMarker) e
 	n.skipWordPictures(height, false)
 	// Finish any earlier continuation before starting the new note. The
 	// reference line and at least the first line of its notes fit together.
-	for len(n.continuation) > 0 || n.footnoteCapacity(height, len(notes)) == 0 {
+	for len(n.continuation) > 0 || n.footnoteCapacity(height, notes) == 0 {
 		if len(n.pageNotes) == 0 && n.y == n.top {
 			return fmt.Errorf("%w: no space for a footnote and its reference", legacydoc.ErrUnsupportedLayout)
 		}
@@ -209,7 +223,7 @@ func (n *wordNoteLayout) reserveLine(height float64, markers []wordNoteMarker) e
 	}
 	n.beneathText = beneath
 	n.continuation = notes
-	n.reserveFootnoteLines(n.footnoteCapacity(height, len(notes)))
+	n.reserveFootnoteLines(n.footnoteCapacity(height, notes))
 	return nil
 }
 
@@ -220,20 +234,30 @@ func (n *wordNoteLayout) footnoteSeparator() wordNoteDecoration {
 	return n.decorations[0][legacydoc.NoteSeparator]
 }
 
-func noteCapacity(space, noticeHeight float64, lineCount int) int {
-	capacity := int(max(0, space) / wordNoteLine)
-	if lineCount > capacity {
-		capacity = int(max(0, space-noticeHeight) / wordNoteLine)
+func noteCapacity(space, noticeHeight float64, lines []wordNoteLine) int {
+	var used float64
+	for i, line := range lines {
+		advance := line.advance()
+		if used+advance > space+.001 {
+			// This page needs a continuation notice. Release enough lines
+			// to fit it alongside the portion of the note that stays here.
+			for i > 0 && used+noticeHeight > space+.001 {
+				i--
+				used -= lines[i].advance()
+			}
+			return i
+		}
+		used += advance
 	}
-	return min(capacity, lineCount)
+	return len(lines)
 }
 
-func (n *wordNoteLayout) footnoteCapacity(bodyHeight float64, lineCount int) int {
+func (n *wordNoteLayout) footnoteCapacity(bodyHeight float64, lines []wordNoteLine) int {
 	space := n.height - n.bottom - n.y - bodyHeight - n.pageNoteHeight
 	if len(n.pageNotes) == 0 {
 		space -= n.footnoteSeparator().height
 	}
-	return noteCapacity(space, n.decorations[0][legacydoc.NoteContinuationNotice].height, lineCount)
+	return noteCapacity(space, n.decorations[0][legacydoc.NoteContinuationNotice].height, lines)
 }
 
 func (n *wordNoteLayout) reserveFootnoteLines(capacity int) {
@@ -241,9 +265,11 @@ func (n *wordNoteLayout) reserveFootnoteLines(capacity int) {
 		n.pageNoteHeight = n.footnoteSeparator().height
 	}
 	count := min(capacity, len(n.continuation))
+	for _, line := range n.continuation[:count] {
+		n.pageNoteHeight += line.advance()
+	}
 	n.pageNotes = append(n.pageNotes, n.continuation[:count]...)
 	n.continuation = n.continuation[count:]
-	n.pageNoteHeight += float64(count) * wordNoteLine
 	if len(n.continuation) > 0 {
 		n.pageNoteHeight += n.decorations[0][legacydoc.NoteContinuationNotice].height
 	}
@@ -254,7 +280,7 @@ func (n *wordNoteLayout) beginPage() error {
 		return nil
 	}
 	n.continuedPage = true
-	capacity := n.footnoteCapacity(0, len(n.continuation))
+	capacity := n.footnoteCapacity(0, n.continuation)
 	if capacity == 0 {
 		return fmt.Errorf("%w: no space for continued footnotes", legacydoc.ErrUnsupportedLayout)
 	}
@@ -278,18 +304,52 @@ func (n *wordNoteLayout) finishPages() error {
 	return n.flushPage()
 }
 
-func (n *wordNoteLayout) noteLines(note wordNote) ([]string, error) {
-	var text strings.Builder
-	text.WriteString(note.label)
-	for idx, block := range note.note.Blocks {
-		if idx == 0 {
-			text.WriteString("  ")
-		} else {
-			text.WriteByte('\n')
-		}
-		text.WriteString(block.Text)
+func (n *wordNoteLayout) noteLines(note wordNote) ([]wordNoteLine, error) {
+	var lines []wordNoteLine
+	blocks := note.note.Blocks
+	if len(blocks) == 0 {
+		blocks = []legacydoc.Block{{}}
 	}
-	return n.lines(text.String(), wordNoteSize, n.width-n.left-n.right)
+	for idx, block := range blocks {
+		size := block.FontSize
+		if size == 0 {
+			size = wordNoteSize
+		}
+		if idx == 0 {
+			prefix := note.label + "  "
+			block.Text = prefix + block.Text
+			if len(block.FontSizes) != 0 {
+				runs := []legacydoc.FontSizeRun{{End: len(prefix), Size: size}}
+				for _, run := range block.FontSizes {
+					run.End += len(prefix)
+					runs = append(runs, run)
+				}
+				block.FontSizes = runs
+			}
+		}
+		text, err := n.prepareWordRuns(block, size, nil)
+		if err != nil {
+			return nil, err
+		}
+		wrapped, err := n.wordRunLines(text, n.width-n.left-n.right)
+		if err != nil {
+			return nil, err
+		}
+		for i, line := range wrapped {
+			item := wordNoteLine{wordRunLine: line, height: block.LineHeight(line.size, 1.45), align: block.Alignment}
+			if i == 0 {
+				item.before = wordSpaceBefore(blocks, idx)
+			}
+			if i == len(wrapped)-1 {
+				item.after = block.AfterSpacing
+			}
+			lines = append(lines, item)
+		}
+		if len(lines) > maxWordNoteLines {
+			return nil, ErrOfficeTooLarge
+		}
+	}
+	return lines, nil
 }
 
 func (n *wordNoteLayout) drawNoteDecoration(style wordNoteDecoration, y float64) error {
@@ -325,14 +385,11 @@ func (n *wordNoteLayout) flushPage() error {
 		return err
 	}
 	y += separator.height
-	if err := n.setFont(wordNoteSize); err != nil {
-		return err
-	}
 	for _, line := range n.pageNotes {
-		if err := n.line(line, n.left, y, wordNoteLine); err != nil {
+		if err := n.drawWordRunLine(line.wordRunLine, n.left, y+line.before, n.width-n.left-n.right, line.height, line.align); err != nil {
 			return err
 		}
-		y += wordNoteLine
+		y += line.advance()
 	}
 	if len(n.continuation) > 0 {
 		if err := n.drawNoteDecoration(n.decorations[0][legacydoc.NoteContinuationNotice], y); err != nil {
@@ -374,7 +431,7 @@ func (n *wordNoteLayout) flushSection(includeEndnotes bool) error {
 }
 
 func (n *wordNoteLayout) drawDeferredNotes(pending []wordNote, style [3]wordNoteDecoration) error {
-	var lines []string
+	var lines []wordNoteLine
 	for _, note := range pending {
 		noteLines, err := n.noteLines(note)
 		if err != nil {
@@ -389,7 +446,7 @@ func (n *wordNoteLayout) drawDeferredNotes(pending []wordNote, style [3]wordNote
 	notice := style[legacydoc.NoteContinuationNotice]
 	for len(lines) > 0 {
 		space := n.height - n.bottom - n.y - n.pageNoteHeight - separator.height
-		count := noteCapacity(space, notice.height, len(lines))
+		count := noteCapacity(space, notice.height, lines)
 		if count == 0 {
 			if n.y == n.top && n.pageNoteHeight == 0 {
 				return fmt.Errorf("%w: no space for a note and its decorations", legacydoc.ErrUnsupportedLayout)
@@ -403,14 +460,11 @@ func (n *wordNoteLayout) drawDeferredNotes(pending []wordNote, style [3]wordNote
 			return err
 		}
 		n.y += separator.height
-		if err := n.setFont(wordNoteSize); err != nil {
-			return err
-		}
 		for _, line := range lines[:count] {
-			if err := n.line(line, n.left, n.y, wordNoteLine); err != nil {
+			if err := n.drawWordRunLine(line.wordRunLine, n.left, n.y+line.before, n.width-n.left-n.right, line.height, line.align); err != nil {
 				return err
 			}
-			n.y += wordNoteLine
+			n.y += line.advance()
 		}
 		lines = lines[count:]
 		if len(lines) > 0 {

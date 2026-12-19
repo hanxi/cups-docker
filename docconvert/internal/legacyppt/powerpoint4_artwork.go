@@ -38,10 +38,6 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 					used[index] = true
 					break
 				}
-				continue
-			}
-			if flags&2 == 0 {
-				continue
 			}
 			shapeID := int16(binary.LittleEndian.Uint16(frame[24:]))
 			kind, paths, degrees, flipH, ok := ppt4FrameShape(shapeID)
@@ -49,13 +45,13 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 				continue
 			}
 			style := ShapeStyle{}
-			if frame[12] != 0 {
-				if color, ok := ppt4PaletteColor(palette, frame[13]); ok {
+			if frame[12] == 1 { // solid fill; patterned and shaded modes need separate rendering.
+				if color, ok := ppt4PaletteColor(palette, frame[14]); ok {
 					style.Fill, style.Filled = color, true
 				}
 			}
-			if frame[16] != 0 {
-				if color, ok := ppt4PaletteColor(palette, frame[17]); ok {
+			if frame[16] == 1 { // solid outline.
+				if color, ok := ppt4PaletteColor(palette, frame[18]); ok {
 					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
 				}
 			}

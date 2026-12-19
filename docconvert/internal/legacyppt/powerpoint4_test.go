@@ -335,18 +335,21 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 		}
 	}
 	putFrame(frames[:ppt4FrameSize], 1, 80, 160, 800, 480, 0)
-	putFrame(frames[ppt4FrameSize:], 2, 880, 160, 1680, 960, 3)
-	frames[ppt4FrameSize+12], frames[ppt4FrameSize+13] = 1, 2
-	frames[ppt4FrameSize+16], frames[ppt4FrameSize+17] = 1, 3
+	putFrame(frames[ppt4FrameSize:], 3, 880, 160, 1680, 960, 3)
+	frames[ppt4FrameSize+12], frames[ppt4FrameSize+14] = 1, 2
+	frames[ppt4FrameSize+16], frames[ppt4FrameSize+18] = 1, 3
 	palette := make([]byte, 32)
 	binary.LittleEndian.PutUint32(palette[8:], 0x123456)
 	binary.LittleEndian.PutUint32(palette[12:], 0xabcdef)
-	blocks := []ppt4TextBlock{{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}}}
-	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette)
-	if len(got) != 2 || got[0].Text != "title" || got[1].TextBox != nil {
-		t.Fatalf("frame elements = %#v, want text followed by one shape", got)
+	blocks := []ppt4TextBlock{
+		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
+		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
-	shape := got[1]
+	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette)
+	if len(got) != 3 || got[0].Text != "title" || got[1].Text != "shape label" || got[2].TextBox != nil {
+		t.Fatalf("frame elements = %#v, want frame text followed by its labeled shape", got)
+	}
+	shape := got[2]
 	if len(shape.Paths) != 1 || !shape.Style.Filled || !shape.Style.Stroked ||
 		shape.Style.Fill != 0x123456 || shape.Style.Stroke != 0xabcdef ||
 		shape.Width != 100 || shape.Height != 100 {

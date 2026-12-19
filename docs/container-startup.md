@@ -2,7 +2,7 @@
 
 > 本文档是 [AGENTS.md](../AGENTS.md)「容器启动流程」章节的深度补充，收录 entrypoint 各步骤的设计理由、cupsd watchdog 的 127 死循环案例与 restore-drivers 的容错设计。
 
-单容器形态下 `entrypoint.sh` 是 `ENTRYPOINT`，顺序如下（编号与文件中的注释块一致）：
+独立 CUPS 容器通过 `entrypoint.sh` 启动。Web 由同一个 Compose 文件中的独立服务启动。
 
 1. **`restore-drivers`**：恢复 `.drivers` 快照。每个驱动**先包级**（`dpkg -i` 归档的 `.deb`）**再文件级**（按 manifest `cp -aT`）——文件级条目的语义是"覆盖/补充"，必须后落才生效
 2. **CUPS 管理员用户**：`/etc/shadow` 里没有 `$CUPSADMIN` 时 `useradd -r -G lpadmin` + `chpasswd`，并按 `$TZ` 配 tzdata
@@ -10,10 +10,8 @@
 4. **HP 1020 PPD 的 Letter → A4 一次性修补**（issue #48）：只改 `*Product` + `*FoomaticIDs` 双重指纹命中、且当前默认仍是 Letter、且 `*PageSize A4` 存在的存量 PPD，改前备份 `.bak-cupsweb-issue48`
 5. **HP host-based 固件监控**：后台启动 `hp-firmware-monitor`，每 15 秒通过 CUPS USB backend 读取设备 ID，按完整 USB URI 为尚未加载固件的 HP 1000/1005/1018/1020/P1005–P1008/P1505 上传固件，覆盖后开机、热插拔和运行中安装固件的场景；日志在 `/var/log/cups/hp-firmware.log`
 6. **dbus + avahi + ipp-usb**：后台拉起，用于 driverless / IPP Everywhere 发现与 AirPrint 广播；三者均允许缺失/失败，不影响 cupsd。⚠️ dbus 用**容器内自启**的 `dbus-daemon --system`，不要挂载宿主 `/run/dbus/system_bus_socket`——socket 路径被占会导致容器 dbus 起不来、avahi 跟着失效（issue #107）；dbus/avahi 启动失败现在会打 `WARN` 日志而非静默
-7. **cupsd + watchdog**（见下方专门说明）
-8. **等 cupsd 就绪**：`lpstat -r` 轮询，最多 30 次 × 1s
-9. **HP 1020 队列 `media-default=A4`**：后台对命中的 HP 1020 队列执行 `lpadmin -p NAME -o media=iso_a4_210x297mm`，让 iOS 打印面板打开时**预选** A4。⚠️ 见下方「media-ready 的真相」——这一句**不**影响纸张候选**列表**
-10. **`exec /cups-web`**：作为 PID 1 前台运行（`exec` 替换父进程不会杀掉已 fork 的后台子 shell）
+7. **旧配置迁移**。当 `cups-browsed.conf` 缺少 `PdftopsRenderer` 时补上 `gs`。
+8. **启动 cupsd**。cupsd 作为 PID 1 运行。后台任务等待本地 Unix Socket 就绪，为已有队列配置 Ghostscript 滤镜，并设置匹配的 HP 1020 队列的默认纸型为 A4。纸张候选列表由下文的 `ReadyPaperSizes` 控制。
 
 ## HP host-based 固件恢复
 
@@ -21,7 +19,7 @@
 
 `scripts/driver/hp-firmware-monitor.py` 使用镜像已有的 CUPS USB backend：发现输出含完整 URI 与 IEEE-1284 ID；只处理 URI 和设备 ID 中厂商、型号均匹配的受支持 HP LaserJet。发现 `FWVER` / `FIRMWARE` 字段时跳过，设备 ID 缺失或不完整时也跳过；同一 URI 对应多个设备时拒绝上传。每台设备使用对应固件，保留序列号和接口参数，P1007/P1008 分别使用 P1005/P1006 固件。M1005 MFP 不在处理范围内。
 
-固件仍由「驱动」页面安装到 `/lib/firmware/hp/`，监控会在后续检查中发现新文件。探测超时 20 秒、单次上传超时 30 秒，同一 URI 的上传尝试至少间隔 30 秒；后续通过设备 ID 确认固件状态。监控串行上传，并用 `/run/hp-firmware-monitor.lock` 防止重复实例。固件缺失、设备忙或单台失败不会阻止 Web 启动，也不会阻止后续重试。日志只在状态变化时记录。
+在 CUPS 容器中运行 `driver-install foo2zjs-firmware`，将固件安装到 `/lib/firmware/hp/`，监控会在后续检查中发现新文件。探测超时 20 秒、单次上传超时 30 秒，同一 URI 的上传尝试至少间隔 30 秒；后续通过设备 ID 确认固件状态。监控串行上传，并用 `/run/hp-firmware-monitor.lock` 防止重复实例。固件缺失、设备忙或单台失败不会阻止 CUPS 启动，也不会阻止后续重试。日志只在状态变化时记录。
 
 监控同时按 HP USB VID `03f0` 和受支持机型 PID 将 `power/control` 设为 `on`，减少 USB 自动挂起造成的连接中断；`/sys` 只读时继续固件加载。sysfs 中没有受支持 HP 设备时跳过 USB backend 探测，减少对其他打印机的访问。无需创建 `/dev/usb/lpN`、加载或强制绑定 `usblp`。USB 访问沿用现有 `/dev/bus/usb` 目录挂载与容器权限配置；队列 URI、错误策略和用户作业保持原有设置。
 
@@ -68,20 +66,20 @@ Debian 的逃生口 `/etc/papersize`（libpaper）在本镜像也**失效**：�
 
 > 🚫 **永不在 restore 里跑 `apt-get -f install`**：entrypoint 第一步不保证有网络、镜像的 `/var/lib/apt/lists` 通常是空的，而且 apt 修依赖时会选择**删掉**装不上的厂商包（`install-canon-ufr2.sh` 的注释里记录过这个实际表现）—— 比不修更糟。
 
-## ⚠️ cupsd 必须在 watchdog 子 shell **内部前台**启动
+## 旧版容器的 cupsd watchdog
 
 bash 的 `wait` 只能等待**当前 shell 自己的子进程**。老实现在主 shell 里 `cupsd -f &` 拿 PID，再在 watchdog 子 shell 里 `wait $CUPSD_PID`——那个 PID 对子 shell 来说是**兄弟进程**，bash 立刻返回 **127**（not a child of this shell）而不阻塞（老代码还用 `|| true` 把这个错误吞了）。于是循环秒进下一轮 → `sleep 2` → 又 fork 一个 cupsd → 631 端口已被占用、新进程秒退 → **每 2 秒一次重启风暴，日志刷满**。
 
-正确形态（当前实现）：`/usr/sbin/cupsd -f` 写在 `( while true; … ) &` 子 shell **里面**、以前台方式跑。这样它是子 shell 的直接子进程，子 shell 会阻塞到 cupsd 真正退出，`$?` 也是 cupsd 的真实退出码；整个子 shell 再 `&` 到后台，不阻塞后续启动步骤。
-
-**🚫 不要把 `/usr/sbin/cupsd -f` 挪到子 shell 外面再配 `wait`** —— 那就是上面那个 127 死循环。
+旧版在 `( while true; … ) &` 子 shell 中前台运行 `/usr/sbin/cupsd -f`。cupsd 的父进程就是该子 shell，因此可以等到它退出并读到真实的退出码。
 
 ### fast-fail 退避
 
 `CUPSD_MIN_UPTIME=5`、`CUPSD_MAX_FAST_FAILS=5`。存活 < 5s 记一次"短命退出"，连续 5 次就打印醒目中文错误（提示大概率是 `cupsd.conf` 语法错或 631 端口被占用）并 `break` 彻底放弃重启；只要有一次存活超过 5s（说明是偶发崩溃而非配置问题）计数器清零。
 
+独立 CUPS 容器由 Docker 重启策略处理 cupsd 退出。
+
 ## ⚠️ `restore-drivers` 必须永远 `exit 0`
 
-`entrypoint.sh` 是 `set -e`，而 `restore-drivers` 是它的**第一步**。驱动恢复是"尽力而为"的操作：快照可能被旧版本写坏、目标路径可能被别的包占成目录、挂载可能只读。这些**都不该阻塞启动**——一旦容器起不来，用户连 Web UI 都进不去，**没法自救卸载那个坏驱动**。
+`entrypoint.sh` 是 `set -e`，而 `restore-drivers` 是它的**第一步**。驱动恢复是"尽力而为"的操作：快照可能被旧版本写坏、目标路径可能被别的包占成目录、挂载可能只读。这些**都不该阻塞启动**——保留 CUPS 启动和命令行恢复入口。
 
-所以是双层保险：`restore-drivers.sh` 本身**故意不用 `set -e`**（只 `set -uo pipefail`），逐文件记账、结尾汇总 `total_errors` / `total_skipped` 并打印"驱动恢复不完整，但不阻塞容器启动；可在 Web UI 里卸载后重新安装该驱动"，最后**无条件 `exit 0`**；`entrypoint.sh` 那一行再补一层 `|| echo "[entrypoint] WARN: restore-drivers 部分失败，继续启动"` 兜底，防它因意外信号/非零退出把 `set -e` 的 entrypoint 带崩。
+所以是双层保险：`restore-drivers.sh` 本身**故意不用 `set -e`**（只 `set -uo pipefail`），逐文件记账、结尾汇总 `total_errors` / `total_skipped` 并打印"驱动恢复不完整，但不阻塞容器启动；可在 CUPS 容器中用 `driver-remove` 和 `driver-install` 重装该驱动"，最后**无条件 `exit 0`**；`entrypoint.sh` 那一行再补一层 `|| echo "[entrypoint] WARN: restore-drivers 部分失败，继续启动"` 兜底，防它因意外信号/非零退出把 `set -e` 的 entrypoint 带崩。

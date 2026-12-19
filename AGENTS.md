@@ -598,14 +598,10 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 4. HP 1020 PPD Letter → A4 修补（issue #48）
 5. HP host-based 固件上传（后台）
 6. dbus + avahi + ipp-usb（后台，允许失败）
-7. cupsd + watchdog
-8. 等 cupsd 就绪（`lpstat -r`，30 × 1s）
-9. HP 1020 队列 `media-default=A4`（后台）
-10. `exec /cups-web`（PID 1）
-
-> ⚠️ cupsd 必须在 watchdog 子 shell **内部前台**启动（`wait` 只能等自己的子进程，否则 127 重启风暴）。🚫 不要把 `cupsd -f` 挪到子 shell 外面。
+7. 为没有设置 `PdftopsRenderer` 的旧卷配置 Ghostscript 滤镜。
+8. `exec /usr/sbin/cupsd -f`（PID 1）。后台任务等待本地 Unix Socket 就绪后设置已有队列的滤镜和匹配的 HP 1020 队列的 A4 默认值。
 >
-> ⚠️ `restore-drivers` 必须永远 `exit 0`（驱动恢复是尽力而为，不能阻塞启动，否则用户连 Web UI 都进不去无法自救）。它现在会跑 `dpkg -i`，因此必须 `DEBIAN_FRONTEND=noninteractive` + `--force-confold` + `timeout` + 临时 `policy-rc.d`（详见 docs）。
+> ⚠️ `restore-drivers` 必须永远 `exit 0`（驱动恢复是尽力而为，保留 CUPS 启动和命令行恢复入口）。它现在会跑 `dpkg -i`，因此必须 `DEBIAN_FRONTEND=noninteractive` + `--force-confold` + `timeout` + 临时 `policy-rc.d`（详见 docs）。
 >
 > ⚠️ **第 3 步的两条补丁必须在 `if [ ! -f cupsd.conf ]` 之外**：那个 if 只看 `cupsd.conf` 一个文件，存量 `./.etc` 卷里只要有它，整块还原就被跳过，新基线里加的东西存量用户永远拿不到。
 >

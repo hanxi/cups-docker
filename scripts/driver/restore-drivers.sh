@@ -396,7 +396,7 @@ fi
 
 if [ "$total_errors" -gt 0 ] || [ "$total_skipped" -gt 0 ]; then
     echo "[restore-drivers] Summary: ${total_errors} file(s) failed, ${total_skipped} file(s) skipped (not driver-owned)."
-    echo "[restore-drivers] 驱动恢复不完整，但不阻塞容器启动；可在 Web UI 里卸载后重新安装该驱动。"
+    echo "[restore-drivers] 驱动恢复不完整，CUPS 会继续启动。可在 CUPS 容器中使用 driver-remove 和 driver-install 重装该驱动。"
 fi
 
 # 始终以 0 退出：恢复是尽力而为的，失败已在上面汇总打印，绝不阻塞 entrypoint。

@@ -487,6 +487,5 @@ RUN dpkg-query -W -f '${Package}\n' 2>/dev/null | sort -u > /opt/cups-drivers/ba
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
 EXPOSE 631
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["--cups-only"]
 
 FROM web-runtime AS runtime

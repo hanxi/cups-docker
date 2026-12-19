@@ -10,8 +10,8 @@ This directory covers the architecture, troubleshooting, and decisions behind th
 | [Architecture](architecture.md) | Technology choices and external dependencies |
 | [PDF pipeline](pdf-pipeline.md) | PDF normalization, CJK fonts, preview behavior, and timeouts |
 | [Driver management](driver-management.md) | Driver persistence, package uploads, printer discovery, and asynchronous jobs |
-| [Container startup](container-startup.md) | Entrypoint stages, CUPS watchdog, and driver restore |
-| [Docker build](docker-build.md) | AIO and web-only targets, image dependencies, Compose settings, and CI |
+| [Container startup](container-startup.md) | Standalone CUPS startup, configuration migration, queue defaults, and driver restore |
+| [Docker build](docker-build.md) | CUPS, Web, and Web Lite targets, image dependencies, Compose settings, and CI |
 | [Reverse proxy](reverse-proxy.md) | Origins, cookies, proxy configuration, and troubleshooting |
 | [OIDC](oidc.md) | OIDC single sign-on: environment variables, local sign-in mode (`OIDC_LOCAL_LOGIN`) and security notes |
 | [Passkey](passkey.md) | Passkey sign-in: prerequisites, environment variables, discoverable credentials and lockout protection |

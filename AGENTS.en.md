@@ -581,14 +581,10 @@ Load package names into a Bash associative array for O(1) lookup to avoid a grep
 4. Patch the HP 1020 PPD from Letter to A4 (issue #48).
 5. Upload HP host-based firmware in the background.
 6. Start dbus, avahi, and ipp-usb in the background. Failures here are nonfatal.
-7. Start cupsd and its watchdog.
-8. Wait for cupsd via `lpstat -r`, up to 30 times at one-second intervals.
-9. Set the HP 1020 queue's `media-default=A4` in the background.
-10. Use `exec /cups-web` as PID 1.
-
-> Start `cupsd -f` in the foreground inside the watchdog subshell. `wait` can only wait for its own child processes. Moving startup outside the subshell causes a restart storm with status 127.
+7. Add the Ghostscript filter setting to older volumes that lack `PdftopsRenderer`.
+8. Run `exec /usr/sbin/cupsd -f` as PID 1. A background task waits for the local Unix socket before setting the filter on existing queues and the A4 default on matching HP 1020 queues.
 >
-> `restore-drivers` must always `exit 0`. Best-effort restoration keeps the web UI available for recovery. It runs `dpkg -i` with `DEBIAN_FRONTEND=noninteractive`, `--force-confold`, a `timeout`, and a temporary `policy-rc.d`.
+> `restore-drivers` must always `exit 0`. Best-effort restoration keeps CUPS available for command-line recovery. It runs `dpkg -i` with `DEBIAN_FRONTEND=noninteractive`, `--force-confold`, a `timeout`, and a temporary `policy-rc.d`.
 >
 > Keep both step 3 patches outside `if [ ! -f cupsd.conf ]`. Existing `./.etc` volumes with a configuration skip that restore block and still need new baseline additions.
 >

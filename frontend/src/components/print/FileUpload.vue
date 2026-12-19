@@ -163,14 +163,10 @@ function handleFiles(files) {
     return
   }
   const arr = Array.from(files)
-  const images = arr.filter(f => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))
-  if (images.length === arr.length) {
-    // 全部是图片：走多图合并流程
-    if (images.length === 1) {
-      emit('file-selected', images[0])
-    } else {
-      emit('files-selected', images)
-    }
+  const allImages = arr.every(f => !isOfficeFile(f) && !isOFDFile(f) &&
+    (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)))
+  if (allImages) {
+    emit('files-selected', arr)
   } else {
     // 混合文件类型：走批量打印流程
     emit('files-batch-selected', arr)

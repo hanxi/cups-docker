@@ -119,6 +119,8 @@ Eclipse Temurin 对 "Linux ARM 32-bit Hard-Float" 仅 JDK 8/11 有二进制，JD
 
 Web 和 AIO 默认在浏览器准备 Office、OFD 和 PDF。标准打印中，浏览器处理失败或本地转换被禁用时，界面会先询问是否上传原文件。接受后服务端生成 PDF，供预览和打印共用。可使用各格式的 `VITE_EXPERIMENTAL_GO_*` 构建参数禁用对应的浏览器转换。
 
+PDF.js 无法显示 PDF 时，浏览器会用 Go WASM 渲染预览。两个浏览器引擎均失败时，完整版会询问是否将当前 PDF 上传到 `/api/preview-page`，换一份 PDF 后需要重新确认。Web Lite 的预览始终在本地处理。
+
 发票和证件优先在浏览器拼版，预览和提交打印使用同一份 PDF。完整版只有在用户确认后才会将所选文件上传给服务端拼版，Web Lite 全程在浏览器准备并只提交成品 PDF。Docker 的 Web、AIO 和 Web Lite 前端均包含所需 WASM。Docker 镜像和独立可执行文件在打包时对转换模块和 Noto Sans SC 字体预压缩。支持 gzip 的客户端直接接收压缩资源，其他客户端由 Go 服务流式解压。浏览器支持时会边接收边编译 WASM。
 
 完整版的发票和证件拼版使用纯 Go，保留 PDF 矢量、可搜索文字、裁剪、旋转及已提供的可打印批注外观。含可选内容图层或缺少打印外观的可打印批注的 PDF 会报告需要先准备文档。

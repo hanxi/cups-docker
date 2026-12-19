@@ -324,6 +324,7 @@
     "web_lite_supported_legacy_formats": "Web Lite 支持 PDF、OFD、DOCX、XLSX、PPTX，旧版 DOC、XLS 和 PPT 为试验功能。",
     "pdf_scale_prepare_upload": "需先上传所选文件生成 PDF，再按指定比例缩放。是否继续？",
     "pdf_scale_confirm_upload": "浏览器无法缩放此 PDF。是否上传到服务端处理？",
+    "pdf_preview_confirm_upload": "浏览器无法显示此 PDF。是否将预览用的 PDF 上传到服务端生成预览？",
     "pdf_scale_failed": "无法生成缩放后的打印 PDF",
     "local_composition_failed_confirm_upload": "浏览器拼版失败。是否将所选文件上传到服务器拼版？",
     "local_conversion_failed_confirm_upload": "浏览器转换失败。是否上传原文件并由服务端转换？",

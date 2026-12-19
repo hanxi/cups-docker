@@ -324,6 +324,7 @@
     "web_lite_supported_legacy_formats": "يدعم Web Lite صيغ PDF وOFD وDOCX وXLSX وPPTX، مع دعم تجريبي لصيغ DOC وXLS وPPT.",
     "pdf_scale_prepare_upload": "هل تريد رفع الملفات المحددة لإعداد ملف PDF قبل تغيير مقياسه؟",
     "pdf_scale_confirm_upload": "تعذّر على المتصفح تغيير مقياس ملف PDF. هل تريد رفعه لمعالجته على الخادم؟",
+    "pdf_preview_confirm_upload": "تعذّر على المتصفح عرض ملف PDF. هل تريد رفع الملف إلى الخادم لإنشاء معاينة؟",
     "pdf_scale_failed": "تعذّر إعداد ملف PDF للطباعة بالمقياس المطلوب",
     "local_composition_failed_confirm_upload": "تعذّر دمج الصفحات في المتصفح. هل تريد رفع الملفات المحددة إلى الخادم لدمجها؟",
     "local_conversion_failed_confirm_upload": "تعذّر التحويل في المتصفح. هل تريد رفع الملف الأصلي لتحويله على الخادم؟",

@@ -324,6 +324,7 @@
     "web_lite_supported_legacy_formats": "Web Lite supports PDF, OFD, DOCX, XLSX, and PPTX, with experimental support for DOC, XLS, and PPT.",
     "pdf_scale_prepare_upload": "Upload the selected files to prepare a PDF for scaling?",
     "pdf_scale_confirm_upload": "The browser could not scale this PDF. Upload it for server processing?",
+    "pdf_preview_confirm_upload": "The browser could not display this PDF. Upload the PDF to generate a preview on the server?",
     "pdf_scale_failed": "Could not prepare the scaled print PDF",
     "local_composition_failed_confirm_upload": "Browser composition failed. Upload the selected files to the server to compose them?",
     "local_conversion_failed_confirm_upload": "Browser conversion failed. Upload the original to convert it on the server?",

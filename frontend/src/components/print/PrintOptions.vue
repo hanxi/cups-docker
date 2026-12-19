@@ -178,7 +178,7 @@
               <USwitch :model-value="photoDateWatermark" :disabled="photoDateDisabled || printing" :label="t('ui.print_photo_date')" @update:model-value="$emit('update:photoDateWatermark', $event)" />
             </UFormField>
             <!-- 水印文字 -->
-            <UFormField :label="t('ui.watermark_text')" :hint="t('ui.leave_blank_for_no_watermark_for_example_for_internal_use')">
+            <UFormField v-if="!webLite" :label="t('ui.watermark_text')" :hint="t('ui.leave_blank_for_no_watermark_for_example_for_internal_use')">
               <UInput
                 :model-value="watermarkText"
                 :placeholder="t('ui.leave_blank_for_no_watermark_2')"
@@ -204,6 +204,7 @@ import { printerChoiceLabel } from '../../utils/printer-options'
 const { t } = useI18n()
 
 const props = defineProps({
+  webLite: { type: Boolean, default: false },
   printerUri: { type: String, default: '' },
   driverOptionsKey: { type: String, default: '' },
   driverOptions: { type: Object, default: () => ({}) },
@@ -372,7 +373,7 @@ const pageSetItems = computed(() => ([
   { label: t('ui.all_pages'), value: 'all', icon: 'i-lucide-copy' },
   { label: t('ui.odd_pages'), value: 'odd', icon: 'i-lucide-list-ordered' },
   { label: t('ui.even_pages'), value: 'even', icon: 'i-lucide-list-ordered' },
-  { label: t('ui.even_pages_reverse_order'), value: 'even-reverse', icon: 'i-lucide-arrow-down-up' }
+  ...(props.webLite ? [] : [{ label: t('ui.even_pages_reverse_order'), value: 'even-reverse', icon: 'i-lucide-arrow-down-up' }])
 ]))
 
 const numberUpItems = computed(() => ([

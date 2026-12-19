@@ -19,7 +19,8 @@
 - **部署形态**：单二进制（前端 `go:embed`）连接外部 CUPS；**单容器（AIO）Docker 镜像**（`cupsd` + `cups-web` 同容器，内置 LibreOffice + Java 21 + OFD 转换器 + Ghostscript + 打印驱动生态）
 - **仅 Web 镜像**：同一 `Dockerfile` 的 `web-runtime` 目标，保留文档转换依赖，通过 `CUPS_HOST` 或 `CUPS_SOCKET_PATH` 连接外部 CUPS；标签带 `-web` 后缀，使用 `docker-compose.web.yml`，不运行 cupsd 或安装驱动/扫描工具。
 
-> ⚠️ **历史形态提示**：仓库曾经是「cups 镜像 + cups-web 镜像」双容器（`cups/` 目录），已在合并提交里删除。现在只有根目录的一份 `Dockerfile` / `entrypoint.sh`，构建脚本在 `scripts/build/`、驱动脚本在 `scripts/driver/`。
+- **独立 CUPS 镜像**使用 `cups-runtime` 目标，通过 `docker-compose.split.yml` 与 Web 镜像搭配部署。
+- **Web Lite 预览镜像**使用 `web-lite-runtime` 目标和 `docker-compose.web.lite.yml`。浏览器转换文件，服务端接收已准备好的 PDF 并提交给 CUPS。
 
 飞牛 fnOS 原生包分 AIO 和 Web 两版，各有 amd64 / arm64。运行依赖沿用 Dockerfile 阶段，飞牛端通过应用中心启动包内程序。AIO 的驱动页支持内置驱动、PPD 上传和逐队列共享，Web 版连接外部 CUPS。见[飞牛安装与构建](docs/fnos.md)。
 
@@ -45,7 +46,8 @@
 | Vue 3.5 + Vue Router | hash 模式 |
 | Vite 7 | 构建 |
 | `@nuxt/ui` v4 + Tailwind CSS v4 | UI / 样式 |
-| `pdfjs-dist` | 预览（PDF 生成由后端 `/api/convert` 负责） |
+| `pdfjs-dist` | 展示打印预览 |
+| `docconvert` | 前端 WASM 和后端共用的 Go 文档处理库 |
 | Bun（本地）/ npm（CI + Docker） | 包管理。npm 用于覆盖 `linux/arm/v7`（Bun 不支持 32-bit ARM） |
 
 ### 外部依赖
@@ -95,13 +97,14 @@ cups-web/
 │   ├── server/static.go           # 静态资源嵌入（SPA fallback）
 │   └── store/                     # 数据层（users / prints / settings）
 ├── frontend/                      # Vue 3 前端（go:embed dist）
-├── ofd-converter/                 # Java OFD → PDF
+├── docconvert/                    # 前端 WASM 和后端共用的 Go 文档处理库
+├── ofd-converter/                 # Java OFD 兼容引擎
 ├── scripts/
 │   ├── build/install-cups.sh      # 源码编译 CUPS
 │   └── driver/                    # 驱动管理命令 + 安装脚本 + capture-debs.sh（apt 钩子）
 ├── docker-fonts/                  # 构建期字体与 gs/fontconfig 配置
 ├── entrypoint.sh                  # AIO 容器启动脚本
-├── Dockerfile                     # 共享转换依赖 + AIO / 仅 Web 两个目标
+├── Dockerfile                     # AIO、CUPS、Web 和 Web Lite
 ├── docker-compose.yml             # 单服务 AIO
 ├── docker-compose.web.yml         # 仅 Web，连接外部 CUPS
 └── Makefile                       # 构建脚本
@@ -174,7 +177,7 @@ cups-web/
 - **改走 `scanimage` 子进程,不用 hplip 的 `hp-scan`**:hp-scan 依赖容器内 HPLIP daemon,即使补启 `dbus-daemon --system --fork` 仍报 `SANE: Error during device I/O (code=9)`。Debian 标准 SANE 栈(`sane-utils` + `libsane-hpaio`)在同宿主同硬件已验证可用。
 - 与驱动任务不同,扫描**允许并发**——scanimage 无 apt/dpkg 全局锁,同一台扫描仪的独占由 SANE 后端负责。
 - 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程。
-- PDF 走 **PNG → gs 合成**:scanimage 先出临时 PNG,再 `gs -sDEVICE=pdfwrite -dSAFER -dNOPAUSE -dBATCH` 合成 PDF,最后清理临时文件。scanimage 有些后端不支持直接 `--format=pdf`,统一走这一条路径规避驱动差异。
+- PDF 由 Go 库按扫描分辨率无损嵌入临时 PNG，结束后清理 PNG。此路径同样适用于不支持直接输出 PDF 的扫描后端。
 - 内存态任务表保留 1 小时,过期只删内存条目,不动 `scan_records` 表与磁盘文件——那属于用户可见资产。
 - 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`;AIO 镜像里 `docker-compose.yml` 设为 `/scans` 并挂 `./.scans` 持久卷)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
 - 命令行注入面:device 名先经 `scanimage -L` 白名单校验,resolution 走 `strconv.Atoi` 环回,mode/format 白名单(Color/Gray/Lineart × png/jpeg/pdf),全部走变参 `exec.CommandContext` 无 shell。

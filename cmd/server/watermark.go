@@ -1,6 +1,9 @@
+//go:build !web_lite
+
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -72,7 +75,7 @@ func applyWatermarkToPDF(inputPath, watermarkText string) (string, func(), error
 	}
 	defer wmFile.Close()
 
-	wm, err := api.PDFWatermarkForReadSeeker(wmFile, 1, "scalefactor:1 rel, opacity:1", true, false, types.POINTS)
+	wm, err := api.PDFWatermarkForReadSeeker(context.Background(), wmFile, 1, "scalefactor:1 rel, opacity:1", true, false, types.POINTS)
 	if err != nil {
 		return "", nil, fmt.Errorf("create watermark config: %w", err)
 	}
@@ -88,7 +91,7 @@ func applyWatermarkToPDF(inputPath, watermarkText string) (string, func(), error
 	conf := model.NewDefaultConfiguration()
 	conf.ValidationMode = model.ValidationRelaxed
 
-	if err := api.AddWatermarksFile(inputPath, outPath, nil, wm, conf); err != nil {
+	if err := api.AddWatermarksFile(context.Background(), inputPath, outPath, nil, wm, conf); err != nil {
 		outCleanup()
 		return "", nil, fmt.Errorf("apply watermark: %w", err)
 	}

@@ -1,34 +1,57 @@
 # syntax=docker/dockerfile:1
 #
-# Dockerfile: all-in-one CUPS + Web, or Web connecting to external CUPS
+# Dockerfile: AIO, standalone CUPS, and Web connecting to external CUPS
 #
 # Default target "runtime" starts cupsd and cups-web in one container.
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
-# Both targets share the frontend, Go binary, OFD converter, conversion tools
-# and font configuration.
+# Target "cups-runtime" starts only cupsd. AIO shares its printing stack.
+# Target "web-lite-runtime" serves browser conversion assets beside a small Go binary.
 #
+ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+
 # Build stages:
 #   1. frontend-build  — Node.js: npm ci + npm run build (Vite)
 #   2. java-builder    — OpenJDK 21 + Maven: OFD converter JAR
 #   3. builder         — Go 1.26: cups-web binary with embedded frontend
 #   4. cups-builder    — Debian: compile CUPS from OpenPrinting source
-#   5. document-runtime — Debian trixie-slim: conversion tools + fonts
-#   6. web-runtime      — cups-web only (external CUPS)
-#   7. runtime          — document-runtime + CUPS ecosystem + compiled CUPS overlay
+#   5. font-runtime     — shared print fonts and Ghostscript setup
+#   6. web-runtime      — cups-web with document conversion tools
+#   7. cups-runtime     — cupsd and printing ecosystem
+#   8. runtime          — cups-runtime plus cups-web and scanning
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
 # ═══════════════════════════════════════════════════════════════
-# 使用 node:20-slim 替代 oven/bun：Bun 官方不支持 32-bit ARM（#5060 Closed as not planned），
-# 会导致 linux/arm/v7 构建直接找不到 manifest。node:20-slim 官方镜像覆盖 amd64/arm32v7/arm64v8，
-# 而 frontend/package.json 里 scripts 全是标准 Vite/Node 命令，完全不依赖 bun 专有 API，
-# 用 npm ci 替换 bun install 即可获得跨三架构的一致构建产物。
-FROM node:20-slim AS frontend-build
+# Vue I18n 和 PDF.js 的锁定版本要求 Node 22。node:22-slim 覆盖
+# linux/amd64、linux/arm64、linux/arm/v7，npm ci 使用相同的锁文件。
+FROM node:22-slim AS frontend-source
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund --prefer-offline
 COPY frontend ./
-RUN npm run build
+FROM --platform=$BUILDPLATFORM golang:1.26 AS wasm-builder
+ARG GOPROXY
+WORKDIR /src/docconvert
+COPY docconvert ./
+RUN mkdir -p /out \
+    && GOPROXY="$GOPROXY" GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o /out/docconvert.wasm ./cmd/wasm \
+    && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/
+
+FROM frontend-source AS frontend-document-assets
+COPY --from=wasm-builder /out ./public/docconvert/
+COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./public/docconvert/
+COPY docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-PDF-Workbench ./public/docconvert/
+
+FROM frontend-document-assets AS frontend-build
+ARG VITE_EXPERIMENTAL_GO_OFFICE=true
+ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
+ARG VITE_EXPERIMENTAL_GO_OFD=true
+ARG VITE_EXPERIMENTAL_GO_PDF_REPAIR=true
+RUN npm run build && node scripts/package-document-assets.js
+
+FROM frontend-document-assets AS frontend-lite-build
+ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=false
+RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 2: java-builder (OFD converter)
@@ -79,7 +102,7 @@ RUN mvn clean package -q -DskipTests
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
 # ═══════════════════════════════════════════════════════════════
-FROM golang:1.26 AS builder
+FROM golang:1.26 AS server-build-source
 WORKDIR /src
 
 # 构建期注入版本号（Issue #26）：
@@ -93,9 +116,12 @@ ARG BUILD_COMMIT=""
 
 # copy go modules and source
 COPY go.mod go.sum ./
-RUN go env -w GOPROXY=https://goproxy.cn,direct
-RUN go mod download
+COPY docconvert/go.mod docconvert/go.sum ./docconvert/
+ARG GOPROXY
+RUN go env -w GOPROXY="$GOPROXY" && go mod download
 COPY . .
+
+FROM server-build-source AS builder
 # Copy built frontend assets into expected location for go:embed
 COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 
@@ -104,6 +130,26 @@ RUN CGO_ENABLED=0 GOOS=linux \
     go build \
       -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
       -o /out/cups-web ./cmd/server
+
+FROM server-build-source AS lite-builder
+RUN CGO_ENABLED=0 GOOS=linux go build -tags web_lite -trimpath \
+    -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
+    -o /out/cups-web ./cmd/server \
+    && bytes="$(wc -c < /out/cups-web)" \
+    && echo "Web Lite executable: $bytes bytes" \
+    && test "$bytes" -le 20971520
+
+FROM debian:trixie-slim AS web-lite-runtime
+COPY --from=lite-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENV LISTEN_ADDR=:8080
+ENV DB_PATH=/data/cups-web.db
+ENV UPLOAD_DIR=/uploads
+ENV SCAN_DIR=/scans
+ENV FRONTEND_DIR=/usr/share/cups-web
+COPY --from=lite-builder /out/cups-web /cups-web
+COPY --from=frontend-lite-build /src/frontend/dist /usr/share/cups-web
+EXPOSE 8080
+ENTRYPOINT ["/cups-web"]
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 4: cups-builder (compile CUPS from OpenPrinting source)
@@ -163,22 +209,14 @@ RUN MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
       2>/dev/null || true
 
 # ═══════════════════════════════════════════════════════════════
-# Stage 5: document-runtime (shared conversion tools and fonts)
+# Stage 5: font-runtime (shared fonts and PDF print filters)
 # ═══════════════════════════════════════════════════════════════
-FROM debian:trixie-slim AS document-runtime
+FROM debian:trixie-slim AS font-runtime
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
 
-# 两种镜像共用文档转换和字体配置，避免 Office/OFD/PDF 能力分叉。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
-      # ── LibreOffice headless（Office 文档转换） ──
-      libreoffice-core \
-      libreoffice-writer \
-      libreoffice-calc \
-      libreoffice-impress \
-      # ── Java 运行时（OFD converter） ──
-      openjdk-21-jre \
       # ── Ghostscript（PDF 处理） ──
       ghostscript \
       # ── 字体：CJK 中文 ──
@@ -196,24 +234,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fontconfig \
     && fc-cache -f \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# ────────────────────────────────────────────────────────────────
-# HOME / LibreOffice user profile 目录
-# ────────────────────────────────────────────────────────────────
-# 为什么要显式声明而不是依赖容器隐式的 HOME=/root：
-#   1. LibreOffice headless 启动时必须有一个**可写的 HOME** 来落 user profile
-#      （~/.config/libreoffice/4/user），拿不到就静默退出、`--convert-to pdf`
-#      返回 0 但不产出 PDF，排查起来非常隐蔽；dconf 同理会往 ~/.cache/dconf 写。
-#   2. Docker 只在 USER 指令指向 /etc/passwd 里的用户时才隐式给出 HOME。如果部署方
-#      用 k8s `securityContext.runAsUser` 换成任意 uid（或 `docker run -u`），该 uid
-#      不在 /etc/passwd 里，HOME 会退化成 `/`，转换就开始莫名失败。写死 ENV 后
-#      至少路径是确定的，只需保证挂载/权限可写即可，故障可诊断。
-# 目录预建同理：让首次转换不必等 LibreOffice 自己去创建目录树。
-ENV HOME=/root
-ENV XDG_CACHE_HOME=/root/.cache
-ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
-RUN mkdir -p /root/.cache/dconf /root/.config/libreoffice /root/.local/share/libreoffice \
-    && chmod 700 /root/.cache/dconf
 
 # ────────────────────────────────────────────────────────────────
 # Custom fonts: docker-fonts/ 目录中的用户字体
@@ -282,7 +302,12 @@ RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | 
 # ═══════════════════════════════════════════════════════════════
 # Stage 6: web-runtime (cups-web only, connects to external CUPS)
 # ═══════════════════════════════════════════════════════════════
-FROM document-runtime AS web-runtime
+FROM font-runtime AS web-runtime
+RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
+    bash /install-document-runtime.sh
+ENV HOME=/root
+ENV XDG_CACHE_HOME=/root/.cache
+ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
 ENV LISTEN_ADDR=:8080
 ENV DB_PATH=/data/cups-web.db
 ENV UPLOAD_DIR=/uploads
@@ -296,13 +321,13 @@ EXPOSE 8080
 ENTRYPOINT ["/cups-web"]
 
 # ═══════════════════════════════════════════════════════════════
-# Stage 7: runtime (all-in-one, default build target)
+# Stage 7: cups-runtime (standalone printer service)
 # ═══════════════════════════════════════════════════════════════
-FROM document-runtime AS runtime
+FROM font-runtime AS cups-runtime
 ENV CUPSADMIN=print
 ENV CUPSPASSWORD=print
 
-# AIO 专用：CUPS 打印生态、扫描栈及驱动管理工具。
+# CUPS 打印生态及驱动管理工具。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       # ── CUPS 打印生态（cups-filters 会拉入 apt 版 cups 作为依赖） ──
       cups-filters \
@@ -327,22 +352,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       hplip \
       # HP 固件监控使用 Python 标准库解析 USB backend 的 IEEE-1284 设备 ID。
       python3 \
-      # ── SANE 扫描栈（issue #111）──
-      # hplip 自带的 hp-scan 在容器里的 dbus/HPLIP 服务依赖有已知问题（补
-      # 启 dbus-daemon 后仍报 "SANE: Error during device I/O code=9"）。
-      # 装标准 SANE 栈让 cups-web 通过 `scanimage` 子进程扫描——同宿主同
-      # 打印机 Debian 标准 SANE 栈已验证可用。
-      #
-      # - sane-utils：提供 scanimage 命令行入口，cups-web Web UI 走此路径
-      # - libsane-hpaio：HPAIO backend，HP MFP（如 LaserJet M1005）扫描依赖
-      #
-      # libsane1 由 sane-utils 依赖带入，其余 HP/其它厂商 backend 已随
-      # hplip 与 printer-driver-all 附带。
-      sane-utils \
-      libsane-hpaio \
       acl \
-      # 扫描 PNG→PDF 无损嵌入（issue #114）。仅 AIO 的扫描流程需要。
-      img2pdf \
       avahi-daemon \
       # avahi-utils（issue #107）：提供 avahi-browse / avahi-resolve，
       # 排查"发现不了网络打印机 / AirPrint 搜不到"时在容器内直接验证 mDNS。
@@ -471,17 +481,25 @@ RUN chmod +x /usr/local/bin/driver-* /usr/local/bin/restore-drivers /usr/local/b
 RUN dpkg-query -W -f '${Package}\n' 2>/dev/null | sort -u > /opt/cups-drivers/baseline-packages.txt && \
     echo "[dockerfile] baseline packages: $(wc -l < /opt/cups-drivers/baseline-packages.txt)"
 
-# ────────────────────────────────────────────────────────────────
-# Copy application binaries from build stages
-# ────────────────────────────────────────────────────────────────
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+EXPOSE 631
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["--cups-only"]
+
+# ═══════════════════════════════════════════════════════════════
+# Stage 8: runtime (all-in-one, default build target)
+# ═══════════════════════════════════════════════════════════════
+FROM cups-runtime AS runtime
+RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
+    bash /install-document-runtime.sh \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends sane-utils libsane-hpaio \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* \
+    && dpkg-query -W -f '${Package}\n' | sort -u > /opt/cups-drivers/baseline-packages.txt
+ENV HOME=/root
+ENV XDG_CACHE_HOME=/root/.cache
+ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
 COPY --from=builder /out/cups-web /cups-web
 COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
-
-# ────────────────────────────────────────────────────────────────
-# Entrypoint
-# ────────────────────────────────────────────────────────────────
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-
-EXPOSE 631 8080
-ENTRYPOINT ["/entrypoint.sh"]
+EXPOSE 8080
+CMD []

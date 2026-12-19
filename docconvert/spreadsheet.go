@@ -1,0 +1,612 @@
+// Adapted from hanxi/pdf-workbench (MIT). See LICENSE-PDF-Workbench.
+
+package docconvert
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hanxi/cups-web/docconvert/internal/legacyxls"
+	"github.com/hanxi/cups-web/docconvert/internal/legacyxls/biff"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"github.com/xuri/excelize/v2"
+)
+
+const maxCells = 150_000
+
+type cellRange struct{ left, top, right, bottom int }
+
+func readRange(value string) (cellRange, error) {
+	start, end, ok := strings.Cut(strings.ReplaceAll(value, "$", ""), ":")
+	if !ok {
+		end = start
+	}
+	x1, y1, err := excelize.CellNameToCoordinates(start)
+	if err != nil {
+		return cellRange{}, err
+	}
+	x2, y2, err := excelize.CellNameToCoordinates(end)
+	if err != nil || x1 > x2 || y1 > y2 {
+		return cellRange{}, ErrInvalidOfficeDocument
+	}
+	return cellRange{x1, y1, x2, y2}, nil
+}
+
+func printRange(book *excelize.File, sheet string, rows [][]string, metadata sheetPrintData) (cellRange, error) {
+	for _, name := range book.GetDefinedName() {
+		if !strings.EqualFold(name.Name, "_xlnm.Print_Area") {
+			continue
+		}
+		expression := strings.TrimPrefix(name.RefersTo, "=")
+		quoted := "'" + strings.ReplaceAll(sheet, "'", "''") + "'!"
+		i := strings.IndexByte(expression, '!')
+		if strings.HasPrefix(expression, quoted) {
+			i = len(quoted) - 1
+		}
+		if i < 0 {
+			continue
+		}
+		prefix, ref := expression[:i], expression[i+1:]
+		if len(prefix) >= 2 && prefix[0] == '\'' && prefix[len(prefix)-1] == '\'' {
+			prefix = prefix[1 : len(prefix)-1]
+		}
+		owner := strings.ReplaceAll(prefix, "''", "'")
+		if sheet == owner || sheet == name.Scope {
+			if strings.ContainsRune(ref, ',') {
+				return cellRange{}, ErrInvalidOfficeDocument
+			}
+			return readRange(ref)
+		}
+	}
+	result := cellRange{left: 1, top: 1, right: max(1, metadata.cols), bottom: max(1, len(rows), metadata.rows)}
+	for _, row := range rows {
+		result.right = max(result.right, len(row))
+	}
+	return result, nil
+}
+
+func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, length int64, files map[string]*zip.File, chosen, filename string, dst io.Writer, warnings map[OfficeWarning]bool, legacy *legacyxls.Workbook) error {
+	book, err := excelize.OpenReader(contextReader{ctx, io.NewSectionReader(src, 0, length)}, excelize.Options{
+		UnzipSizeLimit: maxExpanded, UnzipXMLSizeLimit: maxExpanded,
+	})
+	if err != nil {
+		return err
+	}
+	defer book.Close()
+	names := book.GetSheetList()
+	if chosen != "" {
+		if !slices.Contains(names, chosen) {
+			return ErrInvalidOfficeDocument
+		}
+		names = []string{chosen}
+	} else if legacy != nil {
+		names = legacy.Order
+	} else {
+		names = slices.DeleteFunc(names, func(sheet string) bool {
+			visible, err := book.GetSheetVisible(sheet)
+			return err == nil && !visible
+		})
+	}
+	if len(names) == 0 {
+		return ErrInvalidOfficeDocument
+	}
+	paths, err := workbookParts(ctx, files)
+	if err != nil {
+		return err
+	}
+	l, err := c.newLayout(ctx, warnings)
+	if err != nil {
+		return err
+	}
+	var legacyDigitWidth float64
+	if legacy != nil && len(legacy.ColumnWidths) > 0 {
+		legacyDigitWidth, err = l.sheetDigitWidth(legacy.NormalFontSize)
+		if err != nil {
+			return err
+		}
+	}
+	warnings[OfficeLayoutChanged] = true
+	budget := maxCells
+	chartBudget := maxCells
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		label := name
+		if legacy != nil {
+			label = legacy.SheetLabels[name]
+		}
+		if legacy != nil && legacy.ChartSheets[name] {
+			if err := l.standaloneChart(legacy.Charts[name][0]); err != nil {
+				return fmt.Errorf("chart sheet %q: %w", label, err)
+			}
+			continue
+		}
+		metadata, err := readSheetPrintData(ctx, files[paths[name]])
+		if err != nil {
+			return fmt.Errorf("worksheet %q: %w", label, err)
+		}
+		if legacy == nil && metadata.drawingID != "" {
+			metadata.charts, err = readSheetDrawings(ctx, files, book, name, paths[name], metadata.drawingID, metadata.chartSheet, &chartBudget)
+			if err != nil {
+				return fmt.Errorf("worksheet %q: %w", name, err)
+			}
+		}
+		if metadata.chartSheet {
+			switch len(metadata.charts) {
+			case 0:
+				continue
+			case 1:
+				if err := l.standaloneChartWithMargins(metadata.charts[0], metadata.chartMargins); err != nil {
+					return fmt.Errorf("chart sheet %q: %w", name, err)
+				}
+			default:
+				return fmt.Errorf("%w: multiple drawings on chart sheet %q", sheetplot.ErrUnsupported, name)
+			}
+			continue
+		}
+		if legacy != nil {
+			metadata.charts = legacy.Charts[name]
+			metadata.pictures = legacy.Pictures[name]
+			metadata.shapes = legacy.Shapes[name]
+			metadata.printGridlines = legacy.PrintGrids[name]
+			metadata.printScale = legacy.PrintScales[name]
+			metadata.legacyBandFontSize = legacy.BandFontSize
+			metadata.cellFormats = legacy.CellFormats[name]
+			metadata.rowBreaks = legacy.RowBreaks[name]
+			metadata.columnBreaks = legacy.ColumnBreaks[name]
+			metadata.columnMetrics = sheetColumnMetrics{legacy: legacy.ColumnWidths[name], digitWidth: legacyDigitWidth}
+		}
+		if metadata.cols == 0 && metadata.rows == 0 && len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes) == 0 {
+			continue
+		}
+		if err := l.sheet(book, name, label, filename, metadata, &budget); err != nil {
+			return fmt.Errorf("worksheet %q: %w", label, err)
+		}
+	}
+	return l.write(dst)
+}
+
+func (l *layout) sheet(book *excelize.File, name, label, filename string, metadata sheetPrintData, budget *int) error {
+	iter, err := book.Rows(name)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	var rows [][]string
+	for iter.Next() {
+		if err := l.ctx.Err(); err != nil {
+			return err
+		}
+		columns, err := iter.Columns()
+		if err != nil {
+			return err
+		}
+		rows = append(rows, columns)
+		if len(rows) > maxCells {
+			return ErrOfficeTooLarge
+		}
+	}
+	if err := iter.Error(); err != nil {
+		return err
+	}
+	hasOtherDrawings := len(metadata.pictures)+len(metadata.shapes) != 0
+	drawings := make([]worksheetDrawing, 0, len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes))
+	for i := range metadata.charts {
+		chart := &metadata.charts[i]
+		order := i
+		if hasOtherDrawings {
+			order = chart.DrawOrder
+		}
+		drawings = append(drawings, worksheetDrawing{anchor: chart.Anchor, chart: chart, order: order})
+	}
+	for i := range metadata.pictures {
+		picture := &metadata.pictures[i]
+		drawings = append(drawings, worksheetDrawing{anchor: &picture.Anchor, picture: picture, order: picture.DrawOrder})
+	}
+	for i := range metadata.shapes {
+		shape := &metadata.shapes[i]
+		drawings = append(drawings, worksheetDrawing{anchor: &shape.Anchor, shape: shape, order: shape.DrawOrder})
+	}
+	for _, drawing := range drawings {
+		cells := drawingCells(drawing.anchor)
+		metadata.cols, metadata.rows = max(metadata.cols, cells.right), max(metadata.rows, cells.bottom)
+	}
+	area, err := printRange(book, name, rows, metadata)
+	if err != nil {
+		return err
+	}
+	titleRows, titleCols, err := sheetPrintTitles(book, name)
+	if err != nil {
+		return err
+	}
+	if titleRows.first > 0 && titleRows.first < area.top && area.top <= titleRows.last {
+		area.top = titleRows.first
+	}
+	print, err := book.GetPageLayout(name)
+	if err != nil {
+		return err
+	}
+	l.width, l.height, err = spreadsheetPaper(print.Size)
+	if err != nil {
+		return err
+	}
+	if print.Orientation != nil && *print.Orientation == "landscape" {
+		l.width, l.height = l.height, l.width
+	}
+	margins, err := book.GetPageMargins(name)
+	if err != nil {
+		return err
+	}
+	l.left, l.right, l.top, l.bottom = *margins.Left*72, *margins.Right*72, *margins.Top*72, *margins.Bottom*72
+	if l.left+l.right >= l.width || l.top+l.bottom >= l.height {
+		return ErrInvalidOfficeDocument
+	}
+	centerHorizontally := margins.Horizontally != nil && *margins.Horizontally
+	panes, scale, err := l.sheetPanes(book, name, metadata, area, titleCols, centerHorizontally, budget)
+	if err != nil || len(panes) == 0 {
+		return err
+	}
+	sheet := sheetPagination{l: l, book: book, name: name, label: label, filename: filename, metadata: metadata, rows: rows, panes: panes, scale: scale, drawings: drawings}
+	sheet.clipDrawingColumns = metadata.printScale > 0 && titleCols.first == 0
+	sheet.centerVertically = margins.Vertically != nil && *margins.Vertically
+	sheet.furniture, err = book.GetHeaderFooter(name)
+	if err != nil {
+		return err
+	}
+	sheet.headerOffset, sheet.footerOffset = *margins.Header*72, *margins.Footer*72
+	if err := sheet.reserveFurniture(); err != nil {
+		return err
+	}
+	sheet.firstPageNumber = 1
+	if print.FirstPageNumber != nil && *print.FirstPageNumber > 0 {
+		sheet.firstPageNumber = int(*print.FirstPageNumber)
+	}
+	sheet.size = 10 * scale
+	sheet.lineHeight = sheet.size * 1.35
+	pages, err := sheet.plan(area, titleRows, budget)
+	if err != nil {
+		return err
+	}
+	return sheet.draw(pages, print.PageOrder != nil && *print.PageOrder == "overThenDown")
+}
+
+func (l *layout) sheetDigitWidth(size float64) (float64, error) {
+	if err := l.setFont(size); err != nil {
+		return 0, err
+	}
+	var widest float64
+	for digit := '0'; digit <= '9'; digit++ {
+		if ok, _ := l.pdf.IsCurrFontContainGlyph(digit); !ok {
+			return 0, fmt.Errorf("%w: Office fallback font cannot measure decimal digits", ErrInvalidOfficeDocument)
+		}
+		width, err := l.pdf.MeasureTextWidth(string(digit))
+		if err != nil {
+			return 0, err
+		}
+		widest = max(widest, width)
+	}
+	return widest, nil
+}
+
+type sheetColumnMetrics struct {
+	legacy     legacyxls.ColumnWidths
+	digitWidth float64
+}
+
+func (m sheetColumnMetrics) points(book *excelize.File, sheet string, column int) (float64, error) {
+	name, err := excelize.ColumnNumberToName(column)
+	if err != nil {
+		return 0, err
+	}
+	visible, err := book.GetColVisible(sheet, name)
+	if err != nil || !visible {
+		return 0, err
+	}
+	if width, ok := m.legacy.Explicit[column]; ok {
+		return float64(width) * m.digitWidth / 256, nil
+	}
+	if m.legacy.Default != nil {
+		width := float64(*m.legacy.Default) * m.digitWidth / 256
+		if m.legacy.DefaultNeedsPadding {
+			width += 5 * 72.0 / 96 // Five pixels of cell padding and borders at 96 DPI.
+		}
+		return width, nil
+	}
+	width, err := book.GetColWidth(sheet, name)
+	if err != nil {
+		return 0, err
+	}
+	return max(20, width*5.25+4), nil
+}
+
+func spreadsheetPaper(code *int) (width, height float64, err error) {
+	if code == nil {
+		return pageWidth, pageHeight, nil
+	}
+	const mm = 72.0 / 25.4
+	switch *code {
+	case 0, 9, 10: // Default, A4, A4 Small.
+		return pageWidth, pageHeight, nil
+	case 1, 2: // Letter, Letter Small.
+		return 612, 792, nil
+	case 3, 17: // Tabloid, 11 × 17 in.
+		return 792, 1224, nil
+	case 4: // Ledger.
+		return 1224, 792, nil
+	case 5: // Legal.
+		return 612, 1008, nil
+	case 6: // Statement.
+		return 396, 612, nil
+	case 7: // Executive.
+		return 522, 756, nil
+	case 8: // A3.
+		return 297 * mm, 420 * mm, nil
+	case 11: // A5.
+		return 148 * mm, 210 * mm, nil
+	case 12: // JIS B4.
+		return 257 * mm, 364 * mm, nil
+	case 13: // JIS B5.
+		return 182 * mm, 257 * mm, nil
+	default:
+		return 0, 0, fmt.Errorf("unsupported worksheet paper size %d", *code)
+	}
+}
+
+type worksheetDrawing struct {
+	anchor  *sheetplot.ChartAnchor
+	chart   *sheetplot.Chart
+	picture *legacyxls.Picture
+	shape   *legacyxls.Shape
+	order   int
+}
+
+func sheetDrawings(embedded []worksheetDrawing, area cellRange, gap sheetBand, clipColumns bool) (map[int][]worksheetDrawing, error) {
+	drawings := make(map[int][]worksheetDrawing)
+	for _, drawing := range embedded {
+		cells := drawingCells(drawing.anchor)
+		if cells.right < area.left || cells.bottom < area.top || cells.left > area.right || cells.top > area.bottom {
+			continue
+		}
+		if gap.first > 0 && cells.left >= gap.first && cells.right <= gap.last {
+			continue
+		}
+		if !clipColumns && (cells.left < area.left || cells.right > area.right) || cells.top < area.top || cells.bottom > area.bottom ||
+			gap.first > 0 && cells.left <= gap.last && cells.right >= gap.first {
+			if drawing.chart != nil {
+				return nil, fmt.Errorf("%w: print area or titles cut across an embedded chart", sheetplot.ErrUnsupported)
+			}
+			if drawing.shape != nil {
+				return nil, fmt.Errorf("%w: print area or titles cut across an embedded shape", legacyxls.ErrUnsupportedLayout)
+			}
+			return nil, fmt.Errorf("%w: print area or titles cut across an embedded picture", ErrUnsupportedOffice)
+		}
+		drawings[cells.top] = append(drawings[cells.top], drawing)
+	}
+	return drawings, nil
+}
+
+func sheetMerges(book *excelize.File, name string, area cellRange, strictRows, strictColumns bool, gap sheetBand) (map[int]map[int]cellRange, error) {
+	merges, err := book.GetMergeCells(name, true)
+	if err != nil {
+		return nil, err
+	}
+	rows := make(map[int]map[int]cellRange)
+	for _, item := range merges {
+		r, err := readRange(item.GetStartAxis() + ":" + item.GetEndAxis())
+		if err != nil {
+			return nil, err
+		}
+		if r.bottom < area.top || r.right < area.left || r.top > area.bottom || r.left > area.right {
+			continue
+		}
+		if gap.first > 0 && r.left >= gap.first && r.right <= gap.last {
+			continue
+		}
+		if strictRows && (r.top < area.top || r.bottom > area.bottom) ||
+			strictColumns && (r.left < area.left || r.right > area.right) || gap.first > 0 && r.left <= gap.last && r.right >= gap.first {
+			return nil, fmt.Errorf("%w: print boundaries cut across a merged cell", ErrInvalidOfficeDocument)
+		}
+		r = cellRange{max(r.left, area.left), max(r.top, area.top), min(r.right, area.right), min(r.bottom, area.bottom)}
+		for y := r.top; y <= r.bottom; y++ {
+			if rows[y] == nil {
+				rows[y] = make(map[int]cellRange)
+			}
+			for x := r.left; x <= r.right; x++ {
+				if _, duplicate := rows[y][x]; duplicate {
+					return nil, ErrInvalidOfficeDocument
+				}
+				rows[y][x] = r
+			}
+		}
+	}
+	return rows, nil
+}
+
+type sheetPrintData struct {
+	cols, rows         int
+	hiddenRows         map[int]bool
+	missing            map[int]bool
+	rowBreaks          []legacyxls.PageBreak
+	columnBreaks       []legacyxls.PageBreak
+	columnMetrics      sheetColumnMetrics
+	charts             []sheetplot.Chart
+	pictures           []legacyxls.Picture
+	shapes             []legacyxls.Shape
+	printGridlines     bool
+	printScale         int
+	legacyBandFontSize float64
+	cellFormats        map[int]biff.CellFormat
+	drawingID          string
+	chartSheet         bool
+	chartMargins       *sheetChartMargins
+}
+
+func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]string, error) {
+	const part = "xl/workbook.xml"
+	data, err := readFile(ctx, files[part], maxText)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := packageRelationships(ctx, files, part)
+	if err != nil {
+		return nil, err
+	}
+	var workbook struct {
+		Sheets []struct {
+			Name  string     `xml:"name,attr"`
+			Attrs []xml.Attr `xml:",any,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	if err := xml.Unmarshal(data, &workbook); err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(workbook.Sheets))
+	for _, sheet := range workbook.Sheets {
+		result[sheet.Name] = targets[relatedID(sheet.Attrs)].path
+	}
+	return result, nil
+}
+
+func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, error) {
+	data := sheetPrintData{missing: make(map[int]bool), hiddenRows: make(map[int]bool), printGridlines: true}
+	if file == nil {
+		return data, ErrInvalidOfficeDocument
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return data, err
+	}
+	defer reader.Close()
+	decoder := xml.NewDecoder(contextReader{ctx, reader})
+	var cells int
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return data, nil
+		}
+		if err != nil {
+			return data, err
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch start.Name.Local {
+		case "chartsheet":
+			data.chartSheet = true
+		case "drawing":
+			data.drawingID = relatedID(start.Attr)
+			if data.drawingID == "" {
+				return data, fmt.Errorf("%w: missing worksheet drawing relationship", ErrInvalidOfficeDocument)
+			}
+		case "pageMargins":
+			if data.chartSheet {
+				var margins sheetChartMargins
+				if err := decoder.DecodeElement(&margins, &start); err != nil {
+					return data, err
+				}
+				data.chartMargins = &margins
+			}
+		case "printOptions":
+			for _, option := range start.Attr {
+				if option.Name.Local == "gridLines" {
+					data.printGridlines = option.Value == "true" || option.Value == "1"
+				}
+			}
+		case "row":
+			var row int
+			var hidden bool
+			for _, attr := range start.Attr {
+				switch attr.Name.Local {
+				case "r":
+					row, _ = strconv.Atoi(attr.Value)
+				case "hidden":
+					hidden = attr.Value == "true" || attr.Value == "1"
+				}
+			}
+			if hidden && row > 0 && row <= excelize.TotalRows {
+				data.hiddenRows[row] = true
+			}
+		case "c":
+			cells++
+			if cells > maxCells {
+				return data, ErrOfficeTooLarge
+			}
+			var cell struct {
+				Address string    `xml:"r,attr"`
+				Type    string    `xml:"t,attr"`
+				Value   *string   `xml:"v"`
+				Formula *struct{} `xml:"f"`
+				Inline  *struct{} `xml:"is"`
+			}
+			if err := decoder.DecodeElement(&cell, &start); err != nil {
+				return data, err
+			}
+			if cell.Address == "" || (cell.Value == nil && cell.Formula == nil && cell.Inline == nil) {
+				continue
+			}
+			col, row, err := excelize.CellNameToCoordinates(cell.Address)
+			if err != nil {
+				return data, err
+			}
+			data.cols, data.rows = max(data.cols, col), max(data.rows, row)
+			if cell.Formula != nil && (cell.Value == nil || (*cell.Value == "" && cell.Type != "str")) {
+				data.missing[col+excelize.MaxColumns*(row-1)] = true
+			}
+		case "rowBreaks":
+			var breaks struct {
+				Rows []struct {
+					After  int  `xml:"id,attr"`
+					Min    int  `xml:"min,attr"`
+					Max    *int `xml:"max,attr"`
+					Manual bool `xml:"man,attr"`
+				} `xml:"brk"`
+			}
+			if err := decoder.DecodeElement(&breaks, &start); err != nil {
+				return data, err
+			}
+			for _, marker := range breaks.Rows {
+				if marker.Manual {
+					last := excelize.MaxColumns - 1
+					if marker.Max != nil {
+						last = *marker.Max
+					}
+					if marker.After < 0 || marker.After >= excelize.TotalRows ||
+						marker.Min < 0 || last < marker.Min || last >= excelize.MaxColumns {
+						return data, fmt.Errorf("%w: invalid row break", ErrInvalidOfficeDocument)
+					}
+					data.rowBreaks = append(data.rowBreaks, legacyxls.PageBreak{After: marker.After, Min: marker.Min, Max: last})
+				}
+			}
+		case "colBreaks":
+			var breaks struct {
+				Columns []struct {
+					After  int  `xml:"id,attr"`
+					Min    int  `xml:"min,attr"`
+					Max    int  `xml:"max,attr"`
+					Manual bool `xml:"man,attr"`
+				} `xml:"brk"`
+			}
+			if err := decoder.DecodeElement(&breaks, &start); err != nil {
+				return data, err
+			}
+			for _, marker := range breaks.Columns {
+				if marker.Manual {
+					if marker.After < 0 || marker.After >= excelize.MaxColumns ||
+						marker.Min < 0 || marker.Max < marker.Min || marker.Max >= excelize.TotalRows {
+						return data, fmt.Errorf("%w: invalid column break", ErrInvalidOfficeDocument)
+					}
+					data.columnBreaks = append(data.columnBreaks, legacyxls.PageBreak{After: marker.After, Min: marker.Min, Max: marker.Max})
+				}
+			}
+		}
+	}
+}

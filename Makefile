@@ -14,13 +14,13 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web
+.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm
 all: frontend build
 
-frontend:
+frontend: docconvert-wasm
 	@echo "Building frontend (expects Bun)..."
 	cd $(FRONTEND_DIR) && bun install || true
-	cd $(FRONTEND_DIR) && bunx vite build || bun run build
+	cd $(FRONTEND_DIR) && (bunx vite build || bun run build) && bun scripts/package-document-assets.js
 
 build:
 	@echo "Building Go binary (version=$(VERSION))..."
@@ -35,3 +35,16 @@ docker-build:
 docker-build-web:
 	docker build --target web-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web .
 
+
+docker-build-cups:
+	docker build --target cups-runtime -t cups-web:cups .
+
+docconvert-wasm:
+	mkdir -p frontend/public/docconvert
+	cd docconvert && GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o ../frontend/public/docconvert/docconvert.wasm ./cmd/wasm
+	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" frontend/public/docconvert/
+	cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt frontend/public/docconvert/
+	cp docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-PDF-Workbench frontend/public/docconvert/
+
+docker-build-web-lite:
+	docker build --target web-lite-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web-lite .

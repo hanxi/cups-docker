@@ -222,7 +222,7 @@ func countPages(ctx context.Context, path string, name string) (int, bool, error
 		pages, err := estimateTextPages(path)
 		return pages, true, err
 	case fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(ctx, path)
+		outPath, cleanup, err := convertOfficeToPDF(ctx, path, name)
 		if err != nil {
 			return 0, false, err
 		}

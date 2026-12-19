@@ -7,5 +7,6 @@ ofd-converter/target/
 bin/
 frontend/node_modules/
 frontend/dist/
+frontend/public/docconvert/
 
 tmp/

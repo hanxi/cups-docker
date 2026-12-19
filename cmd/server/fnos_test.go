@@ -25,8 +25,12 @@ func TestFnOSDeploymentFeatures(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}, tc.feature)
 			handler(recorder, httptest.NewRequest("GET", "/", nil))
-			if recorder.Code != tc.want {
-				t.Fatalf("status = %d, want %d", recorder.Code, tc.want)
+			want := tc.want
+			if webLite {
+				want = http.StatusNotImplemented
+			}
+			if recorder.Code != want {
+				t.Fatalf("status = %d, want %d", recorder.Code, want)
 			}
 		})
 	}

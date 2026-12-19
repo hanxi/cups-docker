@@ -55,23 +55,35 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gsBin, err := exec.LookPath("gs")
-	if err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "ghostscript not found, cannot render PDF to images")
-		return
-	}
-
 	ctx, cancel := convertTimeoutContext(r.Context())
 	defer cancel()
 
-	// 页数不可信（estimated）时不拦截越界，交给 gs 渲染结果判断。
-	pages, estimated, _ := countPDFPagesWithFallback(ctx, inPath)
-	if !estimated && page > pages {
-		writeJSONError(w, http.StatusBadRequest, "页码超出范围")
-		return
+	var png []byte
+	var pages int
+	estimated := false
+	renderer := os.Getenv("PDF_PREVIEW_RENDERER")
+	if goOnlyDocumentEngine() {
+		renderer = "go"
 	}
-
-	png, err := renderPDFPagePNG(ctx, gsBin, inPath, page)
+	if renderer != "ghostscript" {
+		png, pages, err = renderPDFPageWithGo(ctx, inPath, page)
+		if err != nil && pages > 0 && page > pages {
+			writeJSONError(w, http.StatusBadRequest, "页码超出范围")
+			return
+		}
+	}
+	if renderer == "ghostscript" || (err != nil && renderer != "go" && ctx.Err() == nil) {
+		if gs, lookupErr := exec.LookPath("gs"); lookupErr == nil {
+			pages, estimated, _ = countPDFPagesWithFallback(ctx, inPath)
+			if !estimated && page > pages {
+				writeJSONError(w, http.StatusBadRequest, "页码超出范围")
+				return
+			}
+			png, err = renderPDFPagePNG(ctx, gs, inPath, page)
+		} else if renderer == "ghostscript" {
+			err = lookupErr
+		}
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, "预览渲染失败")
 		return

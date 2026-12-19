@@ -138,6 +138,7 @@ func photoPDFText(t *testing.T, path string) ([]rscpdf.Text, string) {
 }
 
 func TestPhotoDatePDFLayout(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	var jpegBytes bytes.Buffer
 	if err := jpeg.Encode(&jpegBytes, image.NewRGBA(image.Rect(0, 0, 120, 60)), nil); err != nil {
 		t.Fatal(err)
@@ -184,6 +185,7 @@ func TestPhotoDatePDFLayout(t *testing.T) {
 }
 
 func TestPhotoDateConversionMultipart(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	testStore, _ := scheduledTestStore(t)
 	previous := appStore
 	appStore = testStore
@@ -300,6 +302,7 @@ func TestPhotoDatePersistence(t *testing.T) {
 
 // Exercise submitted PDF bytes and persisted flags through all three print paths.
 func TestPhotoDatePrintingPipelines(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir

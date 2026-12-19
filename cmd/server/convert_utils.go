@@ -97,8 +97,38 @@ func validateConvertedPDF(path string) error {
 }
 
 // convertOfficeToPDF 将 Office 文档（.doc/.docx/.xls/.xlsx/.ppt/.pptx）转成 PDF。
-func convertOfficeToPDF(ctx context.Context, inputPath string) (string, func(), error) {
-	return runLibreOfficeConvert(ctx, inputPath, "pdf", "")
+func convertOfficeToPDF(ctx context.Context, inputPath, filename string) (string, func(), error) {
+	ext := strings.ToLower(filepath.Ext(inputPath))
+	modern := ext == ".docx" || ext == ".xlsx" || ext == ".pptx"
+	legacy := ext == ".doc" || ext == ".xls" || ext == ".ppt"
+	legacyEngine := os.Getenv("LEGACY_OFFICE_CONVERTER")
+	strict := goOnlyDocumentEngine()
+	if !(strict || modern && os.Getenv("OFFICE_CONVERTER") == "go" ||
+		legacy && (legacyEngine == "go" || legacyEngine == "go-only")) {
+		return runLibreOfficeConvert(ctx, inputPath, "pdf", "")
+	}
+	dir, err := os.MkdirTemp("", "convert-office-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	target := filepath.Join(dir, "output.pdf")
+	if err := convertOfficeWithGo(ctx, inputPath, target, ext, filename); err != nil {
+		cleanup()
+		if !strict && legacy && legacyEngine == "go" && ctx.Err() == nil {
+			path, fallbackCleanup, fallbackErr := runLibreOfficeConvert(ctx, inputPath, "pdf", "")
+			if fallbackErr != nil {
+				return "", nil, fmt.Errorf("Go Office conversion failed: %w; LibreOffice fallback failed: %w", err, fallbackErr)
+			}
+			return path, fallbackCleanup, nil
+		}
+		return "", nil, err
+	}
+	if err := validateConvertedPDF(target); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return target, cleanup, nil
 }
 
 // convertPDFViaLibreOffice 通过 LibreOffice 重新导出 PDF，用作 Ghostscript 不可用时的兜底。
@@ -117,6 +147,13 @@ func convertOFDToPDF(ctx context.Context, inputPath string) (string, func(), err
 	cleanup := func() { _ = os.RemoveAll(tmpDir) }
 
 	outPath := filepath.Join(tmpDir, "output.pdf")
+	if goOnlyDocumentEngine() || os.Getenv("OFD_CONVERTER") == "go" {
+		if err := convertOFDWithGo(ctx, inputPath, outPath); err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("OFD to PDF conversion failed: %w", err)
+		}
+		return outPath, cleanup, nil
+	}
 
 	jarPath := os.Getenv("OFD_CONVERTER_JAR")
 	if jarPath == "" {

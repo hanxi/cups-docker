@@ -19,7 +19,8 @@ This guide covers the project architecture, API, development workflow, and exten
 - **Deployment**: A single binary embeds the frontend via `go:embed` and connects to external CUPS. The **all-in-one (AIO) Docker image** runs `cupsd` and `cups-web` together with LibreOffice, Java 21, the OFD converter, Ghostscript, and printing drivers.
 - **Web-only image**: The `web-runtime` target in the same `Dockerfile` retains document conversion dependencies and connects to external CUPS via `CUPS_HOST` or `CUPS_SOCKET_PATH`. These tags end in `-web` and use `docker-compose.web.yml`. This target ships without cupsd, printer drivers, or scanning utilities.
 
-> ⚠️ The repository previously used separate CUPS and cups-web containers in the `cups/` directory. The unified deployment uses the root `Dockerfile` and `entrypoint.sh`, build scripts in `scripts/build/`, and driver scripts in `scripts/driver/`.
+- The **standalone CUPS image** uses the `cups-runtime` target and pairs with the Web image in `docker-compose.split.yml`.
+- The **Web Lite preview image** uses the `web-lite-runtime` target and `docker-compose.web.lite.yml`. The browser converts documents, and the server submits prepared PDFs to CUPS.
 
 The native fnOS AIO and Web packages are available for amd64 and arm64. Build inputs reuse the Dockerfile runtime stages, and App Center launches the bundled programs on the NAS. AIO supports bundled drivers, PPD uploads, and per-queue sharing. Web connects to an external CUPS server. See the [fnOS deployment and build guide](docs/en/fnos.md).
 
@@ -45,7 +46,8 @@ The native fnOS AIO and Web packages are available for amd64 and arm64. Build in
 | Vue 3.5 + Vue Router | Hash-based routing |
 | Vite 7 | Build |
 | `@nuxt/ui` v4 + Tailwind CSS v4 | UI and styles |
-| `pdfjs-dist` | PDF preview. The backend `/api/convert` endpoint generates PDFs. |
+| `pdfjs-dist` | Displays the print preview |
+| `docconvert` | Go document processing shared by browser WASM and the backend |
 | Bun (local) / npm (CI and Docker) | Package management. npm covers `linux/arm/v7` because Bun lacks 32-bit ARM support. |
 
 ### External dependencies
@@ -95,13 +97,14 @@ cups-web/
 │   ├── server/static.go           # Embedded assets and SPA fallback
 │   └── store/                     # Data layer (users, prints, and settings)
 ├── frontend/                      # Vue 3 frontend (go:embed dist)
-├── ofd-converter/                 # Java OFD to PDF converter
+├── docconvert/                    # Go document processing shared by browser WASM and the backend
+├── ofd-converter/                 # Java OFD compatibility engine
 ├── scripts/
 │   ├── build/install-cups.sh       # Build CUPS from source
 │   └── driver/                    # Driver commands, installers, and capture-debs.sh apt hook
 ├── docker-fonts/                  # Build-time fonts and Ghostscript/fontconfig configuration
 ├── entrypoint.sh                  # AIO container startup
-├── Dockerfile                     # Shared converter dependencies and AIO/Web-only targets
+├── Dockerfile                     # AIO, CUPS, Web, and Web Lite
 ├── docker-compose.yml             # Single AIO service
 ├── docker-compose.web.yml         # Web-only service with external CUPS
 └── Makefile                       # Build targets
@@ -174,7 +177,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 - Use the `scanimage` subprocess. HPLIP's `hp-scan` depends on the container's HPLIP daemon and returned `SANE: Error during device I/O (code=9)` even with `dbus-daemon --system --fork`. The standard Debian SANE stack (`sane-utils` + `libsane-hpaio`) worked on the same host and hardware.
 - Scans can run concurrently. `scanimage` has no global apt/dpkg lock. The SANE backend manages exclusive access to each scanner.
 - The hard timeout is five minutes (`scanJobTimeout`). Derive the context from `context.Background()` so the HTTP server's `WriteTimeout=120s` cannot terminate the subprocess.
-- For PDF output, first write a temporary PNG with `scanimage`, then convert it using `gs -sDEVICE=pdfwrite -dSAFER -dNOPAUSE -dBATCH` and clean up the PNG. This path works with backends that lack `--format=pdf`.
+- For PDF output, the Go library embeds the temporary PNG losslessly at the scan resolution and cleans up the PNG. This works with backends that lack direct PDF output.
 - The in-memory job table retains entries for an hour. Expiry removes the memory entry only. User-visible data lives in `scan_records` and the stored file.
 - `SCAN_DIR` controls storage and defaults to `scans/`. The AIO Compose file maps `./.scans` to `/scans`. Downloads and deletions use `os.OpenInRoot(scanDir, ...)` to guard against path traversal.
 - Validate device names against `scanimage -L`, round-trip resolution via `strconv.Atoi`, and allowlist mode and format (Color/Gray/Lineart and png/jpeg/pdf). Pass separate arguments to `exec.CommandContext` without invoking a shell.

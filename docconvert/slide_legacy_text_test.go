@@ -1,0 +1,275 @@
+package docconvert
+
+import (
+	"bytes"
+	"errors"
+	"image/png"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/F31/go-pdf"
+	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
+	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+func TestLegacySlideTextBoxGrowthKeepsSearchableText(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	box := legacyppt.Element{
+		Kind: legacyppt.Rectangle, Width: 130, Height: 25,
+		Transform: slidegeom.Translate(30, 20),
+		Style:     legacyppt.ShapeStyle{Stroked: true, StrokeWidth: 1},
+		Text:      "First line\nSearchable last line",
+		TextBox: &legacyppt.TextBox{
+			Left: 6, Top: 4, Right: 6, Bottom: 4,
+			Paragraphs: []legacyppt.TextParagraph{
+				{Text: "First line", FontSize: 18, Alignment: 1, Before: 20, After: 25},
+				{Text: "Searchable last line", FontSize: 12, Alignment: 2},
+			},
+		},
+	}
+	lines, height, err := l.measureLegacySlideText(box, 1)
+	if err != nil || len(lines) != 2 || height <= box.Height {
+		t.Fatalf("measured lines = %+v, height = %f, err = %v", lines, height, err)
+	}
+	if lines[0].y != box.TextBox.Top || lines[0].x <= box.TextBox.Left || lines[1].x <= box.TextBox.Left || lines[1].y <= lines[0].y+lines[0].height {
+		t.Fatalf("expected alignment and paragraph spacing, got %+v", lines)
+	}
+	if err := l.drawLegacySlideElement(box, nil); !errors.Is(err, legacyppt.ErrUnsupportedLayout) {
+		t.Fatalf("drawing fixed box: %v", err)
+	}
+	box.TextBox.Grow = true
+	if err := l.drawLegacySlideElement(box, nil); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil || !strings.Contains(text.Text, "Searchable last line") {
+		t.Fatalf("page text = %+v, err = %v", text, err)
+	}
+}
+
+func TestLegacySlideBulletUsesHangingIndent(t *testing.T) {
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	text := "Words wrap after the marker and maintain the left margin."
+	box := legacyppt.Element{
+		Width: 100, Height: 90, Text: text,
+		TextBox: &legacyppt.TextBox{
+			Left: 5,
+			Paragraphs: []legacyppt.TextParagraph{
+				{Text: text, Bullet: '•', BulletSize: 75, LeftMargin: 20, FirstMargin: 3, FontSize: 12},
+			},
+		},
+	}
+	lines, _, err := l.measureLegacySlideText(box, 1)
+	if err != nil || len(lines) < 3 {
+		t.Fatalf("lines = %+v, err = %v", lines, err)
+	}
+	if lines[0].text != "•" || lines[0].x != 8 || lines[0].size != 9 || lines[0].y != lines[1].y {
+		t.Errorf("bullet = %+v, first line = %+v", lines[0], lines[1])
+	}
+	for _, line := range lines[1:] {
+		if line.x != 25 {
+			t.Errorf("line ignores text margin: %+v", line)
+		}
+	}
+}
+
+func TestLegacySlideMixedSizeAndColorRemainSearchable(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const text = "small BIG tail stays searchable"
+	box := legacyppt.Element{
+		Width: 110, Height: 90, Text: text, Transform: slidegeom.Translate(40, 40),
+		TextBox: &legacyppt.TextBox{Paragraphs: []legacyppt.TextParagraph{
+			{Text: text, FontSize: 12, Runs: []legacyppt.TextRun{
+				{End: len("small "), Size: 12, Color: legacyppt.TextColor{RGB: 0xff0000, Set: true}},
+				{End: len("small BIG"), Size: 30, Color: legacyppt.TextColor{RGB: 0x0000ff, Set: true}},
+				{End: len(text), Size: 12},
+			}},
+		}},
+	}
+	lines, height, err := l.measureLegacySlideText(box, 1)
+	if err != nil || len(lines) != 4 || height <= 30 {
+		t.Fatalf("planned lines = %+v, height = %f, err = %v", lines, height, err)
+	}
+	if lines[0].size != 12 || lines[1].size != 30 || lines[0].y != lines[1].y || !lines[1].useBaseline || lines[3].y <= lines[1].y {
+		t.Fatalf("mixed runs did not use the line's shared baseline and height: %+v", lines)
+	}
+	if err := l.drawLegacySlideElement(box, nil); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := page.Text(ctx)
+	if err != nil || strings.Join(strings.Fields(content.Text), " ") != text {
+		t.Fatalf("searchable slide text = %+v, err = %v", content, err)
+	}
+	var raster bytes.Buffer
+	if _, err := RenderPDFPagePNG(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()), &raster, 1, 72); err != nil {
+		t.Fatal(err)
+	}
+	image, err := png.Decode(&raster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var red, blue bool
+	for y := 40; y < 80; y++ {
+		for x := 40; x < 150; x++ {
+			r, g, b, _ := image.At(x, y).RGBA()
+			blue = blue || b > 0xf000 && r < 0x1000 && g < 0x1000
+			red = red || r > 0xf000 && b < 0x1000 && g < 0x1000
+		}
+	}
+	if !blue || !red {
+		t.Fatalf("rendered text colors: blue = %v, red = %v", blue, red)
+	}
+}
+
+func TestLegacySlideJustifiesWrappedAndManualLines(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const text = "First short line\nSeveral words fit on a line, more words then wrap again. Final."
+	box := legacyppt.Element{
+		Width: 120, Height: 140, Text: text, Transform: slidegeom.Translate(30, 30),
+		TextBox: &legacyppt.TextBox{Left: 5, Right: 5, Paragraphs: []legacyppt.TextParagraph{
+			{Text: text, FontSize: 12, Alignment: legacyppt.AlignJustify},
+		}},
+	}
+	parts, _, err := l.measureLegacySlideText(box, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var edges []float64
+	for i, part := range parts {
+		if i+1 < len(parts) && part.y == parts[i+1].y {
+			continue
+		}
+		if err := l.setFont(part.size); err != nil {
+			t.Fatal(err)
+		}
+		width, err := l.pdf.MeasureTextWidth(part.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edges = append(edges, part.x+width)
+	}
+	if len(edges) < 3 || math.Abs(edges[0]-115) > .01 || math.Abs(edges[1]-115) > .01 || edges[len(edges)-1] >= 110 {
+		t.Fatalf("manual and automatic lines should meet the right margin; last line should end naturally: %v", edges)
+	}
+	if err := l.drawLegacySlideElement(box, nil); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := page.Text(ctx)
+	if err != nil || strings.Join(strings.Fields(content.Text), " ") != strings.ReplaceAll(text, "\n", " ") {
+		t.Fatalf("searchable justified text = %+v, err = %v", content, err)
+	}
+}
+
+func TestLegacySlideTabStopAlignment(t *testing.T) {
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const text = "Text\tLeft\tCenter\tRight\t12.3\tDefault"
+	box := legacyppt.Element{
+		Width: 400, Height: 70, Text: text,
+		TextBox: &legacyppt.TextBox{Left: 5, Paragraphs: []legacyppt.TextParagraph{{
+			Text: text, FontSize: 16, DefaultTab: 50,
+			TabStops: []legacyppt.TextTabStop{
+				{Position: 60, Kind: legacyppt.TabLeft},
+				{Position: 120, Kind: legacyppt.TabCenter},
+				{Position: 200, Kind: legacyppt.TabRight},
+				{Position: 250, Kind: legacyppt.TabDecimal},
+			},
+		}}},
+	}
+	parts, _, err := l.measureLegacySlideText(box, 1)
+	if err != nil || len(parts) != 6 {
+		t.Fatalf("tabbed lines = %+v, err = %v", parts, err)
+	}
+	if err := l.setFont(16); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []float64{5, 65, 125, 205, 255, 305} {
+		part := parts[i]
+		var prefix float64
+		switch i {
+		case 2:
+			prefix, err = l.pdf.MeasureTextWidth(part.text)
+			prefix /= 2
+		case 3:
+			prefix, err = l.pdf.MeasureTextWidth(part.text)
+		case 4:
+			prefix, err = l.pdf.MeasureTextWidth("12")
+		}
+		if err != nil || math.Abs(part.x+prefix-want) > .01 || part.y != parts[0].y {
+			t.Errorf("tabbed field %q at %f, want %f; err = %v", part.text, part.x+prefix, want, err)
+		}
+	}
+}

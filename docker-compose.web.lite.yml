@@ -1,0 +1,3 @@
+services:
+  web:
+    image: ${WEB_LITE_IMAGE:-hanxi/cups-web:dev-web-lite}

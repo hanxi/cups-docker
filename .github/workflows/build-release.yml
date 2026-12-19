@@ -62,9 +62,11 @@ jobs:
 
       - name: Build frontend
         run: |
+          make docconvert-wasm
           cd frontend
           bun install
           bunx vite build
+          bun scripts/package-document-assets.js
 
       - name: Resolve version
         id: ver

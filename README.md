@@ -232,6 +232,8 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - [飞牛 fnOS 原生安装](docs/fnos.md)（飞牛应用中心手动安装 FPK）
 - [Docker 部署](#docker-部署)（一键拉起 CUPS + Web）
 - [仅 Web 镜像](#仅-web-镜像外部-cups)（已有 CUPS 服务，或搭配其他 CUPS 镜像）
+- [独立 CUPS 镜像](#独立-cups-镜像)可单独运行，也可与 Web 镜像组合。
+- [Web Lite 预览版](#web-lite-预览版)在浏览器转换 OFD 并提交 PDF。
 - [二进制部署](#二进制部署)（适合已有 CUPS 服务的场景）
 
 ### 用 AI 安装
@@ -353,9 +355,32 @@ docker exec cups driver-install canon-ufr2
 
 ---
 
+## 独立 CUPS 镜像
+
+`hanxi/cups-web:latest-cups` 运行 CUPS 打印服务，可单独部署或与 Web 镜像搭配。`docker-compose.split.yml` 通过内部网络连接两个服务，仅发布 Web 端口（默认 1180）。CUPS 队列、队列缓存、驱动与 Web 数据分别持久化。
+
+```bash
+docker compose -f docker-compose.split.yml up -d
+docker compose -f docker-compose.split.yml exec cups lpstat -p
+```
+
+桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，可继续使用 AIO 的 host 网络和设备挂载配置。
+
+## Web Lite 预览版
+
+Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。当前预览版可直接打印 PDF，也可在浏览器转换 OFD 和 DOCX、XLSX、PPTX，并完成发票与证件拼版。Lite 的 WASM 和网页作为独立静态文件提供，Go 可执行文件不包含这些资源或嵌入字体。
+
+```bash
+docker compose -f docker-compose.split.yml -f docker-compose.web.lite.yml up -d
+```
+
+已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.split.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。需要旧版 Office 格式、图片处理或定时打印时请使用完整版。
+
 ## 仅 Web 镜像（外部 CUPS）
 
 如果已有 CUPS 服务，可以使用仅包含 cups-web 服务的镜像。它保留 Web 界面、多用户、打印记录和 Office / OFD / PDF 文档转换能力，通过 `CUPS_HOST`（TCP）或 `CUPS_SOCKET_PATH`（Unix Socket）连接外部 CUPS。
+
+Web 和 AIO 默认在浏览器准备 Office、OFD 和 PDF。需要服务端转换时，界面会先询问是否上传原文件。预览和打印共用生成的 PDF。
 
 | 标签 | 内容 |
 | --- | --- |

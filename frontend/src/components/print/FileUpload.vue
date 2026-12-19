@@ -10,7 +10,7 @@
         @drop.prevent="onDrop"
         @click="fileInput.click()"
       >
-        <input ref="fileInput" type="file" class="hidden" multiple @change="onFileChange" />
+        <input ref="fileInput" type="file" class="hidden" :multiple="!webLite" :accept="liteFileAccept" @change="onFileChange" />
         <div v-if="!selectedFile && !displayName">
           <!-- 移动端：单行紧凑 -->
           <div class="flex sm:hidden items-center justify-center gap-2 text-sm text-muted py-1">
@@ -21,7 +21,7 @@
           <div class="hidden sm:block">
             <UIcon name="i-lucide-upload-cloud" class="w-8 h-8 sm:w-10 sm:h-10 mx-auto text-muted mb-2" />
             <p class="text-sm text-muted">{{ t('ui.click_or_drag_files_to_upload') }}</p>
-            <p class="text-xs text-muted mt-1">{{ t('ui.supports_pdf_word_excel_powerpoint_ofd_and_images_multiple_images') }}</p>
+            <p class="text-xs text-muted mt-1">{{ t(supportedFormatsLabel) }}</p>
           </div>
         </div>
         <div v-else class="flex items-center gap-2 sm:gap-3 w-full">
@@ -85,14 +85,14 @@
             用于修复 CJK 字体外挂 CMap 导致的乱码等问题。
           -->
           <UButton
-            v-if="isPdf"
+            v-if="isPdf && (!webLite || localPdfRepair)"
             variant="ghost"
             size="xs"
             :icon="gsApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
             :loading="gsApplying"
             :disabled="gsApplied || gsApplying"
             @click="$emit('apply-gs')"
-          >{{ gsApplied ? t('ui.normalised') : t('ui.apply_ghostscript_normalisation') }}</UButton>
+          >{{ gsApplied ? t('ui.normalised') : t(localPdfRepair ? 'ui.prepare_pdf_for_print' : 'ui.apply_ghostscript_normalisation') }}</UButton>
           <UButton
             v-if="converted && pdfBlob && previewUrl"
             variant="ghost"
@@ -112,10 +112,14 @@
 import { useI18n } from 'vue-i18n'
 import { ref, computed } from 'vue'
 import { formatFileSize } from '../../utils/format'
+import { isOfficeFile, isOFDFile } from '../../utils/file'
 
 const { t } = useI18n()
 
 const props = defineProps({
+  webLite: { type: Boolean, default: false },
+  localLegacyOffice: { type: Boolean, default: false },
+  localPdfRepair: { type: Boolean, default: false },
   selectedFile: { type: [File, null], default: null },
   displayName: { type: String, default: '' },
   converting: { type: Boolean, default: false },
@@ -134,14 +138,27 @@ const props = defineProps({
 
 const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'apply-gs', 'print', 'download'])
 
-const isPdf = computed(() => props.selectedFile?.type === 'application/pdf')
+const liteFileAccept = computed(() => {
+  if (!props.webLite) return undefined
+  return props.localLegacyOffice ? '.pdf,.ofd,.docx,.xlsx,.pptx,.doc,.xls,.ppt' : '.pdf,.ofd,.docx,.xlsx,.pptx'
+})
+const supportedFormatsLabel = computed(() => {
+  if (!props.webLite) return 'ui.supports_pdf_word_excel_powerpoint_ofd_and_images_multiple_images'
+  return props.localLegacyOffice ? 'ui.web_lite_supported_legacy_formats' : 'ui.web_lite_supported_formats'
+})
+
+const isPdf = computed(() => {
+  const file = props.selectedFile
+  return file && !isOfficeFile(file) && !isOFDFile(file) &&
+    (file.type === 'application/pdf' || /\.pdf$/i.test(file.name))
+})
 
 const isDragging = ref(false)
 const fileInput = ref(null)
 
 function handleFiles(files) {
   if (!files || files.length === 0) return
-  if (files.length === 1) {
+  if (files.length === 1 || props.webLite) {
     emit('file-selected', files[0])
     return
   }

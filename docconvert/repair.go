@@ -1,0 +1,151 @@
+package docconvert
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/render"
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/font"
+	pdffont "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/font"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	"github.com/signintech/gopdf"
+)
+
+var ErrPDFNeedsFontRepair = errors.New("PDF contains an unembedded non-standard font")
+
+// RepairPDF rewrites the PDF structure while preserving its page content and
+// font programs. A missing font program requires a separate repair step.
+func RepairPDF(ctx context.Context, src io.ReadSeeker, dst io.Writer) error {
+	return repairPDF(ctx, src, dst, nil, nil)
+}
+
+// RepairPDFWithCJKFallback embeds an authorized replacement TrueType font for
+// unembedded Type 0 fonts that use the supported Adobe-GB1 CMaps.
+// It retains PDF character codes, text positions, and advance widths.
+func RepairPDFWithCJKFallback(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer, fallbackFont []byte) error {
+	reader := io.NewSectionReader(src, 0, size)
+	return repairPDF(ctx, reader, dst, &pdfCJKFallback{input: reader, size: size, program: fallbackFont}, nil)
+}
+
+// RepairPDFWithFontFallback performs authorized font replacement with the
+// supplied TrueType font for supported Adobe-GB1 fonts and Go Regular for
+// missing simple fonts with an explicit WinAnsi base encoding, including
+// supported glyph-name differences.
+func RepairPDFWithFontFallback(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer, fallbackFont []byte) error {
+	reader := io.NewSectionReader(src, 0, size)
+	cjk := &pdfCJKFallback{input: reader, size: size, program: fallbackFont}
+	return repairPDF(ctx, reader, dst, cjk, &pdfWinAnsiFallback{})
+}
+
+func repairPDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, fallback *pdfCJKFallback, winAnsi *pdfWinAnsiFallback) error {
+	conf := model.NewStatelessConfiguration()
+	conf.Optimize = true
+	conf.WriteObjectStream = false
+	conf.WriteXRefStream = false
+	doc, err := api.ReadValidateAndOptimize(ctx, src, conf, nil)
+	if err != nil {
+		return err
+	}
+	if doc.SignatureExist {
+		return errors.New("rewriting the PDF would invalidate its signature")
+	}
+	cmaps := make(map[string]embeddedCMap)
+	seenFonts := make(map[int]bool)
+	for _, fonts := range []map[int]*model.FontObject{doc.Optimize.FontObjects, doc.Optimize.FormFontObjects} {
+		for number, object := range fonts {
+			if seenFonts[number] || object == nil || object.SubType() == "Type3" || font.IsCoreFont(object.FontName) {
+				continue
+			}
+			seenFonts[number] = true
+			embedded, err := pdffont.Embedded(doc.XRefTable, object.FontDict, number)
+			if err != nil {
+				return err
+			}
+			if !embedded {
+				switch {
+				case fallback != nil && object.SubType() == "Type0":
+					err = fallback.prepare(doc, object.FontDict)
+				case winAnsi != nil && (object.SubType() == "TrueType" || object.SubType() == "Type1"):
+					err = winAnsi.prepare(doc, object.FontDict)
+				default:
+					return fmt.Errorf("%w: %s", ErrPDFNeedsFontRepair, object.FontName)
+				}
+				if err != nil {
+					return fmt.Errorf("%w: %s: %w", ErrPDFNeedsFontRepair, object.FontName, err)
+				}
+			}
+			if object.SubType() == "Type0" {
+				if err := embedPDFCMap(doc, object.FontDict, cmaps); err != nil {
+					return fmt.Errorf("PDF font %s: %w", object.FontName, err)
+				}
+			}
+		}
+	}
+	if fallback != nil && len(fallback.encodings) > 0 {
+		if err := fallback.checkGlyphs(ctx, doc); err != nil {
+			return fmt.Errorf("%w: %w", ErrPDFNeedsFontRepair, err)
+		}
+		if err := fallback.embedSubset(doc); err != nil {
+			return fmt.Errorf("%w: %w", ErrPDFNeedsFontRepair, err)
+		}
+	}
+	if winAnsi != nil && len(winAnsi.targets) > 0 {
+		if err := winAnsi.embed(doc); err != nil {
+			return fmt.Errorf("%w: %w", ErrPDFNeedsFontRepair, err)
+		}
+	}
+	return api.WriteContext(ctx, doc, contextWriter{ctx, dst})
+}
+
+// RasterizePDF produces a new print document containing the rendered page
+// images. Use this operation only when the caller has accepted loss of the
+// original text, interactive content, and vector artwork.
+func RasterizePDF(ctx context.Context, src io.ReaderAt, length int64, dst io.Writer) (int, error) {
+	const maxPages = 100
+	const maxPixels = 60_000_000
+	doc, err := pdf.Open(ctx, src, length)
+	if err != nil {
+		return 0, err
+	}
+	defer doc.Close()
+	if doc.NumPages() < 1 || doc.NumPages() > maxPages {
+		return 0, fmt.Errorf("image PDF requires 1 to %d pages", maxPages)
+	}
+	renderer, err := render.NewRenderer(render.Options{})
+	if err != nil {
+		return 0, err
+	}
+	var output gopdf.GoPdf
+	output.Start(gopdf.Config{Unit: gopdf.UnitPT})
+	remainingPixels := maxPixels
+	for i := 0; i < doc.NumPages(); i++ {
+		page, err := doc.Page(i)
+		if err != nil {
+			return 0, err
+		}
+		if remainingPixels < 1 {
+			return 0, errors.New("image PDF exceeds total pixel limit")
+		}
+		img, err := renderer.RenderImage(ctx, page, render.PageOptions{
+			DPI: 180, Background: "white", MaxPixels: min(remainingPixels, 16_000_000),
+		})
+		if err != nil {
+			return 0, fmt.Errorf("render page %d: %w", i+1, err)
+		}
+		width, height := page.Size()
+		rect := &gopdf.Rect{W: width, H: height}
+		output.AddPageWithOption(gopdf.PageOption{PageSize: rect})
+		remainingPixels -= img.Image.Bounds().Dx() * img.Image.Bounds().Dy()
+		err = output.ImageFrom(img.Image, 0, 0, rect)
+		img.Release()
+		if err != nil {
+			return 0, err
+		}
+	}
+	_, err = output.WriteTo(contextWriter{ctx, dst})
+	return doc.NumPages(), err
+}

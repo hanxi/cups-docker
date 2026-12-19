@@ -1,0 +1,117 @@
+package docconvert
+
+import (
+	"bytes"
+	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
+	"testing"
+
+	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
+	"github.com/hanxi/cups-web/docconvert/internal/officeart"
+	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+func TestLegacySlideTilesAndSlideFill(t *testing.T) {
+	red := color.NRGBA{R: 255, A: 255}
+	green := color.NRGBA{G: 255, A: 255}
+	blue := color.NRGBA{B: 255, A: 255}
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	for _, tc := range []struct {
+		name       string
+		mask       bool
+		top, lower color.NRGBA
+	}{
+		{"vector mask", true, red, green},
+		{"bitmap texture", false, red, white},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tile := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+			for y := range 8 {
+				for x := range 8 {
+					p := red
+					if tc.mask {
+						p = white
+					}
+					if y >= 4 {
+						p = color.NRGBA{A: 255}
+						if !tc.mask {
+							p.A = 0
+						}
+					}
+					tile.SetNRGBA(x, y, p)
+				}
+			}
+			bg := &legacyppt.Background{Tile: &legacyppt.TileFill{Pattern: tc.mask, Foreground: 0xff, Back: 0xff00}}
+			if tc.mask {
+				dib := make([]byte, 40+8+32)
+				le := binary.LittleEndian
+				le.PutUint32(dib, 40)
+				le.PutUint32(dib[4:], 8)
+				le.PutUint32(dib[8:], 8)
+				le.PutUint16(dib[12:], 1)
+				le.PutUint16(dib[14:], 1)
+				copy(dib[44:], []byte{255, 255, 255})
+				for y := 4; y < 8; y++ {
+					dib[48+y*4] = 255 // Bottom-up source.
+				}
+				var err error
+				bg.Image, err = officeart.DecodeBLIP(0xf01f, 0x7a8, append(make([]byte, 17), dib...))
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var source bytes.Buffer
+				if err := png.Encode(&source, tile); err != nil {
+					t.Fatal(err)
+				}
+				bg.Image.Raster = source.Bytes()
+			}
+			converter := NewOfficeConverter(goregular.TTF, "")
+			l, err := converter.newLayout(t.Context(), make(map[OfficeWarning]bool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.width, l.height = 30, 26 // Top anchor matters when leftover rows remain.
+			if err := l.page(); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.drawLegacySlideBackground(bg); err != nil {
+				t.Fatal(err)
+			}
+			l.drawLegacySlideGeometry(legacyppt.Rectangle, legacyppt.ShapeStyle{Filled: true, Fill: 0xff0000}, 0, 0, 18, 18)
+			box := legacyppt.Element{Width: 6, Height: 6, Transform: slidegeom.Translate(6, 6)}
+			if err := l.drawShapeSlideFill(box, bg); err != nil {
+				t.Fatal(err)
+			}
+			var result, rendered bytes.Buffer
+			if err := l.write(&result); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := RenderPDFPagePNG(t.Context(), bytes.NewReader(result.Bytes()), int64(result.Len()), &rendered, 1, 96); err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(&rendered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pixel := range []struct {
+				x, y int
+				want color.NRGBA
+			}{
+				{33, 1, tc.top}, {33, 6, tc.lower}, {33, 9, tc.top},
+				{4, 9, blue}, {9, 9, tc.top}, {9, 13, tc.lower},
+			} {
+				if got := color.NRGBAModel.Convert(img.At(pixel.x, pixel.y)); got != pixel.want {
+					t.Errorf("pixel (%d, %d) = %v, want %v", pixel.x, pixel.y, got, pixel.want)
+				}
+			}
+			hasImage := bytes.Contains(result.Bytes(), []byte("/Subtype /Image"))
+			if tc.mask && hasImage || !tc.mask && !hasImage {
+				t.Fatalf("unexpected image resources for %s", tc.name)
+			}
+		})
+	}
+}

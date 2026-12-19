@@ -24,6 +24,7 @@
 </template>
 
 <script setup>
+import { renderPDFPageLocally } from '../../utils/document-worker'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, onMounted, watch, onUnmounted, nextTick } from 'vue'
 // legacy 构建内置 core-js polyfill，兼容 iOS 旧版 Safari、Kiwi 等旧内核浏览器（issue #41/#86/#89）。
@@ -84,8 +85,11 @@ const fallbackImgUrl = ref('')
 const fallbackImg = ref(null)
 let fallbackBlob = null
 let fallbackPages = new Map()
+let fallbackAbort = new AbortController()
 
 function resetFallback() {
+  fallbackAbort.abort()
+  fallbackAbort = new AbortController()
   fallbackMode.value = false
   fallbackImgUrl.value = ''
   fallbackBlob = null
@@ -94,6 +98,10 @@ function resetFallback() {
 }
 
 async function fetchFallbackPage(pageNum) {
+  if (typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__) {
+    const result = await renderPDFPageLocally(fallbackBlob, pageNum, fallbackAbort.signal)
+    return { url: URL.createObjectURL(result.image), count: result.count }
+  }
   const form = new FormData()
   form.append('file', fallbackBlob, 'preview.pdf')
   form.append('page', String(pageNum))

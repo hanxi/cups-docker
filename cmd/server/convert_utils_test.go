@@ -86,7 +86,7 @@ func TestLibreOfficeConversion(t *testing.T) {
 			if tc.infilter != "" {
 				path, cleanup, err = convertPDFViaLibreOffice(context.Background(), input)
 			} else {
-				path, cleanup, err = convertOfficeToPDF(context.Background(), input)
+				path, cleanup, err = convertOfficeToPDF(context.Background(), input, "中文 测试文档.docx")
 			}
 			if tc.wantErr != "" {
 				if cleanup != nil {

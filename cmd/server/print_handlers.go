@@ -163,6 +163,9 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 	printMime := ""
 	var pages int
 	kind := detectFileKind(storedAbs, fh.Filename)
+	if webLite && !acceptPreparedPDF(w, storedAbs, kind, multiInput, watermarkText, printScaling, pageSet) {
+		return
+	}
 	if multiInput && kind != fileKindImage {
 		writeJSONError(w, 400, "files 仅支持照片")
 		return
@@ -193,6 +196,10 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		var cerr error
 		pages, cerr = countPDFPages(storedAbs)
 		if cerr != nil {
+			if webLite {
+				writeJSONError(w, http.StatusUnprocessableEntity, "invalid PDF")
+				return
+			}
 			log.Printf("[print] countPDFPages failed: %v", cerr)
 			pages = 1
 		}
@@ -203,7 +210,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 			printMime = "application/octet-stream"
 		}
 	case fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs)
+		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs, fh.Filename)
 		if err != nil {
 			_ = os.Remove(storedAbs)
 			writeJSONError(w, http.StatusBadRequest, convertErrMsg(err))
@@ -362,8 +369,12 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 自定义百分比缩放：先用 gs 把 PDF 内容预缩放，再把 print-scaling 换成合法 keyword
-	scaledPath, scaleCleanup, effectiveScaling := resolveCustomScaling(printPath, printScaling, printMime, "print")
+	// 自定义百分比先缩放 PDF，再生成合法的 IPP print-scaling 值。
+	scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "print")
+	if scaleErr != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
+		return
+	}
 	printPath = scaledPath
 	printScaling = effectiveScaling
 	if scaleCleanup != nil {

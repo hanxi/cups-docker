@@ -412,7 +412,7 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 			printMime = "application/octet-stream"
 		}
 	case fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs)
+		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs, record.Filename)
 		if err != nil {
 			_ = os.Remove(storedAbs)
 			writeJSONError(w, http.StatusBadRequest, "conversion failed")
@@ -530,7 +530,11 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 重打同样要走自定义百分比缩放：记录里存的是用户原始选择（自定义时为纯数字）。
-	scaledPath, scaleCleanup, printScaling := resolveCustomScaling(printPath, printScaling, printMime, "reprint")
+	scaledPath, scaleCleanup, printScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "reprint")
+	if scaleErr != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
+		return
+	}
 	printPath = scaledPath
 	if scaleCleanup != nil {
 		defer scaleCleanup()

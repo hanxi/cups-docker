@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { ref, computed, watch, effectScope, nextTick } from 'vue'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload.js'
+import { isOfficeFile, isOFDFile } from '../utils/file.js'
 import * as printSettings from '../utils/print-settings.js'
 import { i18n } from '../i18n.js'
 
@@ -254,5 +255,343 @@ test('print settings are remembered after printing and restored per printer (iss
     assert.equal(JSON.stringify(missingQueue.state.driverOptions.value), '{}')
   } finally {
     missingQueue.scope.stop()
+  }
+})
+
+test('Office printing uses the prepared PDF and asks before uploading an original', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'legacy-office-print-view-test' }).content
+  for (const scenario of ['preview-local', 'declined', 'confirmed', 'batch-local', 'batch-declined',
+    'disabled-declined', 'disabled-confirmed', 'batch-disabled-confirmed', 'modern-disabled-declined', 'lite-disabled']) {
+    const requests = []
+    const confirms = []
+    const modern = scenario.startsWith('modern-')
+    const lite = scenario.startsWith('lite-')
+    const original = new File(['source document bytes'], modern ? 'sample.docx' : 'sample.doc', {
+      type: scenario.startsWith('batch-') ? 'image/jpeg' : 'application/pdf'
+    })
+    const prepared = new Blob(['%PDF browser output'], { type: 'application/pdf' })
+    const success = scenario.endsWith('local')
+    const acceptsUpload = scenario.endsWith('confirmed')
+    let localAttempts = 0
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController,
+      appendPhotoUploads, isPhotoFile, ...printSettings,
+      useToast: () => ({ add: () => {} }),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      __CUPS_GO_LEGACY_OFFICE__: modern || !scenario.includes('disabled'),
+      __CUPS_GO_OFFICE__: false,
+      __CUPS_WEB_LITE__: lite,
+      browserOfficeFormat: (file, legacy) => file.name.endsWith('.docx') ? 'docx' : legacy ? 'doc' : '',
+      isOfficeFile, isOFDFile,
+      convertOfficeLocally: async file => {
+        localAttempts++
+        assert.equal(file, original)
+        if (!success) throw new Error('unsupported legacy feature')
+        return { pdf: prepared, layoutChanged: true }
+      },
+      window: { confirm: message => { confirms.push(message); return success || acceptsUpload } },
+      apiFetch: async (url, options) => {
+        requests.push({ url, options })
+        return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
+      },
+      readError: async () => 'error', paperDimensions: () => ({ width: 210, height: 297 }),
+      ...printComponentStubs
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printer.value = 'ipp://localhost:631/printers/test'
+      if (scenario.startsWith('batch-')) state.batchFiles.value = [original]
+      else state.processFile(original)
+      if (lite) assert.equal(state.selectedFile.value, null, 'a legacy Office file mislabeled as PDF must not pass the Lite gate')
+      if (scenario === 'preview-local') {
+        await state.convertToPdf()
+        assert.equal(state.pdfBlob.value, prepared)
+      }
+      await state.uploadAndPrint()
+      assert.equal(localAttempts, scenario.includes('disabled') ? 0 : 1, scenario)
+      assert.equal(confirms.length, lite ? 0 : 1, scenario)
+      const conversions = requests.filter(({ url }) => url === '/api/convert')
+      assert.equal(conversions.length, acceptsUpload ? 1 : 0, scenario)
+      if (acceptsUpload) assert.equal(await conversions[0].options.body.get('file').text(), await original.text())
+      const prints = requests.filter(({ url }) => url === '/api/print')
+      assert.equal(prints.length, success || acceptsUpload ? 1 : 0, scenario)
+      if (prints.length) {
+        assert.equal(await prints[0].options.body.get('file').text(), await prepared.text(), scenario)
+        if (!scenario.startsWith('batch-')) assert.equal(state.pdfBlob.value, prepared)
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
+test('PDF repair uploads only after approval and prepares an image PDF only after confirmation', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'print-pdf-repair-test' }).content
+  for (const { browser, failure, missingFont, lite, answers, serverFails, modesExpected, convertExpected, success } of [
+    { browser: true, answers: [], modesExpected: ['repair'], success: true },
+    { browser: true, failure: true, answers: [true], modesExpected: ['repair'], convertExpected: true, success: true },
+    { browser: true, failure: true, serverFails: true, answers: [true, true], modesExpected: ['repair', 'image'], convertExpected: true, success: true },
+    { browser: true, failure: true, answers: [false, true], modesExpected: ['repair', 'image'], success: true },
+    { browser: true, failure: true, answers: [false, false], modesExpected: ['repair'] },
+    { browser: true, missingFont: true, answers: [true], modesExpected: ['repair', 'repair-fonts'], success: true },
+    { browser: true, missingFont: true, answers: [false, true], modesExpected: ['repair'], convertExpected: true, success: true },
+    { lite: true, missingFont: true, answers: [true], modesExpected: ['repair', 'repair-fonts'], success: true },
+    { lite: true, missingFont: true, answers: [false, false], modesExpected: ['repair'] },
+    { lite: true, failure: true, answers: [true], modesExpected: ['repair', 'image'], success: true },
+    { lite: true, failure: true, answers: [false], modesExpected: ['repair'] },
+    { browser: false, answers: [false], modesExpected: [] },
+    { browser: false, answers: [true], modesExpected: [], convertExpected: true, success: true }
+  ]) {
+    const original = new File(['%PDF original'], 'input.pdf', { type: 'application/pdf' })
+    const prepared = new Blob(['%PDF prepared'], { type: 'application/pdf' })
+    const modes = []
+    const uploads = []
+    let prompts = 0
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController,
+      appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings,
+      useToast: () => ({ add: () => {} }),
+      __CUPS_GO_PDF_REPAIR__: browser,
+      __CUPS_WEB_LITE__: lite,
+      preparePDFLocally: async (file, mode) => {
+        assert.equal(file, original)
+        modes.push(mode)
+        if (missingFont && mode === 'repair') throw Object.assign(new Error('missing PDF font'), { code: 'PDF_MISSING_FONT' })
+        if (failure && mode === 'repair') throw new Error('unsupported vector repair')
+        if (mode === 'image' || mode === 'repair-fonts') assert.equal(answers[prompts - 1], true)
+        return prepared
+      },
+      window: { confirm: () => answers[prompts++] },
+      apiFetch: async (url, options) => {
+        uploads.push({ url, options })
+        if (url === '/api/convert') {
+          assert.equal(prompts, missingFont ? 2 : 1)
+          assert.equal(answers[prompts - 1], true)
+          assert.equal(options.body.get('repair_required'), 'true')
+          if (serverFails) return { ok: false, status: 500 }
+        }
+        return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
+      },
+      readError: async () => 'error', paperDimensions: () => ({ width: 210, height: 297 }),
+      ...printComponentStubs
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printer.value = 'ipp://localhost:631/printers/test'
+      state.processFile(original)
+      await state.applyGsNormalization()
+      const expected = success ? prepared : original
+      assert.deepEqual(modes, modesExpected)
+      assert.equal(prompts, answers.length)
+      assert.equal(state.pdfBlob.value, expected)
+      const conversions = uploads.filter(({ url }) => url === '/api/convert')
+      assert.equal(conversions.length, convertExpected ? 1 : 0)
+      if (conversions.length) assert.equal(await conversions[0].options.body.get('file').text(), await original.text())
+      await state.uploadAndPrint()
+      const print = uploads.find(({ url }) => url === '/api/print')
+      assert.ok(print)
+      assert.equal(await print.options.body.get('file').text(), await expected.text())
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
+test('browser composition prints its preview PDF and uploads originals only after consent', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'browser-compose-test' }).content
+  const inputs = [new File(['source A'], 'invoice.pdf', { type: 'application/pdf' }),
+    new File(['source B'], 'photo.png', { type: 'image/png' })]
+  for (const item of [
+    { mode: 'invoice', lite: false, local: true },
+    { mode: 'id_card', lite: true, local: true },
+    { mode: 'invoice', lite: true, local: false },
+    { mode: 'invoice', lite: false, local: false, consent: false },
+    { mode: 'invoice', lite: false, local: false, consent: true }
+  ]) {
+    const calls = []
+    const prompts = []
+    const preview = new Blob(['finished preview'], { type: 'application/pdf' })
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      __CUPS_WEB_LITE__: item.lite,
+      File, Blob, FormData, URL, AbortController,
+      ...printSettings, ...printComponentStubs, isPhotoFile,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      window: { confirm: message => { prompts.push(message); return !!item.consent } },
+      useToast: () => ({ add: () => {} }),
+      apiFetch: async (path, options) => {
+        calls.push([path, options])
+        return { ok: true, blob: async () => preview, json: async () => [] }
+      },
+      readError: async () => 'error',
+      composeDocumentsLocally: async (files, mode, paper) => {
+        assert.equal(mode, item.mode)
+        assert.equal(paper, item.mode === 'id_card' ? 'A5' : 'A4')
+        assert.equal(files.length, 2)
+        if (!item.local) throw new Error('browser conversion failed')
+        return { pdf: preview }
+      }
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printMode.value = item.mode
+      state.printer.value = 'ipp://host/printers/main'
+      if (item.mode === 'invoice') {
+        state.addInvoiceFiles(inputs)
+      } else {
+        state.onIdCardFront(inputs[0])
+        state.onIdCardBack(inputs[1])
+        state.setIdCardPaper('A5')
+      }
+      await state.composeAndPreview()
+      assert.equal(prompts.length, !item.local && !item.lite ? 1 : 0)
+      const fallback = calls.filter(([path]) => path === '/api/compose')
+      assert.equal(fallback.length, item.consent ? 1 : 0)
+      if (fallback.length) {
+        const sources = fallback[0][1].body.getAll('files')
+        assert.deepEqual(sources.map(file => file.name), inputs.map(file => file.name))
+        assert.deepEqual(await Promise.all(sources.map(file => file.text())), await Promise.all(inputs.map(file => file.text())))
+      }
+      if (item.local || item.consent) {
+        assert.equal(state.pdfBlob.value, preview)
+        await state.uploadAndPrint()
+        const [, upload] = calls.find(([path]) => path === '/api/print')
+        assert.equal(await upload.body.get('file').text(), await preview.text())
+        assert.equal(upload.body.get('paper_size'), item.mode === 'id_card' ? 'A5' : 'A4')
+      } else {
+        assert.equal(state.pdfBlob.value, null)
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
+test('changing composition inputs cancels pending work and suppresses stale uploads or previews', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'cancel-compose-test' }).content
+  let finish
+  let signal
+  const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+    ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+    useI18n: () => i18n.global,
+    File, Blob, FormData, URL, AbortController,
+    ...printSettings, ...printComponentStubs, isPhotoFile,
+    readPreference: () => null, writePreference: () => {}, translateError: value => value,
+    window: { confirm: () => assert.fail('stale composition requested upload approval') },
+    useToast: () => ({ add: () => {} }),
+    apiFetch: async () => assert.fail('stale files were uploaded'),
+    composeDocumentsLocally: (_files, _mode, _paper, _legacy, abortSignal) => {
+      signal = abortSignal
+      return new Promise(resolve => { finish = resolve })
+    }
+  })
+  const scope = effectScope()
+  const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+  try {
+    state.printMode.value = 'invoice'
+    state.addInvoiceFiles([new File(['original'], 'invoice.pdf')])
+    const pending = state.composeAndPreview()
+    state.removeInvoiceFile(0)
+    assert.equal(signal.aborted, true)
+    finish({ pdf: new Blob(['stale PDF']) })
+    await pending
+    assert.equal(state.pdfBlob.value, null)
+    assert.equal(state.composing.value, false)
+  } finally {
+    state.clearFile()
+    scope.stop()
+  }
+})
+
+test('custom scaling submits the scaled preview once and confirms server fallback', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'local-pdf-scale-test' }).content
+  for (const [lite, local, consent] of [[true, true, false], [false, false, true], [false, false, false], [true, false, false]]) {
+    const calls = []
+    const scales = []
+    const prompts = []
+    const original = new File(['original PDF'], 'source.pdf', { type: 'application/pdf' })
+    const output = new Blob(['scaled PDF'], { type: 'application/pdf' })
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      __CUPS_WEB_LITE__: lite,
+      __CUPS_GO_LEGACY_OFFICE__: lite,
+      useI18n: () => i18n.global,
+      File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      ...printSettings, ...printComponentStubs, isPhotoFile,
+      useToast: () => ({ add: () => {} }),
+      window: { confirm: message => { prompts.push(message); return consent } },
+      isOFDFile: () => false,
+      browserOfficeFormat: (file, includeLegacy) => includeLegacy ? /\.(doc|xls|ppt)$/i.exec(file.name)?.[1] : '',
+      scalePDFLocally: async (source, percent) => {
+        assert.equal(source, original)
+        scales.push(percent)
+        if (!local) throw new Error('scale unavailable locally')
+        return output
+      },
+      apiFetch: async (url, options) => {
+        calls.push({ url, options })
+        return { ok: true, blob: async () => output, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
+      }
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      if (lite) {
+        for (const format of ['doc', 'xls', 'ppt']) {
+          state.selectedFile.value = new File([], `legacy.${format}`)
+          assert.equal(state.canConvert.value, true)
+        }
+      }
+      state.selectedFile.value = original
+      state.pdfBlob.value = original
+      state.printer.value = 'ipp://localhost:631/printers/scale'
+      state.applyPrintSettings({ printScaling: 'custom', scalePercent: 65 })
+      assert.equal(state.printScaling.value, 'custom')
+      await state.uploadAndPrint()
+      assert.deepEqual(scales, [65])
+      assert.equal(prompts.length, !local && !lite ? 1 : 0)
+      const conversions = calls.filter(c => c.url === '/api/convert')
+      assert.equal(conversions.length, consent ? 1 : 0)
+      if (consent) {
+        assert.equal(conversions[0].options.body.get('scale_percent'), '65')
+        assert.equal(await conversions[0].options.body.get('file').text(), 'original PDF')
+      }
+      const prints = calls.filter(c => c.url === '/api/print')
+      if (local || consent) {
+        assert.equal(prints.length, 1)
+        const form = prints[0].options.body
+        assert.equal(form.get('print_scaling'), 'none')
+        assert.equal(await form.get('file').text(), await output.text())
+        assert.equal(state.scaledPreview.value.pdf, output)
+        assert.equal(state.pdfBlob.value, original)
+        state.scalePercent.value = 100
+        assert.equal(state.scaledPreview.value, null)
+      } else {
+        assert.equal(prints.length, 0)
+        assert.equal(state.pdfBlob.value, original)
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
   }
 })

@@ -1,0 +1,367 @@
+package docconvert
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/xml"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"github.com/xuri/excelize/v2"
+)
+
+const (
+	maxXLSXChartPoints = 4096
+	maxXLSXChartSeries = 64
+)
+
+type chartXMLValue struct {
+	Value string `xml:"val,attr"`
+}
+
+type chartXMLNumber struct {
+	Value float64 `xml:"val,attr"`
+}
+
+type chartXMLPoint struct {
+	Index int    `xml:"idx,attr"`
+	Text  string `xml:"v"`
+}
+
+type chartXMLCache struct {
+	Count *struct {
+		Value int `xml:"val,attr"`
+	} `xml:"ptCount"`
+	Points []chartXMLPoint `xml:"pt"`
+}
+
+type chartXMLRef struct {
+	Formula string         `xml:"f"`
+	Numbers *chartXMLCache `xml:"numCache"`
+	Strings *chartXMLCache `xml:"strCache"`
+}
+
+type chartXMLMultiRef struct {
+	Formula string `xml:"f"`
+	Levels  []struct {
+		Points []chartXMLPoint `xml:"pt"`
+	} `xml:"multiLvlStrCache>lvl"`
+}
+
+type chartXMLData struct {
+	Numbers    *chartXMLRef      `xml:"numRef"`
+	Strings    *chartXMLRef      `xml:"strRef"`
+	Multi      *chartXMLMultiRef `xml:"multiLvlStrRef"`
+	NumLiteral *chartXMLCache    `xml:"numLit"`
+	StrLiteral *chartXMLCache    `xml:"strLit"`
+}
+
+type chartXMLText struct {
+	Value string       `xml:"v"`
+	Ref   *chartXMLRef `xml:"strRef"`
+	Rich  *struct {
+		Paragraphs []struct {
+			Parts []struct {
+				XMLName xml.Name
+				Text    string `xml:"t"`
+			} `xml:",any"`
+		} `xml:"p"`
+	} `xml:"rich"`
+}
+
+type chartXMLSeries struct {
+	Index *chartXMLNumber `xml:"idx"`
+	Order *chartXMLNumber `xml:"order"`
+	Text  chartXMLText    `xml:"tx"`
+	Cat   chartXMLData    `xml:"cat"`
+	Val   chartXMLData    `xml:"val"`
+	X     chartXMLData    `xml:"xVal"`
+	Y     chartXMLData    `xml:"yVal"`
+	Style struct {
+		Fill chartXMLValue `xml:"solidFill>srgbClr"`
+		Line chartXMLValue `xml:"ln>solidFill>srgbClr"`
+	} `xml:"spPr"`
+}
+
+type chartXMLAxis struct {
+	Position chartXMLValue `xml:"axPos"`
+	Title    chartXMLText  `xml:"title>tx"`
+	Scale    struct {
+		Orientation chartXMLValue   `xml:"orientation"`
+		Min         *chartXMLNumber `xml:"min"`
+		Max         *chartXMLNumber `xml:"max"`
+		LogBase     *chartXMLNumber `xml:"logBase"`
+	} `xml:"scaling"`
+}
+
+type chartXMLGroup struct {
+	XMLName     xml.Name
+	Group       chartXMLValue    `xml:"grouping"`
+	Direction   chartXMLValue    `xml:"barDir"`
+	Scatter     chartXMLValue    `xml:"scatterStyle"`
+	FirstSlice  *chartXMLNumber  `xml:"firstSliceAng"`
+	HolePercent *chartXMLNumber  `xml:"holeSize"`
+	Series      []chartXMLSeries `xml:"ser"`
+	Axes        []chartXMLValue  `xml:"axId"`
+}
+
+type chartXMLSpace struct {
+	XMLName xml.Name `xml:"chartSpace"`
+	Chart   struct {
+		Title        chartXMLText  `xml:"title>tx"`
+		DisplayEmpty chartXMLValue `xml:"dispBlanksAs"`
+		Legend       *struct{}     `xml:"legend"`
+		Plot         struct {
+			Category []chartXMLAxis  `xml:"catAx"`
+			Date     []chartXMLAxis  `xml:"dateAx"`
+			Value    []chartXMLAxis  `xml:"valAx"`
+			Groups   []chartXMLGroup `xml:",any"`
+		} `xml:"plotArea"`
+	} `xml:"chart"`
+}
+
+func decodeXLSXChart(ctx context.Context, book *excelize.File, sheet string, data []byte, budget *int) (sheetplot.Chart, error) {
+	var source chartXMLSpace
+	if err := xml.Unmarshal(data, &source); err != nil {
+		return sheetplot.Chart{}, err
+	}
+	var groups []chartXMLGroup
+	var plots []sheetplot.Chart
+	var seriesCount int
+	for _, group := range source.Chart.Plot.Groups {
+		if !strings.HasSuffix(group.XMLName.Local, "Chart") {
+			continue // Positioning, styling and extensions are separate from the plot.
+		}
+		plot, err := group.plotType()
+		if err != nil {
+			return sheetplot.Chart{}, err
+		}
+		seriesCount += len(group.Series)
+		groups, plots = append(groups, group), append(plots, plot)
+	}
+	if seriesCount == 0 {
+		return sheetplot.Chart{}, fmt.Errorf("%w: XLSX chart has no series", ErrInvalidOfficeDocument)
+	}
+	if seriesCount > maxXLSXChartSeries || len(groups) > maxXLSXChartSeries {
+		return sheetplot.Chart{}, ErrOfficeTooLarge
+	}
+	chart := plots[0]
+	if len(groups) > 1 {
+		if len(source.Chart.Plot.Value) != 1 || len(groups[0].Axes) != 2 {
+			return chart, fmt.Errorf("%w: combination chart with multiple sets of axes", sheetplot.ErrUnsupported)
+		}
+		first := groups[0].Axes
+		for i, group := range groups {
+			axes, plot := group.Axes, plots[i]
+			if (plot.Kind != sheetplot.ColumnChart && plot.Kind != sheetplot.LineChart && plot.Kind != sheetplot.AreaChart) ||
+				plot.Stacked || plot.Percent || len(axes) != 2 ||
+				(axes[0] != first[0] || axes[1] != first[1]) && (axes[0] != first[1] || axes[1] != first[0]) {
+				return chart, fmt.Errorf("%w: combination chart types or axes", sheetplot.ErrUnsupported)
+			}
+		}
+		chart.Kind = sheetplot.ComboChart
+	}
+	var err error
+	read := xlsxChartValues{ctx: ctx, workbook: book, owner: sheet, budget: budget}
+	chart.Title, err = read.label(source.Chart.Title)
+	if err != nil {
+		return chart, err
+	}
+	chart.Legend = source.Chart.Legend != nil
+	chart.EmptyCells = source.Chart.DisplayEmpty.Value
+	for _, axis := range append(source.Chart.Plot.Category, source.Chart.Plot.Date...) {
+		chart.XTitle, err = read.label(axis.Title)
+		if err != nil {
+			return chart, err
+		}
+		chart.XAxis.Reverse = axis.Scale.Orientation.Value == "maxMin"
+	}
+	for _, axis := range source.Chart.Plot.Value {
+		if axis.Scale.LogBase != nil {
+			return chart, fmt.Errorf("%w: logarithmic chart axis", sheetplot.ErrUnsupported)
+		}
+		scale := sheetplot.ChartAxis{Reverse: axis.Scale.Orientation.Value == "maxMin"}
+		if axis.Scale.Min != nil {
+			scale.Min, scale.FixedMin = axis.Scale.Min.Value, true
+		}
+		if axis.Scale.Max != nil {
+			scale.Max, scale.FixedMax = axis.Scale.Max.Value, true
+		}
+		label, err := read.label(axis.Title)
+		if err != nil {
+			return chart, err
+		}
+		if chart.Kind == sheetplot.ScatterChart && (axis.Position.Value == "b" || axis.Position.Value == "t") {
+			chart.XAxis, chart.XTitle = scale, label
+		} else {
+			chart.YAxis, chart.YTitle = scale, label
+		}
+	}
+	for i, group := range groups {
+		plot := plots[i]
+		plot.EmptyCells = chart.EmptyCells
+		sort.SliceStable(group.Series, func(i, j int) bool {
+			return chartSeriesOrder(group.Series[i]) < chartSeriesOrder(group.Series[j])
+		})
+		for _, source := range group.Series {
+			series, err := read.series(plot, source)
+			if err != nil {
+				return chart, err
+			}
+			if series.Name == "" {
+				series.Name = fmt.Sprintf("Series %d", len(chart.Series)+1)
+			}
+			series.Kind = plot.Kind
+			chart.Series = append(chart.Series, series)
+		}
+	}
+	return chart, nil
+}
+
+func chartSeriesOrder(s chartXMLSeries) float64 {
+	if s.Order != nil {
+		return s.Order.Value
+	}
+	if s.Index != nil {
+		return s.Index.Value
+	}
+	return 0
+}
+
+func (g chartXMLGroup) plotType() (sheetplot.Chart, error) {
+	var chart sheetplot.Chart
+	switch g.XMLName.Local {
+	case "barChart":
+		chart.Kind = sheetplot.ColumnChart
+		if g.Direction.Value == "bar" {
+			chart.Kind = sheetplot.BarChart
+		}
+		chart.Stacked = g.Group.Value == "stacked" || g.Group.Value == "percentStacked"
+		chart.Percent = g.Group.Value == "percentStacked"
+	case "lineChart", "areaChart":
+		if g.Group.Value == "stacked" || g.Group.Value == "percentStacked" {
+			return chart, fmt.Errorf("%w: stacked XLSX line or area chart", sheetplot.ErrUnsupported)
+		}
+		chart.Kind = sheetplot.LineChart
+		if g.XMLName.Local == "areaChart" {
+			chart.Kind = sheetplot.AreaChart
+		}
+	case "pieChart", "doughnutChart":
+		chart.Kind = sheetplot.PieChart
+		if g.XMLName.Local == "doughnutChart" {
+			chart.Kind = sheetplot.DoughnutChart
+			chart.HolePercent = 50
+			if g.HolePercent != nil {
+				chart.HolePercent = g.HolePercent.Value
+			}
+			if !(chart.HolePercent >= 10 && chart.HolePercent <= 90) {
+				return chart, fmt.Errorf("%w: invalid XLSX doughnut hole size", ErrInvalidOfficeDocument)
+			}
+		}
+		if g.FirstSlice != nil {
+			chart.FirstSlice = g.FirstSlice.Value
+			if math.IsNaN(chart.FirstSlice) || math.IsInf(chart.FirstSlice, 0) {
+				return chart, fmt.Errorf("%w: invalid XLSX slice angle", ErrInvalidOfficeDocument)
+			}
+		}
+	case "scatterChart":
+		chart.Kind = sheetplot.ScatterChart
+		chart.LinkScatterPoints = g.Scatter.Value == "line" || g.Scatter.Value == "lineMarker" ||
+			g.Scatter.Value == "smooth" || g.Scatter.Value == "smoothMarker"
+		chart.HideScatterMarkers = g.Scatter.Value == "line" || g.Scatter.Value == "smooth"
+	default:
+		return chart, fmt.Errorf("%w: %s", sheetplot.ErrUnsupported, g.XMLName.Local)
+	}
+	return chart, nil
+}
+
+func (r xlsxChartValues) series(chart sheetplot.Chart, data chartXMLSeries) (sheetplot.ChartSeries, error) {
+	var series sheetplot.ChartSeries
+	var err error
+	series.Name, err = r.label(data.Text)
+	if err != nil {
+		return series, err
+	}
+	rgb := data.Style.Fill.Value
+	if chart.Kind == sheetplot.LineChart || chart.Kind == sheetplot.ScatterChart {
+		if data.Style.Line.Value != "" {
+			rgb = data.Style.Line.Value
+		}
+	}
+	if len(rgb) == 6 {
+		if color, err := hex.DecodeString(rgb); err == nil {
+			copy(series.Color[:], color)
+			series.HasColor = true
+		}
+	}
+	values := data.Val
+	if chart.Kind == sheetplot.ScatterChart {
+		values = data.Y
+	}
+	points, err := r.values(values, true)
+	if err != nil || len(points) == 0 {
+		if err == nil {
+			err = fmt.Errorf("%w: missing chart series values", sheetplot.ErrUnsupported)
+		}
+		return series, err
+	}
+	for _, point := range points {
+		value := point.Number
+		if !value.Valid && chart.EmptyCells == "zero" {
+			value = sheetplot.ChartValue{Valid: true}
+		}
+		series.Values = append(series.Values, value)
+	}
+	if chart.Kind == sheetplot.ScatterChart {
+		points, err := r.values(data.X, true)
+		if err != nil {
+			return series, err
+		}
+		for _, point := range points {
+			series.X = append(series.X, point.Number)
+		}
+		if len(points) == 0 {
+			for i := range series.Values {
+				series.X = append(series.X, sheetplot.ChartValue{Number: float64(i + 1), Valid: true})
+			}
+		}
+	} else {
+		points, err := r.values(data.Cat, false)
+		if err != nil {
+			return series, err
+		}
+		for _, point := range points {
+			series.Categories = append(series.Categories, point.Text)
+		}
+	}
+	return series, nil
+}
+
+func (r xlsxChartValues) label(text chartXMLText) (string, error) {
+	if text.Rich != nil {
+		var paragraphs []string
+		for _, p := range text.Rich.Paragraphs {
+			var line strings.Builder
+			for _, part := range p.Parts {
+				if part.XMLName.Local == "br" {
+					line.WriteByte('\n')
+				} else {
+					line.WriteString(part.Text)
+				}
+			}
+			paragraphs = append(paragraphs, line.String())
+		}
+		return strings.Join(paragraphs, "\n"), nil
+	}
+	if text.Ref == nil {
+		return text.Value, nil
+	}
+	points, err := r.values(chartXMLData{Strings: text.Ref}, false)
+	if err != nil || len(points) == 0 {
+		return "", err
+	}
+	return points[0].Text, nil
+}

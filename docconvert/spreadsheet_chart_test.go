@@ -1,0 +1,69 @@
+package docconvert
+
+import (
+	"bytes"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"image/png"
+	"strings"
+	"testing"
+
+	pdf "github.com/F31/go-pdf"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+func TestSpreadsheetEmbeddedChartKeepsVectorPathsAndLabels(t *testing.T) {
+	ctx := t.Context()
+	converter := NewOfficeConverter(goregular.TTF, "")
+	layout, err := converter.newLayout(ctx, map[OfficeWarning]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := sheetplot.Chart{Kind: sheetplot.PieChart, Title: "Fruit sales", Legend: true,
+		Series: []sheetplot.ChartSeries{{Categories: []string{"Apple", "Pear"}, Values: []sheetplot.ChartValue{
+			{Number: 20, Valid: true}, {Number: 30, Valid: true},
+		}}}}
+	if err := layout.standaloneChart(chart); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := layout.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Fruit sales", "Apple", "Pear"} {
+		if !strings.Contains(text.Text, label) {
+			t.Errorf("searchable PDF text misses %q", label)
+		}
+	}
+	images, err := page.Images(ctx)
+	if err != nil || len(images) != 0 {
+		t.Fatalf("chart should be drawn with vector paths, images=%d error=%v", len(images), err)
+	}
+
+	var preview bytes.Buffer
+	if _, err := RenderPDFPagePNG(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()), &preview, 1, 72); err != nil {
+		t.Fatal(err)
+	}
+	image, err := png.Decode(&preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A point near the bottom-left of the circle's bounding box must remain
+	// white. An unclosed sector can flood its bounding box in the Go preview.
+	r, g, b, _ := image.At(225, 490).RGBA()
+	if r != 0xffff || g != 0xffff || b != 0xffff {
+		t.Fatalf("pie sector spilled outside its circle: RGB %#x %#x %#x", r, g, b)
+	}
+}

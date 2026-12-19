@@ -232,6 +232,8 @@ Choose a deployment:
 - [Native fnOS installation](docs/en/fnos.md) installs an FPK through App Center.
 - [Docker Deployment](#docker-deployment) runs CUPS and the web app together.
 - [Web-Only Image](#web-only-image-external-cups) connects to an existing CUPS server or a separate CUPS image.
+- [Standalone CUPS Image](#standalone-cups-image) runs independently or alongside the Web image.
+- [Web Lite Preview](#web-lite-preview) converts OFD in the browser and submits PDF.
 - [Standalone Binary](#standalone-binary) runs the web app on a host with CUPS already configured.
 
 ### Install with AI
@@ -346,9 +348,32 @@ Open <http://localhost:1180>. The initial username is `admin` and the initial pa
 
 ---
 
+## Standalone CUPS Image
+
+`hanxi/cups-web:latest-cups` runs the CUPS print service on its own or alongside the Web image. `docker-compose.split.yml` connects the two services over a private network and publishes the Web port (1180 by default). CUPS queues, spool, and drivers use separate volumes from Web data.
+
+```bash
+docker compose -f docker-compose.split.yml up -d
+docker compose -f docker-compose.split.yml exec cups lpstat -p
+```
+
+The bridge example is suitable for printers configured by address. The AIO host-network and device-mount setup supports LAN AirPrint discovery and USB hotplug.
+
+## Web Lite Preview
+
+Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The preview prints PDFs, converts OFD, DOCX, XLSX, and PPTX, and assembles invoice and ID card print sheets in the browser. WASM and the frontend are served as separate static files, keeping them and the embedded fonts outside the Go executable.
+
+```bash
+docker compose -f docker-compose.split.yml -f docker-compose.web.lite.yml up -d
+```
+
+For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.split.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Use the full edition for legacy Office files, image preparation, or scheduled printing.
+
 ## Web-Only Image (External CUPS)
 
 Use the web-only image when you already run CUPS. It provides the web interface, multiple users, print records, and Office, OFD, and PDF conversion. It connects to CUPS over TCP via `CUPS_HOST` or over a Unix socket via `CUPS_SOCKET_PATH`.
+
+Web and AIO prepare Office, OFD, and PDF files in the browser by default. If server conversion is needed, the app asks before uploading the original. Preview and printing use the same generated PDF.
 
 | Tags | Contents |
 | --- | --- |

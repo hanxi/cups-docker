@@ -27,6 +27,7 @@
                 @click="router.push('/print')"
               > {{ t('ui.print') }} </UButton>
               <UButton
+                v-if="!webLite"
                 :variant="route.path === '/scheduled' ? 'soft' : 'ghost'"
                 :color="route.path === '/scheduled' ? 'primary' : 'neutral'"
                 size="xs"
@@ -210,11 +211,12 @@ watch(isAdmin, async (admin, _, onCleanup) => {
 const canManageKeys = computed(() => session.value && session.value.username !== 'guest')
 
 // 移动端汉堡菜单项：导航项（仅 admin）与登出分成两组，组间自动加分隔线
+const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
 const menuItems = computed(() => {
   const nav = []
   if (session.value) {
     nav.push({ label: t('ui.print'), icon: 'i-lucide-file-text', onSelect: () => router.push('/print') })
-    nav.push({ label: t('ui.schedules'), icon: 'i-lucide-calendar-clock', onSelect: () => router.push('/scheduled') })
+    if (!webLite) nav.push({ label: t('ui.schedules'), icon: 'i-lucide-calendar-clock', onSelect: () => router.push('/scheduled') })
     if (authConfig.value.localDevices !== false) nav.push({ label: t('ui.scan'), icon: 'i-lucide-scan-line', onSelect: () => router.push('/scan') })
   }
   if (canManageKeys.value && authConfig.value.passkeyEnabled) {

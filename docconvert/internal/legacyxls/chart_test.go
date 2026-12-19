@@ -1,0 +1,70 @@
+package legacyxls
+
+import (
+	"bytes"
+	"encoding/binary"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"math"
+	"testing"
+
+	"github.com/xuri/excelize/v2"
+)
+
+func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	for cell, text := range map[string]string{"A1": "January", "A2": "February", "B1": "20%", "B2": "30%", "B3": "Retail"} {
+		if err := book.SetCellStr("Sheet1", cell, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stream bytes.Buffer
+	biff := func(code uint16, data []byte) {
+		_ = binary.Write(&stream, binary.LittleEndian, code)
+		_ = binary.Write(&stream, binary.LittleEndian, uint16(len(data)))
+		stream.Write(data)
+	}
+	biff(0x0809, []byte{0, 6, 0x10, 0})
+	for i, v := range []float64{.2, .3} {
+		cell := make([]byte, 14)
+		le.PutUint16(cell, uint16(i))
+		le.PutUint16(cell[2:], 1)
+		le.PutUint64(cell[6:], math.Float64bits(v))
+		biff(0x0203, cell)
+	}
+	biff(0x000a, nil)
+	start := stream.Len()
+	biff(0x0809, []byte{0, 6, 0x20, 0})
+	biff(0x1033, nil)
+	biff(0x1003, []byte{1, 0, 1, 0, 2, 0, 2, 0})
+	biff(0x1033, nil)
+	biff(0x1051, []byte{0, 2, 0, 0, 0, 0, 7, 0, 0x3a, 0, 0, 2, 0, 1, 0})
+	biff(0x1051, []byte{1, 2, 0, 0, 0, 0, 11, 0, 0x3b, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0})
+	biff(0x1051, []byte{2, 2, 0, 0, 0, 0, 11, 0, 0x3b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0})
+	biff(0x1034, nil)
+	biff(0x1017, []byte{0, 0, 150, 0, 0, 0})
+	biff(0x1034, nil)
+	biff(0x000a, nil)
+	pending, err := readBIFFChart(t.Context(), stream.Bytes(), &start, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := chartData{
+		sink:    &sink{ctx: t.Context(), book: book, workbookData: stream.Bytes()},
+		sheets:  map[int]worksheet{0: {name: "Sheet1"}},
+		catalog: workbookCatalog{references: []sheetReference{{book: 0, first: 0, last: 0}}, localBooks: []bool{true}},
+		raw:     make(map[int]map[int]sheetplot.ChartValue), budget: maxCells, chartPointsRemaining: maxCells,
+	}
+	chart, err := source.resolve(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chart.Kind != sheetplot.ColumnChart || len(chart.Series) != 1 {
+		t.Fatalf("unexpected chart: %#v", chart)
+	}
+	series := chart.Series[0]
+	if series.Name != "Retail" || series.Categories[0] != "January" || series.Categories[1] != "February" ||
+		series.Values[0] != (sheetplot.ChartValue{.2, true}) || series.Values[1] != (sheetplot.ChartValue{.3, true}) {
+		t.Fatalf("chart lost numeric or formatted source data: %#v", series)
+	}
+}

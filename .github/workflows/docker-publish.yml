@@ -57,34 +57,27 @@ jobs:
           TAG_VER="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
           IS_TAG="${{ github.ref_type == 'tag' && 'true' || 'false' }}"
 
-          # AIO 镜像标签
-          AIO_TAGS="ghcr.io/${REPO_LOWER}:${TAG_VER}"
-          if [ "$IS_TAG" = "true" ]; then
-            AIO_TAGS="${AIO_TAGS},ghcr.io/${REPO_LOWER}:latest"
-          fi
-          if [ -n "$DOCKERHUB_USERNAME" ]; then
-            DH_USER=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
-            AIO_TAGS="${AIO_TAGS},${DH_USER}/cups-web:${TAG_VER}"
+          tags_for() {
+            local suffix="$1"
+            local tags="ghcr.io/${REPO_LOWER}:${TAG_VER}${suffix}"
             if [ "$IS_TAG" = "true" ]; then
-              AIO_TAGS="${AIO_TAGS},${DH_USER}/cups-web:latest"
+              tags="$tags,ghcr.io/${REPO_LOWER}:latest${suffix}"
             fi
-          fi
-
-          # 仅 Web 镜像标签
-          WEB_TAGS="ghcr.io/${REPO_LOWER}:${TAG_VER}-web"
-          if [ "$IS_TAG" = "true" ]; then
-            WEB_TAGS="${WEB_TAGS},ghcr.io/${REPO_LOWER}:latest-web"
-          fi
-          if [ -n "$DOCKERHUB_USERNAME" ]; then
-            DH_USER=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
-            WEB_TAGS="${WEB_TAGS},${DH_USER}/cups-web:${TAG_VER}-web"
-            if [ "$IS_TAG" = "true" ]; then
-              WEB_TAGS="${WEB_TAGS},${DH_USER}/cups-web:latest-web"
+            if [ -n "$DOCKERHUB_USERNAME" ]; then
+              local dh_user
+              dh_user=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
+              tags="$tags,${dh_user}/cups-web:${TAG_VER}${suffix}"
+              if [ "$IS_TAG" = "true" ]; then
+                tags="$tags,${dh_user}/cups-web:latest${suffix}"
+              fi
             fi
-          fi
+            printf '%s' "$tags"
+          }
 
-          echo "aio_tags=${AIO_TAGS}" >> "$GITHUB_OUTPUT"
-          echo "web_tags=${WEB_TAGS}" >> "$GITHUB_OUTPUT"
+          echo "aio_tags=$(tags_for '')" >> "$GITHUB_OUTPUT"
+          echo "web_tags=$(tags_for -web)" >> "$GITHUB_OUTPUT"
+          echo "web_lite_tags=$(tags_for -web-lite)" >> "$GITHUB_OUTPUT"
+          echo "cups_tags=$(tags_for -cups)" >> "$GITHUB_OUTPUT"
           echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push cups-web (multi-arch)
@@ -120,6 +113,39 @@ jobs:
             type=gha,scope=cups-web
             type=gha,scope=cups-web-web
           cache-to: type=gha,scope=cups-web-web,mode=max
+
+      - name: Build and push standalone CUPS (multi-arch)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./
+          file: ./Dockerfile
+          target: cups-runtime
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: ${{ steps.tags.outputs.cups_tags }}
+          cache-from: |
+            type=gha,scope=cups-web
+            type=gha,scope=cups-web-cups
+          cache-to: type=gha,scope=cups-web-cups,mode=max
+
+      - name: Build and push Web Lite preview (multi-arch)
+        if: github.ref_type != 'tag'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./
+          file: ./Dockerfile
+          target: web-lite-runtime
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
+            BUILD_COMMIT=${{ github.sha }}
+          tags: ${{ steps.tags.outputs.web_lite_tags }}
+          cache-from: |
+            type=gha,scope=cups-web
+            type=gha,scope=cups-web-web-lite
+          cache-to: type=gha,scope=cups-web-web-lite,mode=max
 
   output:
     name: Output pushed image refs

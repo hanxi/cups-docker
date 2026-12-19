@@ -1,0 +1,370 @@
+// Package legacyxls translates BIFF5/BIFF8 worksheets into the shared
+// spreadsheet layout pipeline. It keeps the original cell display strings.
+package legacyxls
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
+	"github.com/hanxi/cups-web/docconvert/internal/legacyxls/biff"
+	"github.com/hanxi/cups-web/docconvert/internal/officeart"
+	"github.com/hanxi/cups-web/docconvert/internal/officebinary"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"github.com/xuri/excelize/v2"
+)
+
+const maxCells = 150_000
+
+// ErrUnsupportedLayout reports features whose printed appearance the adapter
+// cannot yet preserve.
+var ErrUnsupportedLayout = errors.New("unsupported legacy workbook print feature")
+
+type worksheet struct {
+	offset, index int
+	hidden        bool
+	printArea     string
+	rowTitles     string
+	colTitles     string
+	name, label   string
+}
+
+type sink struct {
+	ctx            context.Context
+	book           *excelize.File
+	sheet          string
+	next           int
+	remaining      int
+	metadata       []worksheet
+	workbookData   []byte
+	biff8          bool
+	codePage       uint16
+	charts         map[int][]pendingChart
+	pictures       map[string][]Picture
+	shapes         map[string][]Shape
+	drawingFonts   []drawingFont
+	drawingPalette []uint32
+	pictureGroup   []byte
+	pictureStore   []artRecord
+	pictureCache   map[uint32]officeart.Picture
+	printGrids     map[string]bool
+	printScales    map[string]int
+	cellFormats    map[string]map[int]biff.CellFormat
+	rowBreaks      map[string][]PageBreak
+	columnBreaks   map[string][]PageBreak
+	columnWidths   map[string]ColumnWidths
+}
+
+// PageBreak follows After rows or columns and covers the inclusive
+// zero-based range Min through Max on the other axis.
+type PageBreak struct{ After, Min, Max int }
+
+// Workbook carries an in-memory OOXML sheet and BIFF print metadata.
+type Workbook struct {
+	Cells          *bytes.Buffer
+	BandFontSize   float64
+	NormalFontSize float64
+	Order          []string
+	SheetLabels    map[string]string
+	Charts         map[string][]sheetplot.Chart
+	Pictures       map[string][]Picture
+	Shapes         map[string][]Shape
+	ChartSheets    map[string]bool
+	PrintGrids     map[string]bool
+	PrintScales    map[string]int
+	CellFormats    map[string]map[int]biff.CellFormat
+	RowBreaks      map[string][]PageBreak
+	ColumnBreaks   map[string][]PageBreak
+	ColumnWidths   map[string]ColumnWidths
+}
+
+type workbookCatalog struct {
+	sheets, chartSheets []worksheet
+	references          []sheetReference
+	localBooks          []bool
+	biff8               bool
+	codePage            uint16
+	pictureGroup        []byte
+	bandFontSize        float64
+	normalFontSize      float64
+	drawingFonts        []drawingFont
+	drawingPalette      []uint32
+}
+
+func Convert(ctx context.Context, data []byte) (*Workbook, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	container, err := cfb.Open(data)
+	if err != nil {
+		return nil, err
+	}
+	stream, ok := officebinary.RootStream(container, "Workbook")
+	if !ok {
+		stream, ok = officebinary.RootStream(container, "Book")
+		if !ok {
+			return nil, errors.New("legacy Excel workbook stream is missing")
+		}
+	}
+	workbookData, err := stream.Read(64<<20, "Workbook")
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := workbookSheets(workbookData)
+	if err != nil {
+		return nil, err
+	}
+	book := excelize.NewFile()
+	defer book.Close()
+	adapter := &sink{
+		ctx: ctx, book: book, remaining: maxCells, metadata: catalog.sheets, workbookData: workbookData,
+		biff8: catalog.biff8, codePage: catalog.codePage, charts: make(map[int][]pendingChart),
+		pictures: make(map[string][]Picture), pictureGroup: catalog.pictureGroup, pictureCache: make(map[uint32]officeart.Picture),
+		shapes: make(map[string][]Shape), drawingFonts: catalog.drawingFonts, drawingPalette: catalog.drawingPalette,
+		printGrids: make(map[string]bool), printScales: make(map[string]int),
+		cellFormats: make(map[string]map[int]biff.CellFormat),
+		rowBreaks:   make(map[string][]PageBreak), columnBreaks: make(map[string][]PageBreak),
+		columnWidths: make(map[string]ColumnWidths),
+	}
+	if len(catalog.sheets) != 0 {
+		if err := biff.Read(ctx, workbookData, adapter); err != nil {
+			return nil, err
+		}
+	}
+	if adapter.next != len(catalog.sheets) {
+		return nil, errors.New("legacy workbook sheet count changed during import")
+	}
+	rendered, err := adapter.finishCharts(catalog)
+	if err != nil {
+		return nil, err
+	}
+	rendered.ColumnBreaks = adapter.columnBreaks
+	rendered.BandFontSize = catalog.bandFontSize
+	rendered.NormalFontSize = catalog.normalFontSize
+	rendered.ColumnWidths = adapter.columnWidths
+	rendered.RowBreaks = adapter.rowBreaks
+	rendered.PrintScales = adapter.printScales
+	rendered.CellFormats = adapter.cellFormats
+	rendered.Pictures = adapter.pictures
+	rendered.Shapes = adapter.shapes
+	rendered.Cells, err = book.WriteToBuffer()
+	if err != nil {
+		return nil, err
+	}
+	return rendered, nil
+}
+
+func (s *sink) Sheet(label string) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if s.next >= len(s.metadata) {
+		return errors.New("workbook worksheet metadata does not match workbook content")
+	}
+	sheet := &s.metadata[s.next]
+	sheet.label = label
+	name := sheet.name
+	if s.next == 0 {
+		if err := s.book.SetSheetName("Sheet1", name); err != nil {
+			return err
+		}
+	} else if _, err := s.book.NewSheet(name); err != nil {
+		return err
+	}
+	s.sheet = name
+	s.next++
+	if sheet.hidden {
+		return nil
+	}
+	quotedSheet := "'" + strings.ReplaceAll(name, "'", "''") + "'!"
+	if sheet.printArea != "" {
+		if err := s.book.SetDefinedName(&excelize.DefinedName{
+			Name: "_xlnm.Print_Area", Scope: name, RefersTo: quotedSheet + sheet.printArea,
+		}); err != nil {
+			return err
+		}
+	}
+	var titles []string
+	for _, band := range []string{sheet.rowTitles, sheet.colTitles} {
+		if band != "" {
+			titles = append(titles, quotedSheet+band)
+		}
+	}
+	if len(titles) != 0 {
+		if err := s.book.SetDefinedName(&excelize.DefinedName{
+			Name: "_xlnm.Print_Titles", Scope: name, RefersTo: strings.Join(titles, ","),
+		}); err != nil {
+			return err
+		}
+	}
+	return s.readSheetGeometry(sheet.offset)
+}
+
+func (s *sink) Cell(row, column int, value string, format biff.CellFormat) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if s.remaining <= 0 {
+		return errors.New("legacy workbook exceeds cell budget")
+	}
+	s.remaining--
+	cell, err := excelize.CoordinatesToCellName(column+1, row+1)
+	if err != nil {
+		return err
+	}
+	if s.printScales[s.sheet] > 0 && format.HasAlignment {
+		formats := s.cellFormats[s.sheet]
+		if formats == nil {
+			formats = make(map[int]biff.CellFormat)
+			s.cellFormats[s.sheet] = formats
+		}
+		formats[column+1+excelize.MaxColumns*row] = format
+	}
+	return s.book.SetCellStr(s.sheet, cell, value)
+}
+
+type record struct {
+	code int
+	data []byte
+}
+
+func nextRecord(data []byte, pos *int) (record, error) {
+	if *pos < 0 || *pos > len(data)-4 {
+		return record{}, errors.New("truncated BIFF record header")
+	}
+	start := *pos + 4
+	size := int(binary.LittleEndian.Uint16(data[*pos+2:]))
+	if size > len(data)-start {
+		return record{}, errors.New("truncated BIFF record data")
+	}
+	r := record{code: int(binary.LittleEndian.Uint16(data[*pos:])), data: data[start : start+size]}
+	*pos = start + size
+	return r, nil
+}
+
+func workbookSheets(data []byte) (workbookCatalog, error) {
+	catalog := workbookCatalog{codePage: 1252}
+	var names [][]byte
+	var references []sheetReference
+	var internalBooks []bool
+	var xfFonts []uint16
+	normalXF := -1
+	pos := 0
+	first, err := nextRecord(data, &pos)
+	if err != nil || first.code != 0x0809 || len(first.data) < 4 {
+		return workbookCatalog{}, errors.New("invalid workbook BOF")
+	}
+	catalog.biff8 = le.Uint16(first.data) == 0x0600
+	sheetIndex := 0
+	for {
+		rec, err := nextRecord(data, &pos)
+		if err != nil {
+			return workbookCatalog{}, err
+		}
+		switch rec.code {
+		case 0x000a: // EOF
+			catalog.references, catalog.localBooks = references, internalBooks
+			if catalog.bandFontSize == 0 {
+				catalog.bandFontSize = 10
+			}
+			catalog.normalFontSize = catalog.bandFontSize
+			if normalXF >= 0 && normalXF < len(xfFonts) {
+				if font, ok := drawingFontForID(catalog.drawingFonts, xfFonts[normalXF]); ok {
+					catalog.normalFontSize = font.size
+				}
+			}
+			return catalog, applyPrintNames(catalog.sheets, names, references, internalBooks, catalog.biff8)
+		case 0x002f:
+			return workbookCatalog{}, errors.New("encrypted Excel workbook")
+		case 0x0042: // CODEPAGE
+			if len(rec.data) == 2 {
+				catalog.codePage = le.Uint16(rec.data)
+			}
+		case 0x0031: // FONT. The first font supplies the default header/footer size.
+			if len(catalog.drawingFonts) < 1022 {
+				var font drawingFont
+				if len(rec.data) >= 6 {
+					font.size, font.color = float64(le.Uint16(rec.data))/20, le.Uint16(rec.data[4:])
+				}
+				catalog.drawingFonts = append(catalog.drawingFonts, font)
+			}
+			if catalog.bandFontSize == 0 && len(rec.data) >= 2 {
+				size := float64(le.Uint16(rec.data)) / 20
+				if size >= 1 && size <= 409 {
+					catalog.bandFontSize = size
+				}
+			}
+		case 0x00e0: // XF. Preserve the index even for a truncated font reference.
+			if len(xfFonts) < 4096 {
+				id := ^uint16(0)
+				if len(rec.data) >= 2 {
+					id = le.Uint16(rec.data)
+				}
+				xfFonts = append(xfFonts, id)
+			}
+		case 0x0293: // STYLE. Built-in style 0 is Normal.
+			if len(rec.data) >= 4 && le.Uint16(rec.data)&0x8000 != 0 && rec.data[2] == 0 {
+				normalXF = int(le.Uint16(rec.data) & 0x0fff)
+			}
+		case 0x0092: // PALETTE
+			if len(rec.data) >= 2 {
+				count := int(le.Uint16(rec.data))
+				if count <= len(defaultDrawingPalette) && len(rec.data) == 2+count*4 {
+					catalog.drawingPalette = make([]uint32, count)
+					for i := range count {
+						catalog.drawingPalette[i] = le.Uint32(rec.data[2+i*4:]) & 0xffffff
+					}
+				}
+			}
+		case 0x00eb: // MSODRAWINGGROUP
+			catalog.pictureGroup, pos, err = collectWorkbookDrawingGroup(data, rec.data, pos)
+			if err != nil {
+				return workbookCatalog{}, err
+			}
+		case 0x0085: // BOUNDSHEET
+			if len(rec.data) < 6 {
+				return workbookCatalog{}, errors.New("invalid BOUNDSHEET")
+			}
+			// The intermediate XLSX requires unique, short worksheet names.
+			// Retain the source name separately for printed fields.
+			sheet := worksheet{offset: int(le.Uint32(rec.data)), hidden: rec.data[4] != 0,
+				index: sheetIndex, name: "Sheet" + strconv.Itoa(sheetIndex+1)}
+			switch rec.data[5] {
+			case 0:
+				catalog.sheets = append(catalog.sheets, sheet)
+			case 2:
+				if !sheet.hidden {
+					if !catalog.biff8 || len(rec.data) < 8 {
+						return workbookCatalog{}, ErrUnsupportedLayout
+					}
+					sheet.label, err = chartUnicode(rec.data[7:], int(rec.data[6]))
+					if err != nil {
+						return workbookCatalog{}, err
+					}
+					catalog.chartSheets = append(catalog.chartSheets, sheet)
+				}
+			}
+			sheetIndex++
+		case 0x0018: // NAME
+			if len(rec.data) >= 2 && rec.data[0]&0x20 != 0 {
+				names = append(names, rec.data)
+			}
+		case 0x01ae: // SUPBOOK
+			internalBooks = append(internalBooks, len(rec.data) == 4 && le.Uint16(rec.data[2:]) == 0x0401)
+		case 0x0017: // EXTERNSHEET
+			if !catalog.biff8 || len(rec.data) < 2 {
+				continue
+			}
+			for i, count := 0, int(le.Uint16(rec.data)); i < count && 2+6*(i+1) <= len(rec.data); i++ {
+				ref := rec.data[2+6*i:]
+				references = append(references, sheetReference{
+					book: int(le.Uint16(ref)), first: int(le.Uint16(ref[2:])), last: int(le.Uint16(ref[4:])),
+				})
+			}
+		}
+	}
+}

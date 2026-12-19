@@ -1,0 +1,324 @@
+package legacyxls
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"math"
+	"strconv"
+	"unicode/utf16"
+)
+
+const (
+	maxChartSeries = 64
+	maxChartPoints = 4096
+)
+
+type pendingChart struct {
+	chart  sheetplot.Chart
+	source int
+	series []chartSourceSeries
+	cache  map[chartCacheKey]chartDatum
+	titles [3]chartSource
+}
+
+type chartCacheKey struct{ kind, series, row int }
+
+type chartDatum struct {
+	value sheetplot.ChartValue
+	text  string
+}
+
+type chartSourceSeries struct {
+	text       string
+	sources    [3]chartSource
+	points     int
+	categories int
+	color      [3]uint8
+	hasColor   bool
+}
+
+type chartSource struct {
+	reference []byte
+	linked    bool
+}
+
+func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (pendingChart, error) {
+	bof, err := nextRecord(data, offset)
+	if err != nil || bof.code != 0x0809 || len(bof.data) < 4 || le.Uint16(bof.data[2:]) != 0x0020 {
+		return pendingChart{}, errors.New("invalid BIFF chart BOF")
+	}
+	result := pendingChart{source: source, cache: make(map[chartCacheKey]chartDatum)}
+	depth, seriesDepth, axis, cacheKind := 0, -1, -1, 0
+	cacheRecords := 0
+	var title string
+	var titleSource chartSource
+	seriesRecord := func() *chartSourceSeries {
+		if seriesDepth < 0 {
+			return nil
+		}
+		return &result.series[len(result.series)-1]
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return pendingChart{}, err
+		}
+		rec, err := nextRecord(data, offset)
+		if err != nil {
+			return pendingChart{}, err
+		}
+		switch rec.code {
+		case 0x000a:
+			if depth != 0 || result.chart.Kind == "" || len(result.series) == 0 {
+				return pendingChart{}, fmt.Errorf("%w: incomplete chart", ErrUnsupportedLayout)
+			}
+			return result, nil
+		case 0x1033: // Begin
+			depth++
+		case 0x1034: // End
+			depth--
+			if depth < 0 {
+				return pendingChart{}, errors.New("unbalanced BIFF chart records")
+			}
+			if depth == seriesDepth {
+				seriesDepth = -1
+			}
+		case 0x1002: // Chart: ideal aspect ratio of a standalone chart.
+			if len(rec.data) < 16 {
+				return pendingChart{}, errors.New("truncated BIFF chart geometry")
+			}
+			result.chart.Width = float64(int32(le.Uint32(rec.data[8:]))) / 65536
+			result.chart.Height = float64(int32(le.Uint32(rec.data[12:]))) / 65536
+		case 0x1003: // Series
+			if len(rec.data) < 8 || seriesDepth >= 0 || len(result.series) >= maxChartSeries {
+				return pendingChart{}, fmt.Errorf("%w: invalid or excessive chart series", ErrUnsupportedLayout)
+			}
+			categories, values := int(le.Uint16(rec.data[4:])), int(le.Uint16(rec.data[6:]))
+			if values < 1 || max(values, categories) > maxChartPoints {
+				return pendingChart{}, fmt.Errorf("%w: invalid chart point count", ErrUnsupportedLayout)
+			}
+			seriesDepth = depth
+			result.series = append(result.series, chartSourceSeries{points: values, categories: categories})
+		case 0x1051: // BRAI
+			id, src, err := readChartSource(rec.data)
+			if err != nil {
+				return pendingChart{}, err
+			}
+			if series := seriesRecord(); series != nil && id < 3 {
+				series.sources[id] = src
+			} else if series == nil && id == 0 {
+				titleSource = src
+			}
+		case 0x100d: // SeriesText
+			if len(rec.data) < 3 {
+				return pendingChart{}, errors.New("truncated BIFF chart caption")
+			}
+			text, err := chartUnicode(rec.data[3:], int(rec.data[2]))
+			if err != nil {
+				return pendingChart{}, err
+			}
+			if series := seriesRecord(); series != nil {
+				series.text = text
+			} else {
+				title = text
+			}
+		case 0x1025: // Text: start a new title/label collection.
+			title, titleSource = "", chartSource{}
+		case 0x1027: // ObjectLink
+			if len(rec.data) < 6 {
+				return pendingChart{}, errors.New("truncated BIFF chart title link")
+			}
+			switch index := int(le.Uint16(rec.data)); index {
+			case 1, 2, 3:
+				text := [...]*string{&result.chart.Title, &result.chart.YTitle, &result.chart.XTitle}
+				*text[index-1] = title
+				result.titles[index-1] = titleSource
+			}
+		case 0x100a, 0x1007: // AreaFormat or LineFormat.
+			// The series style is part of the first DataFormat collection.
+			flagsAt := 8
+			if rec.code == 0x100a {
+				flagsAt = 10
+			}
+			if series := seriesRecord(); series != nil && !series.hasColor && len(rec.data) >= flagsAt+2 &&
+				le.Uint16(rec.data[flagsAt:])&1 == 0 {
+				copy(series.color[:], rec.data[:3])
+				series.hasColor = true
+			}
+		case 0x101d: // Axis.
+			if len(rec.data) >= 2 {
+				axis = int(le.Uint16(rec.data))
+			}
+		case 0x101f: // ValueRange.
+			if len(rec.data) < 42 || axis < 0 || axis > 1 {
+				return pendingChart{}, fmt.Errorf("%w: invalid chart axis", ErrUnsupportedLayout)
+			}
+			value, err := decodeChartAxis(rec.data)
+			if err != nil {
+				return pendingChart{}, err
+			}
+			if axis == 0 {
+				result.chart.XAxis = value
+			} else {
+				result.chart.YAxis = value
+			}
+		case 0x1015: // Legend.
+			result.chart.Legend = true
+		case 0x1017, 0x1018, 0x1019, 0x101a, 0x101b:
+			if err := readBIFFChartKind(&result.chart, rec); err != nil {
+				return pendingChart{}, err
+			}
+		case 0x103a, 0x103e, 0x103f, 0x1061, 0x1063:
+			// 3-D, surface/radar, pie-of-pie, and drop-bar groups require
+			// geometry outside the supported two-dimensional chart layout.
+			return pendingChart{}, fmt.Errorf("%w: chart record 0x%04x", ErrUnsupportedLayout, rec.code)
+		case 0x1065: // SIIndex: values, categories, or bubbles.
+			if len(rec.data) != 2 {
+				return pendingChart{}, errors.New("invalid BIFF chart cache index")
+			}
+			cacheKind = int(le.Uint16(rec.data))
+		case 0x0203, 0x0204, 0x0201, 0x0205:
+			if cacheKind == 1 || cacheKind == 2 {
+				cacheRecords++
+				if cacheRecords > maxCells {
+					return pendingChart{}, fmt.Errorf("%w: excessive BIFF chart cache", ErrUnsupportedLayout)
+				}
+				if err := result.readCacheCell(cacheKind, rec); err != nil {
+					return pendingChart{}, err
+				}
+			}
+		case 0x0809:
+			return pendingChart{}, fmt.Errorf("%w: nested BIFF chart", ErrUnsupportedLayout)
+		}
+	}
+}
+
+func decodeChartAxis(data []byte) (sheetplot.ChartAxis, error) {
+	flags := le.Uint16(data[40:])
+	axis := sheetplot.ChartAxis{
+		Min: math.Float64frombits(le.Uint64(data)), Max: math.Float64frombits(le.Uint64(data[8:])),
+		FixedMin: flags&1 == 0, FixedMax: flags&2 == 0, Reverse: flags&0x40 != 0,
+	}
+	if flags&0x20 != 0 || axis.FixedMin && !validChartNumber(axis.Min) || axis.FixedMax && !validChartNumber(axis.Max) {
+		return sheetplot.ChartAxis{}, fmt.Errorf("%w: unsupported chart axis scale", ErrUnsupportedLayout)
+	}
+	return axis, nil
+}
+
+func readBIFFChartKind(chart *sheetplot.Chart, rec record) error {
+	if chart.Kind != "" {
+		return fmt.Errorf("%w: combined chart groups", ErrUnsupportedLayout)
+	}
+	if len(rec.data) < 2 {
+		return errors.New("truncated BIFF chart type")
+	}
+	switch rec.code {
+	case 0x1017:
+		if len(rec.data) < 6 {
+			return errors.New("truncated BIFF bar chart")
+		}
+		flags := le.Uint16(rec.data[4:])
+		chart.Kind = sheetplot.ColumnChart
+		if flags&1 != 0 {
+			chart.Kind = sheetplot.BarChart
+		}
+		chart.Stacked, chart.Percent = flags&2 != 0, flags&4 != 0
+	case 0x1018, 0x101a:
+		flags := le.Uint16(rec.data)
+		chart.Kind = sheetplot.LineChart
+		if rec.code == 0x101a {
+			chart.Kind = sheetplot.AreaChart
+		}
+		chart.Stacked, chart.Percent = flags&1 != 0, flags&2 != 0
+		if chart.Stacked || chart.Percent {
+			return fmt.Errorf("%w: stacked line or area chart", ErrUnsupportedLayout)
+		}
+	case 0x1019:
+		if len(rec.data) < 6 {
+			return errors.New("truncated BIFF pie chart")
+		}
+		chart.Kind = sheetplot.PieChart
+		chart.FirstSlice = float64(le.Uint16(rec.data))
+		if p := le.Uint16(rec.data[2:]); p > 0 {
+			if p > 90 {
+				return fmt.Errorf("%w: invalid doughnut hole size", ErrUnsupportedLayout)
+			}
+			chart.Kind = sheetplot.DoughnutChart
+			chart.HolePercent = float64(p)
+		}
+	case 0x101b:
+		if len(rec.data) < 6 || le.Uint16(rec.data[4:])&1 != 0 {
+			return fmt.Errorf("%w: bubble chart", ErrUnsupportedLayout)
+		}
+		chart.Kind = sheetplot.ScatterChart
+	}
+	return nil
+}
+
+func readChartSource(data []byte) (int, chartSource, error) {
+	if len(data) < 8 {
+		return 0, chartSource{}, errors.New("truncated BIFF chart source")
+	}
+	size := int(le.Uint16(data[6:]))
+	if size > len(data)-8 || data[1] > 2 {
+		return 0, chartSource{}, errors.New("invalid BIFF chart source")
+	}
+	return int(data[0]), chartSource{reference: data[8 : 8+size], linked: data[1] == 2}, nil
+}
+
+func chartUnicode(data []byte, count int) (string, error) {
+	if len(data) == 0 || count < 0 || data[0]&^byte(1) != 0 {
+		return "", errors.New("invalid BIFF chart string")
+	}
+	w := 1 + int(data[0])
+	if count*w > len(data)-1 {
+		return "", errors.New("truncated BIFF chart string")
+	}
+	units := make([]uint16, count)
+	for i := range units {
+		if w == 1 {
+			units[i] = uint16(data[1+i])
+		} else {
+			units[i] = le.Uint16(data[1+2*i:])
+		}
+	}
+	return string(utf16.Decode(units)), nil
+}
+
+func (chart *pendingChart) readCacheCell(kind int, r record) error {
+	if len(r.data) < 6 {
+		return errors.New("truncated BIFF chart data cache")
+	}
+	key := chartCacheKey{kind: kind, row: int(le.Uint16(r.data)), series: int(le.Uint16(r.data[2:]))}
+	if key.row >= maxChartPoints || key.series >= maxChartSeries {
+		return fmt.Errorf("%w: BIFF chart cache index out of bounds", ErrUnsupportedLayout)
+	}
+	var datum chartDatum
+	switch r.code {
+	case 0x0203:
+		if len(r.data) < 14 {
+			return errors.New("truncated BIFF chart cache value")
+		}
+		number := math.Float64frombits(le.Uint64(r.data[6:]))
+		if validChartNumber(number) {
+			datum.value = sheetplot.ChartValue{Number: number, Valid: true}
+			datum.text = strconv.FormatFloat(number, 'g', -1, 64)
+		}
+	case 0x0204:
+		if len(r.data) < 8 {
+			return errors.New("truncated BIFF chart cache label")
+		}
+		text, err := chartUnicode(r.data[8:], int(le.Uint16(r.data[6:])))
+		if err != nil {
+			return err
+		}
+		datum.text = text
+	}
+	chart.cache[key] = datum
+	return nil
+}
+
+func validChartNumber(number float64) bool {
+	return !math.IsNaN(number) && !math.IsInf(number, 0) && math.Abs(number) <= 1e100
+}

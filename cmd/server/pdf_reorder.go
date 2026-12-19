@@ -1,6 +1,9 @@
+//go:build !web_lite
+
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,7 +69,7 @@ func reorderPDFForManualDuplex(inputPath string, totalPages int, paperSize strin
 	for i, p := range realPages {
 		pageStrs[i] = strconv.Itoa(p)
 	}
-	if err := api.CollectFile(inputPath, collectPath, pageStrs, conf); err != nil {
+	if err := api.CollectFile(context.Background(), inputPath, collectPath, pageStrs, conf); err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("pdfcpu collect: %w", err)
 	}
@@ -84,7 +87,7 @@ func reorderPDFForManualDuplex(inputPath string, totalPages int, paperSize strin
 
 	// Merge: blank + collected (even reversed)
 	outPath := filepath.Join(tmpDir, "final.pdf")
-	if err := api.MergeCreateFile([]string{blankPath, collectPath}, outPath, false, conf); err != nil {
+	if err := api.MergeCreateFile(context.Background(), []string{blankPath, collectPath}, outPath, false, conf); err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("pdfcpu merge: %w", err)
 	}

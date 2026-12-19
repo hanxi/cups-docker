@@ -138,6 +138,7 @@ func TestPhotoCustomPaperOrientation(t *testing.T) {
 }
 
 func TestPhotoSourcesPrintReprintDownloadAndCleanup(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir
@@ -438,6 +439,7 @@ func TestPhotoAssetMigration(t *testing.T) {
 }
 
 func TestPhotoRejectedUploadRollsBackAssets(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir
 	appStore, uploadDir = s, t.TempDir()

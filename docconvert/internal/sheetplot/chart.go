@@ -1,0 +1,61 @@
+// Package sheetplot defines the data and placement of spreadsheet charts.
+package sheetplot
+
+import "errors"
+
+var ErrUnsupported = errors.New("unsupported spreadsheet chart feature")
+
+const (
+	ColumnChart   = "column"
+	BarChart      = "bar"
+	LineChart     = "line"
+	PieChart      = "pie"
+	DoughnutChart = "doughnut"
+	ComboChart    = "combo"
+	ScatterChart  = "scatter"
+	AreaChart     = "area"
+)
+
+// ChartAnchor locates an embedded chart using one-based worksheet coordinates.
+// Fractions use 1024 parts of a column and 256 parts of a row.
+type ChartAnchor struct {
+	Left, Top, Right, Bottom    int
+	LeftFraction, RightFraction int
+	TopFraction, BottomFraction int
+}
+
+type Chart struct {
+	Kind, Title, XTitle, YTitle string
+	Anchor                      *ChartAnchor
+	DrawOrder                   int
+	Series                      []ChartSeries
+	Stacked, Percent, Legend    bool
+	LinkScatterPoints           bool
+	HideScatterMarkers          bool
+	FirstSlice, HolePercent     float64
+	EmptyCells                  string
+	XAxis, YAxis                ChartAxis
+	Width, Height               float64
+}
+
+type ChartSeries struct {
+	Kind       string
+	Name       string
+	Categories []string
+	Values, X  []ChartValue
+	Color      [3]uint8
+	HasColor   bool
+}
+
+type ChartValue struct {
+	Number float64
+	Valid  bool
+}
+
+type ChartAxis struct {
+	Min, Max           float64
+	FixedMin, FixedMax bool
+	Reverse            bool
+}
+
+func (c Chart) Circular() bool { return c.Kind == PieChart || c.Kind == DoughnutChart }

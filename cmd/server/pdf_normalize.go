@@ -18,7 +18,7 @@ import (
 //
 // OutputPath  标准化后的 PDF 绝对路径；passthrough 模式下即输入原路径
 // Cleanup     临时目录清理函数（若无临时产物则为 nil）
-// Method      实际走了哪条路径："ghostscript" / "libreoffice" / "passthrough"
+// Method      实际走了哪条路径："go" / "ghostscript" / "libreoffice" / "passthrough"
 // Warnings    降级原因、失败子步骤等诊断信息（仅用于日志，不参与控制流）
 type normalizePDFResult struct {
 	OutputPath string
@@ -37,9 +37,12 @@ type normalizePDFResult struct {
 //   - 未安装：`[pdf-normalize] ghostscript not installed, skipped` —— 友好提醒
 //   - 失败：`[pdf-normalize] ghostscript failed: <err>` —— 真实错误
 //
-// 失败不会返回 error（除非输入文件本身不可读），调用方只需关注 result.Method
-// 来决定是否使用标准化后的产物。
+// 兼容模式在所有引擎失败后返回原文件。纯 Go 验收模式直接返回修复错误。
 func normalizePDF(ctx context.Context, inputPath string) (*normalizePDFResult, error) {
+	return normalizePDFWithPreference(ctx, inputPath, false, false)
+}
+
+func normalizePDFWithPreference(ctx context.Context, inputPath string, preferGo, allowFontFallback bool) (*normalizePDFResult, error) {
 	if _, err := os.Stat(inputPath); err != nil {
 		return nil, fmt.Errorf("normalizePDF: stat input: %w", err)
 	}
@@ -50,6 +53,26 @@ func normalizePDF(ctx context.Context, inputPath string) (*normalizePDFResult, e
 
 	res := &normalizePDFResult{Method: "passthrough", OutputPath: inputPath}
 	inName := filepath.Base(inputPath)
+
+	strict := goOnlyDocumentEngine()
+	if strict || preferGo || allowFontFallback || os.Getenv("PDF_NORMALIZER") == "go" {
+		dir, err := os.MkdirTemp("", "repair-pdf-")
+		if err != nil {
+			return nil, err
+		}
+		out := filepath.Join(dir, "output.pdf")
+		if err := repairPDFWithGo(nctx, inputPath, out, allowFontFallback); err == nil {
+			return &normalizePDFResult{
+				Method: "go", OutputPath: out, Cleanup: func() { _ = os.RemoveAll(dir) },
+			}, nil
+		} else {
+			_ = os.RemoveAll(dir)
+			if strict {
+				return nil, fmt.Errorf("Go PDF repair: %w", err)
+			}
+			res.Warnings = append(res.Warnings, summarizeToolError("go", err))
+		}
+	}
 
 	// 1. Ghostscript 优先
 	if path, cleanup, mode, err := runGhostscriptNormalize(nctx, inputPath); err == nil {

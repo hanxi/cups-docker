@@ -194,6 +194,10 @@ if command -v ipp-usb >/dev/null 2>&1; then
     (ipp-usb >/var/log/ipp-usb/ipp-usb.log 2>&1 &) || true
 fi
 
+if [ "${1:-}" = "--cups-only" ]; then
+    exec /usr/sbin/cupsd -f
+fi
+
 # ══════════════════════════════════════════════════════════════
 # 6b. 外部 CUPS 冲突检测（issue #79）
 # ══════════════════════════════════════════════════════════════
@@ -300,7 +304,10 @@ fi
 # 打到宿主 cupsd 会成功但意义不大，直接跳过省 30s 等待窗口。
 if [ "$SKIP_CUPSD" != "1" ]; then
 for i in $(seq 1 30); do
-    lpstat -r >/dev/null 2>&1 && break
+    # lpstat exits successfully even when the scheduler is not running.
+    if LC_ALL=C lpstat -h localhost:631 -r 2>/dev/null | grep -Fxq 'scheduler is running'; then
+        break
+    fi
     sleep 1
 done
 fi

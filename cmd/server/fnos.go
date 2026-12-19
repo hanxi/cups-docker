@@ -26,7 +26,7 @@ func deploymentMode() string {
 func deploymentFeature(handler http.HandlerFunc, feature string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mode := deploymentMode()
-		if mode == "fnos-web" || (mode == "fnos-aio" && feature == "install") {
+		if webLite || mode == "fnos-web" || (mode == "fnos-aio" && feature == "install") {
 			writeJSONError(w, http.StatusNotImplemented, "feature unavailable in this deployment")
 			return
 		}

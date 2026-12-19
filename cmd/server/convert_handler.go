@@ -47,6 +47,10 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	// 优先处理多文件字段（图片合并场景）
 	if r.MultipartForm != nil {
 		if headers, ok := r.MultipartForm.File["files"]; ok && len(headers) > 0 {
+			if r.FormValue("scale_percent") != "" {
+				writeJSONError(w, http.StatusBadRequest, "scale_percent accepts one prepared PDF")
+				return
+			}
 			imageLayout.PhotoDates, err = parsePhotoDates(r.FormValue("photo_dates"), len(headers))
 			if err != nil {
 				writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -103,8 +107,30 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	kind := detectFileKind(inPath, fh.Filename)
+	if scale := r.FormValue("scale_percent"); scale != "" {
+		percent, valid := parseScalePercent(scale)
+		if kind != fileKindPDF || !fileHasPDFHeader(inPath) || !valid || percent < minScalePercent || percent > maxScalePercent || r.FormValue("normalize") == "true" {
+			writeJSONError(w, http.StatusBadRequest, "scale_percent requires a PDF and an integer from 10 to 400")
+			return
+		}
+		path := inPath
+		if percent != 100 {
+			path = inPath + ".scaled.pdf"
+			defer os.Remove(path)
+			if err := scalePDFByPercent(ctx, inPath, path, percent); err != nil {
+				writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(err))
+				return
+			}
+		}
+		base := filepath.Base(fh.Filename)
+		streamPDF(w, path, strings.TrimSuffix(base, filepath.Ext(base))+".pdf")
+		return
+	}
+
+	var allowFontFallback bool
 	if kind == fileKindOffice || (kind == fileKindPDF && r.FormValue("normalize") == "true") {
-		if !isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback")) {
+		allowFontFallback = isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback"))
+		if !allowFontFallback {
 			if missing, _ := checkDocumentMissingFonts(ctx, inPath, fh.Filename); len(missing) > 0 {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
@@ -132,9 +158,13 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 		// 否则原样回传，预览端使用原始字节，打印端也读同一份字节，预览/打印一致。
 		if r.FormValue("normalize") == "true" {
 			diagnosePDF(inPath)
-			res, normErr := normalizePDF(ctx, inPath)
+			repairRequired := r.FormValue("repair_required") == "true"
+			res, normErr := normalizePDFWithPreference(ctx, inPath, repairRequired, allowFontFallback)
 			if normErr != nil {
 				err = normErr
+			} else if repairRequired && res.Method == "passthrough" {
+				writeJSONError(w, http.StatusUnprocessableEntity, "PDF could not be repaired")
+				return
 			} else {
 				outPath = res.OutputPath
 				if res.Cleanup != nil {
@@ -148,7 +178,7 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 			outCleanup = func() {}
 		}
 	default:
-		outPath, outCleanup, err = convertOfficeToPDF(ctx, inPath)
+		outPath, outCleanup, err = convertOfficeToPDF(ctx, inPath, fh.Filename)
 	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, convertErrMsg(err))

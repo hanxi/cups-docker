@@ -1,3 +1,5 @@
+//go:build !web_lite
+
 package frontend
 
 import "embed"

@@ -361,7 +361,7 @@
     "merge_complete": "合并成功",
     "merge_failed": "合并失败",
     "refresh_devices": "刷新设备",
-    "the_aio_image_includes_scanimage_and_several_sane_backends_zero": "AIO 镜像自带 scanimage 与多种 SANE 后端。zeroconf 类零配置后端(如 hpljm1005: / escl:)通常可直接工作;同一台设备若同时列出 hpaio: 与 hpljm1005:,优先选后者。选中设备后系统会做一次快速可用性探测,若打开失败请换其它后端再试。PDF 会先扫成 PNG,再用 img2pdf 无损嵌入合成。",
+    "the_aio_image_includes_scanimage_and_several_sane_backends_zero": "本机部署需要安装 scanimage 与对应的 SANE 后端。zeroconf 类零配置后端(如 hpljm1005: / escl:)通常可直接工作;同一台设备若同时列出 hpaio: 与 hpljm1005:,优先选后者。选中设备后系统会做一次快速可用性探测,若打开失败请换其它后端再试。PDF 会先扫成 PNG,再用 img2pdf 无损嵌入合成。",
     "scan_settings": "扫描参数",
     "device": "设备",
     "refresh_the_device_list_first": "请先刷新设备列表",

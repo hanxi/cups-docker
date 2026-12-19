@@ -361,7 +361,7 @@
     "merge_complete": "Merge complete",
     "merge_failed": "Merge failed",
     "refresh_devices": "Refresh devices",
-    "the_aio_image_includes_scanimage_and_several_sane_backends_zero": "The AIO image includes scanimage and several SANE backends. Zero-configuration backends such as hpljm1005: / escl: usually work directly. If a device appears under both hpaio: and hpljm1005:, try the latter first. Selecting a device checks whether the backend can open it; try another backend if it fails. PDF scans are captured as PNG, then embedded losslessly using img2pdf.",
+    "the_aio_image_includes_scanimage_and_several_sane_backends_zero": "A local deployment needs scanimage and the matching SANE backend. Zero-configuration backends such as hpljm1005: / escl: usually work directly. If a device appears under both hpaio: and hpljm1005:, try the latter first. Selecting a device checks whether the backend can open it; try another backend if it fails. PDF scans are captured as PNG, then embedded losslessly using img2pdf.",
     "scan_settings": "Scan settings",
     "device": "Device",
     "refresh_the_device_list_first": "Refresh the device list first",

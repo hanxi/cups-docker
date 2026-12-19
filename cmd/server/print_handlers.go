@@ -18,13 +18,14 @@ import (
 )
 
 type printResp struct {
-	JobID    string `json:"jobId,omitempty"`
-	OK       bool   `json:"ok"`
-	Pages    int    `json:"pages"`
-	Sides    string `json:"sides"`
-	IsDuplex bool   `json:"isDuplex"`
-	IsColor  bool   `json:"isColor"`
-	Copies   int    `json:"copies"`
+	JobID            string `json:"jobId,omitempty"`
+	OK               bool   `json:"ok"`
+	Pages            int    `json:"pages"`
+	Sides            string `json:"sides"`
+	IsDuplex         bool   `json:"isDuplex"`
+	IsColor          bool   `json:"isColor"`
+	Copies           int    `json:"copies"`
+	PreprocessStatus string `json:"preprocessStatus,omitempty"`
 }
 
 func printJobOrientation(orientation string, kind fileKind) string {
@@ -145,6 +146,14 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to save file")
 		return
+	}
+
+	var preprocessState preprocessStatus
+	if parsePreprocessValue(r.FormValue("preprocess")) {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			preprocessState = runUploadPreprocess(r.Context(), storedAbs, timeoutSec)
+		}
 	}
 
 	var photoLayout store.PhotoLayout
@@ -522,12 +531,13 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(printResp{
-		JobID:    job,
-		OK:       true,
-		Pages:    pages,
-		Sides:    sides,
-		IsDuplex: isDuplex,
-		IsColor:  isColor,
-		Copies:   copies,
+		JobID:            job,
+		OK:               true,
+		Pages:            pages,
+		Sides:            sides,
+		IsDuplex:         isDuplex,
+		IsColor:          isColor,
+		Copies:           copies,
+		PreprocessStatus: string(preprocessState),
 	})
 }

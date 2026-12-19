@@ -124,6 +124,7 @@ cups-web/
 | GET | `/api/csrf` | 刷新 csrf token |
 | GET | `/api/session` | 查询会话 |
 | GET | `/api/version` | 构建版本号 |
+| GET | `/api/public-settings` | 登录前可读的少量设置：`customCss`、`guestMode`、`preprocessAvailable`（布尔，有没有配上传预处理命令；只说有没有，**不暴露命令路径**） |
 | GET | `/api/auth/config` | `{passkeyEnabled, oidcEnabled, localLogin, oidcButtonText, localDevices}`，登录页据此渲染 |
 | GET | `/api/oidc/login` · `/api/oidc/callback` | OIDC 登录跳转 / 回调，仅 `OIDC_ENABLED=true` 注册，见 [docs/oidc.md](docs/oidc.md) |
 | POST | `/api/passkey/login/begin` · `login/finish` | Passkey 可发现凭证登录（免用户名），仅 `PASSKEY_ENABLED=true` 注册 |
@@ -287,6 +288,8 @@ cups-web/
 | `photo_date_watermark` | `"true"` / `"false"` | 照片日期水印 |
 | `watermark_text` | string | 文字水印，空串清除继承的水印 |
 | `allow_font_fallback` | `"true"` / `"false"` | 是否为本次请求允许字体替换，系统设置也可全局允许 |
+| `preprocess` | `"true"` / `"false"` | 只有 `"true"` 跑上传预处理脚本；别的值（含以后可能的编号/逗号列表）都当不处理、不报错，值语法留了口子 |
+| `preprocess_timeout` | int（秒，1–60） | 本次预处理预算；夹到 1–60，还受设置键 `upload_preprocess_timeout_sec` 上限和接口剩余预算（≤60s）限制，只能缩短、抬不高 |
 | `per_page` | `1` / `2` / `4` / `6` / `9` | 每页照片张数，默认 1 |
 | `rotations` | 逗号分隔的 `0` / `90` / `180` / `270` | 与照片一一对应的旋转角度，默认全为 0 |
 | `name` | string | 合并多张照片时使用的 PDF 文件名 |
@@ -351,7 +354,7 @@ SQLite，`WAL` + `foreign_keys`；迁移在 `store.go::migrate()` 中用幂等 S
 
 ### `settings`
 
-KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_pages_per_job`、`max_upload_bytes`、`custom_css`、`guest_mode`、`allow_font_fallback`（`0` = 缺字体预检阻断，`1` = 允许自动替换）、`session_hash_key` / `session_block_key`。
+KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_pages_per_job`、`max_upload_bytes`、`custom_css`、`guest_mode`、`allow_font_fallback`（`0` = 缺字体预检阻断，`1` = 允许自动替换）、`upload_preprocess_cmd`（预处理脚本绝对路径，留空关闭；保存前须已存在且可执行）、`upload_preprocess_timeout_sec`（默认 30，1–60，既是默认预算也是上限）、`session_hash_key` / `session_block_key`。详见 [docs/upload-preprocess.md](docs/upload-preprocess.md)。
 
 ### `webauthn_credentials`（Passkey）
 

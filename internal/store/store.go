@@ -23,6 +23,8 @@ const (
 	SettingCustomCSS      = "custom_css"
 	SettingGuestMode      = "guest_mode"
 	SettingAllowFontFallback = "allow_font_fallback"
+	SettingUploadPreprocessCmd        = "upload_preprocess_cmd"
+	SettingUploadPreprocessTimeoutSec = "upload_preprocess_timeout_sec"
 )
 
 type Store struct {

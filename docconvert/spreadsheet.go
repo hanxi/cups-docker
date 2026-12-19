@@ -133,6 +133,9 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 		if err != nil {
 			return fmt.Errorf("worksheet %q: %w", label, err)
 		}
+		if legacy == nil && metadata.printerSettingsID != "" {
+			metadata.printerPaper = worksheetPrinterPaper(ctx, files, paths[name], metadata.printerSettingsID)
+		}
 		if legacy == nil && metadata.drawingID != "" {
 			metadata.charts, err = readSheetDrawings(ctx, files, book, name, paths[name], metadata.drawingID, metadata.chartSheet, &chartBudget)
 			if err != nil {
@@ -234,7 +237,11 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 	if err != nil {
 		return err
 	}
-	l.width, l.height, err = spreadsheetPaper(print.Size)
+	paper := print.Size
+	if metadata.printerPaper != nil {
+		paper = metadata.printerPaper
+	}
+	l.width, l.height, err = spreadsheetPaper(paper)
 	if err != nil {
 		return err
 	}
@@ -445,6 +452,8 @@ type sheetPrintData struct {
 	legacyBandFontSize float64
 	cellFormats        map[int]biff.CellFormat
 	drawingID          string
+	printerSettingsID  string
+	printerPaper       *int
 	chartSheet         bool
 	chartMargins       *sheetChartMargins
 }
@@ -506,6 +515,17 @@ func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, er
 			data.drawingID = relatedID(start.Attr)
 			if data.drawingID == "" {
 				return data, fmt.Errorf("%w: missing worksheet drawing relationship", ErrInvalidOfficeDocument)
+			}
+		case "pageSetup":
+			if !data.chartSheet {
+				id := relatedID(start.Attr)
+				for _, attr := range start.Attr {
+					switch attr.Name.Local {
+					case "paperSize", "paperWidth", "paperHeight":
+						id = ""
+					}
+				}
+				data.printerSettingsID = id
 			}
 		case "pageMargins":
 			if data.chartSheet {

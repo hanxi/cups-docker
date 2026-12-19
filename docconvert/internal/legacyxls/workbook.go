@@ -293,7 +293,9 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 				catalog.normalFontSize = normal.size
 				catalog.normalDigitWidth = normal.digitAdvance * normal.size
 			}
-			return catalog, applyPrintNames(catalog.sheets, names, references, internalBooks, catalog.biff8)
+			return catalog, applyPrintNames(catalog.sheets, names, printReferences{
+				biff8: catalog.biff8, sheets: references, internalBooks: internalBooks,
+			})
 		case 0x002f:
 			return workbookCatalog{}, errors.New("encrypted Excel workbook")
 		case 0x0042: // CODEPAGE

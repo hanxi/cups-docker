@@ -11,7 +11,17 @@ type sheetReference struct {
 	book, first, last int
 }
 
-func applyPrintNames(sheets []worksheet, names [][]byte, refs []sheetReference, internalBooks []bool, biff8 bool) error {
+type printReferences struct {
+	biff8         bool
+	sheets        []sheetReference
+	internalBooks []bool
+}
+
+type printCellRange struct {
+	rowFrom, rowTo, colFrom, colTo int
+}
+
+func applyPrintNames(sheets []worksheet, names [][]byte, refs printReferences) error {
 	for _, name := range names {
 		if len(name) < 15 {
 			return errors.New("truncated built-in workbook name")
@@ -19,7 +29,7 @@ func applyPrintNames(sheets []worksheet, names [][]byte, refs []sheetReference, 
 		characters := int(name[3])
 		offset := 14
 		charWidth := 1
-		if biff8 {
+		if refs.biff8 {
 			charWidth += int(name[offset] & 1)
 			offset++
 		}
@@ -28,44 +38,47 @@ func applyPrintNames(sheets []worksheet, names [][]byte, refs []sheetReference, 
 			return errors.New("invalid built-in workbook name")
 		}
 		if characters > 1 {
-			continue // named macro hooks and filters do not affect page geometry
+			continue // Named macro hooks and filters do not affect page geometry.
 		}
 		kind := name[offset]
 		if kind != 0x06 && kind != 0x07 {
 			continue
 		}
 		length := int(le.Uint16(name[4:]))
-		if !biff8 || length == 0 || end+length > len(name) {
+		if length == 0 || end+length > len(name) {
 			return fmt.Errorf("%w: invalid print name formula", ErrUnsupportedLayout)
 		}
-		formula := name[end : end+length]
 		scope := int(le.Uint16(name[8:]))
-		if kind == 0x07 {
-			if err := applyPrintTitles(sheets, formula, scope, refs, internalBooks); err != nil {
-				return err
-			}
-			continue
-		}
-		target, areas, err := printAreaRanges(formula, scope, refs, internalBooks)
+		target, ranges, err := refs.ranges(name[end:end+length], scope)
 		if err != nil {
 			return err
 		}
 		for i := range sheets {
-			if sheets[i].index == target {
-				sheets[i].printAreas = areas
-				break
+			sheet := &sheets[i]
+			if sheet.index != target {
+				continue
 			}
+			if kind == 0x07 {
+				if err := sheet.setPrintTitles(ranges, refs.biff8); err != nil {
+					return err
+				}
+			} else {
+				if err := sheet.setPrintAreas(ranges); err != nil {
+					return err
+				}
+			}
+			break
 		}
 	}
 	return nil
 }
 
-// A BIFF8 print area can be a single absolute reference or a union of
-// references. Read the reference tokens in their original order.
-func printAreaRanges(formula []byte, scope int, refs []sheetReference, internalBooks []bool) (int, []string, error) {
-	invalid := fmt.Errorf("%w: invalid print area formula", ErrUnsupportedLayout)
+// Print areas and titles use absolute cell references and unions. Keep the
+// ranges in formula order so the output follows the workbook's print order.
+func (refs printReferences) ranges(formula []byte, scope int) (int, []printCellRange, error) {
+	invalid := fmt.Errorf("%w: invalid print name formula", ErrUnsupportedLayout)
 	target, operands := -1, 0
-	var areas []string
+	var ranges []printCellRange
 	for len(formula) > 0 {
 		token := formula[0]
 		switch token {
@@ -98,117 +111,144 @@ func printAreaRanges(formula []byte, scope int, refs []sheetReference, internalB
 			formula = formula[3:]
 			continue
 		}
-		var size int
-		switch kind {
-		case 0x1a, 0x1c: // PtgRef3d, PtgRefErr3d.
-			size = 7
-		case 0x1b, 0x1d: // PtgArea3d, PtgAreaErr3d.
-			size = 11
-		default:
-			return -1, nil, invalid
-		}
-		if len(formula) < size {
+		size, offset, single, deleted := refs.referenceToken(kind)
+		if size == 0 || len(formula) < size {
 			return -1, nil, invalid
 		}
 		reference := formula[:size]
 		formula = formula[size:]
 		operands++
-		if kind == 0x1c || kind == 0x1d {
-			continue // Deleted cells do not print.
+		if deleted {
+			continue
 		}
-		id := int(le.Uint16(reference[1:]))
-		if id >= len(refs) {
+		index, ok := refs.sheetIndex(reference, offset, scope)
+		if !ok || scope != 0 && scope != index+1 || target != -1 && target != index {
 			return -1, nil, invalid
 		}
-		ref := refs[id]
-		if ref.book >= len(internalBooks) || !internalBooks[ref.book] || ref.first != ref.last ||
-			scope != 0 && scope != ref.first+1 || target != -1 && target != ref.first {
+		target = index
+		area, ok := refs.coordinates(reference[offset:], single)
+		if !ok {
 			return -1, nil, invalid
 		}
-		target = ref.first
-		rowFrom := int(le.Uint16(reference[3:]))
-		rowTo := rowFrom
-		colFrom := int(le.Uint16(reference[5:]))
-		colTo := colFrom
-		if size == 11 {
-			rowTo = int(le.Uint16(reference[5:]))
-			colFrom, colTo = int(le.Uint16(reference[7:])), int(le.Uint16(reference[9:]))
-		}
-		if rowFrom > rowTo || colFrom > colTo || colTo > 255 {
-			return -1, nil, invalid
-		}
-		first, err := excelize.CoordinatesToCellName(colFrom+1, rowFrom+1, true)
-		if err != nil {
-			return -1, nil, err
-		}
-		last, err := excelize.CoordinatesToCellName(colTo+1, rowTo+1, true)
-		if err != nil {
-			return -1, nil, err
-		}
-		areas = append(areas, first+":"+last)
+		ranges = append(ranges, area)
 	}
 	if operands != 1 {
 		return -1, nil, invalid
 	}
-	return target, areas, nil
+	return target, ranges, nil
 }
 
-func applyPrintTitles(sheets []worksheet, formula []byte, scope int, refs []sheetReference, internalBooks []bool) error {
-	invalid := fmt.Errorf("%w: invalid repeated print titles", ErrUnsupportedLayout)
-	if formula[0] >= 0x20 && formula[0]&0x1f == 0x09 { // PtgMemFunc.
-		if len(formula) < 4 || int(le.Uint16(formula[1:])) != len(formula)-3 {
-			return invalid
+func (refs printReferences) referenceToken(kind byte) (size, offset int, single, deleted bool) {
+	wide := 0
+	if refs.biff8 {
+		wide = 1
+	}
+	switch kind {
+	case 0x04, 0x0a: // PtgRef and PtgRefErr.
+		return 4 + wide, 1, true, kind == 0x0a
+	case 0x05, 0x0b: // PtgArea and PtgAreaErr.
+		return 7 + 2*wide, 1, false, kind == 0x0b
+	case 0x1a, 0x1c: // PtgRef3d and PtgRefErr3d.
+		if refs.biff8 {
+			return 7, 3, true, kind == 0x1c
 		}
-		formula = formula[3:]
+		return 18, 15, true, kind == 0x1c
+	case 0x1b, 0x1d: // PtgArea3d and PtgAreaErr3d.
+		if refs.biff8 {
+			return 11, 3, false, kind == 0x1d
+		}
+		return 21, 15, false, kind == 0x1d
 	}
-	if len(formula) != 11 && !(len(formula) == 23 && formula[22] == 0x10) { // PtgUnion.
-		return invalid
+	return 0, 0, false, false
+}
+
+func (refs printReferences) sheetIndex(token []byte, offset, scope int) (int, bool) {
+	if offset == 1 {
+		return scope - 1, scope > 0
 	}
+	link := le.Uint16(token[1:])
+	if !refs.biff8 {
+		// A negative EXTERNSHEET index denotes an internal reference.
+		// The 3D token also carries the zero-based first and last tabs.
+		first, last := le.Uint16(token[11:]), le.Uint16(token[13:])
+		return int(first), int16(link) < 0 && first == last && first != 0xffff
+	}
+	if int(link) >= len(refs.sheets) {
+		return 0, false
+	}
+	ref := refs.sheets[link]
+	return ref.first, ref.book < len(refs.internalBooks) && refs.internalBooks[ref.book] && ref.first == ref.last && ref.first != 0xffff
+}
+
+func (refs printReferences) coordinates(data []byte, single bool) (printCellRange, bool) {
+	r := printCellRange{rowFrom: int(le.Uint16(data))}
+	colOffset := 2
+	r.rowTo = r.rowFrom
+	if !single {
+		r.rowTo = int(le.Uint16(data[2:]))
+		colOffset = 4
+	}
+	if refs.biff8 {
+		r.colFrom = int(le.Uint16(data[colOffset:]))
+		r.colTo = r.colFrom
+		if !single {
+			r.colTo = int(le.Uint16(data[colOffset+2:]))
+		}
+	} else {
+		r.colFrom = int(data[colOffset])
+		r.colTo = r.colFrom
+		if !single {
+			r.colTo = int(data[colOffset+1])
+		}
+		// BIFF5 stores the relative flags in the high bits of the row.
+		if r.rowFrom > 0x3fff || r.rowTo > 0x3fff {
+			return r, false
+		}
+	}
+	return r, r.rowFrom <= r.rowTo && r.colFrom <= r.colTo && r.colTo <= 255
+}
+
+func (sheet *worksheet) setPrintAreas(ranges []printCellRange) error {
+	areas := make([]string, 0, len(ranges))
+	for _, area := range ranges {
+		first, err := excelize.CoordinatesToCellName(area.colFrom+1, area.rowFrom+1, true)
+		if err != nil {
+			return err
+		}
+		last, err := excelize.CoordinatesToCellName(area.colTo+1, area.rowTo+1, true)
+		if err != nil {
+			return err
+		}
+		areas = append(areas, first+":"+last)
+	}
+	sheet.printAreas = areas
+	return nil
+}
+
+func (sheet *worksheet) setPrintTitles(ranges []printCellRange, biff8 bool) error {
 	var rowTitles, colTitles string
-	target := -1
-	for len(formula) >= 11 {
-		area := formula[:11]
-		formula = formula[11:]
-		if area[0] >= 0x20 && area[0]&0x1f == 0x1d { // Deleted range.
-			continue
-		}
-		id := int(le.Uint16(area[1:]))
-		if area[0] < 0x20 || area[0]&0x1f != 0x1b || id >= len(refs) {
-			return invalid
-		}
-		ref := refs[id]
-		if ref.book >= len(internalBooks) || !internalBooks[ref.book] || ref.first != ref.last ||
-			scope != 0 && scope != ref.first+1 || target != -1 && target != ref.first {
-			return invalid
-		}
-		target = ref.first
-		rowFrom, rowTo := int(le.Uint16(area[3:])), int(le.Uint16(area[5:]))
-		colFrom, colTo := int(le.Uint16(area[7:])), int(le.Uint16(area[9:]))
-		if rowFrom > rowTo || colFrom > colTo || colTo > 255 {
-			return invalid
-		}
+	lastRow := 0x3fff
+	if biff8 {
+		lastRow = 0xffff
+	}
+	for _, area := range ranges {
 		switch {
-		case colFrom == 0 && colTo == 255 && rowTitles == "":
-			rowTitles = fmt.Sprintf("$%d:$%d", rowFrom+1, rowTo+1)
-		case rowFrom == 0 && rowTo == 65535 && colTitles == "":
-			first, err := excelize.ColumnNumberToName(colFrom + 1)
+		case area.colFrom == 0 && area.colTo == 255 && rowTitles == "":
+			rowTitles = fmt.Sprintf("$%d:$%d", area.rowFrom+1, area.rowTo+1)
+		case area.rowFrom == 0 && area.rowTo == lastRow && colTitles == "":
+			first, err := excelize.ColumnNumberToName(area.colFrom + 1)
 			if err != nil {
 				return err
 			}
-			last, err := excelize.ColumnNumberToName(colTo + 1)
+			last, err := excelize.ColumnNumberToName(area.colTo + 1)
 			if err != nil {
 				return err
 			}
 			colTitles = "$" + first + ":$" + last
 		default:
-			return invalid
+			return fmt.Errorf("%w: invalid repeated print titles", ErrUnsupportedLayout)
 		}
 	}
-	for i := range sheets {
-		if sheets[i].index == target {
-			sheets[i].rowTitles, sheets[i].colTitles = rowTitles, colTitles
-			break
-		}
-	}
+	sheet.rowTitles, sheet.colTitles = rowTitles, colTitles
 	return nil
 }

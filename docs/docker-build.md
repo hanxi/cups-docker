@@ -167,7 +167,7 @@ XLS 和 XLSX 启用打印行列标题后，每页都会为源工作表的行号�
 
 XLS 和 XLSX 启用「适应页数」时按工作表指定的横向和纵向页数缩放，任一方向设为 0 时由内容自动决定页数。此模式按内容分页，并继续保留打印区域及每页重复的标题行列。
 
-BIFF8 XLS 和 XLSX 会按工作簿记录的顺序打印同一工作表中的多个打印区域，并保留各区域的边界。每个区域从新页开始，重复标题仍按工作表设置绘制，页眉页脚的页码和总页数按整个工作表计算。[Excel 打印区域](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+Excel 5.0/95 和 Excel 97–2003 的 XLS 以及 XLSX 都支持同一工作表内的多个打印区域。每个区域按保存的顺序从新页开始。重复标题按工作表设置绘制，页眉页脚的页码和总页数按整个工作表计算。旧 XLS 的打印区域和标题支持指向当前工作表的绝对引用。[Excel 打印区域](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
 
 XLSX 在工作表未指定纸张大小时，尝试从关联的 Windows 打印机设置中读取受支持的纸张代码，例如 Letter。工作表直接指定的尺寸优先。
 

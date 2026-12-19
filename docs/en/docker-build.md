@@ -159,7 +159,7 @@ XLS and XLSX reserve space on each page for worksheet row numbers and column let
 
 When fit-to-page is enabled, XLS and XLSX scale to the specified horizontal and vertical page limits. A zero limit lets the content determine the page count on that axis. This mode uses automatic page breaks and preserves the print area and repeated title rows and columns.
 
-BIFF8 XLS and XLSX print multiple areas on the same worksheet in the order stored in the workbook. Each area begins on a new page and repeats the worksheet's print titles. Header and footer page numbers and totals cover the whole worksheet. Cells between the selected areas are left out. [Excel print areas](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+XLS from Excel 5.0/95 or Excel 97–2003 and XLSX support multiple print areas on one worksheet. Each area begins on a new page in the saved order and uses the worksheet's print titles. Header and footer page numbers and totals cover the whole worksheet. Print areas and titles in legacy XLS support absolute references to the current worksheet. [Excel print areas](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
 
 When an XLSX worksheet leaves paper size unspecified, conversion checks its associated Windows printer settings for a supported paper code such as Letter. Explicit worksheet paper sizes take precedence.
 

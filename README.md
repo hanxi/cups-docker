@@ -6,6 +6,7 @@
 
 <div align="center">
 <a href="https://hellogithub.com/repository/hanxi/cups-web" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=259cb1468877433fadafbfc58b036035&claim_uid=U10yCFx7o8gwndN&theme=small" alt="Featured｜HelloGitHub" /></a>
+
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
 [![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)

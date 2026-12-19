@@ -150,3 +150,57 @@ func TestLegacyPPTFallbackGlyphRemainsSearchable(t *testing.T) {
 		t.Error("fallback glyph was incorrectly reported missing")
 	}
 }
+
+func TestOfficeRunFallbackGlyphRemainsSearchable(t *testing.T) {
+	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const caption = "A➔B"
+	ctx := t.Context()
+	warnings := make(map[OfficeWarning]bool)
+	l, err := NewOfficeConverter(font, "").newLayout(ctx, warnings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	var builder wordRunBuilder
+	if err := l.appendWordText(&builder, caption, 16, legacydoc.DefaultFont); err != nil {
+		t.Fatal(err)
+	}
+	if len(builder.runs) != 3 || builder.runs[1].face == legacydoc.DefaultFont {
+		t.Fatalf("expected the symbol run to use a fallback font, got %#v", builder.runs)
+	}
+	lines, err := l.wordRunLines(builder.text(16), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.drawWordRunLine(lines[0], 30, 30, 200, 20, ""); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.Text, caption) {
+		t.Errorf("expected searchable caption %q, got %q", caption, text.Text)
+	}
+	if warnings[OfficeMissingGlyphs] {
+		t.Error("fallback glyph was incorrectly reported missing")
+	}
+}

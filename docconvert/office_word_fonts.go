@@ -81,26 +81,15 @@ func (l *layout) appendWordText(body *wordRunBuilder, text string, points float6
 	if err := l.setWordFont(preferred, points); err != nil {
 		return err
 	}
-	if preferred == legacydoc.DefaultFont && !hasGothicText(text) {
-		return body.append(l.printableOfficeText(text), points, 0, preferred)
-	}
 	start := 0
 	face := preferred
 	for offset, r := range text {
-		selected := legacydoc.DefaultFont
-		switch {
-		case unicode.Is(unicode.Gothic, r):
-			if exists, _ := l.pdf.IsCurrFontContainGlyph(r); !exists {
-				selected = legacydoc.NotoSansGothic
-			} else {
-				selected = preferred
-			}
-		case preferred != legacydoc.DefaultFont &&
-			(r < 128 || unicode.Is(unicode.Latin, r) || r >= 0x300 && r <= 0x36f || r >= 0x2000 && r <= 0x206f):
-			// The Latin substitute must contain the glyph. Keep the supplied
-			// office font for other scripts and unsupported characters.
-			if exists, _ := l.pdf.IsCurrFontContainGlyph(r); exists || unicode.IsControl(r) {
-				selected = preferred
+		selected := preferred
+		if exists, _ := l.pdf.IsCurrFontContainGlyph(r); !exists {
+			if fallback, supported := l.officeGlyphFallback(r); supported {
+				selected = fallback
+			} else if preferred != legacydoc.DefaultFont {
+				selected = legacydoc.DefaultFont
 			}
 		}
 		if selected == face {

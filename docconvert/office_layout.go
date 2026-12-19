@@ -204,7 +204,7 @@ func (l *layout) printableOfficeTextWithFallbackTabs(text string, keepTabs, allo
 		}
 		return r
 	}, text)
-	if missing {
+	if missing && l.warnings != nil {
 		l.warnings[OfficeMissingGlyphs] = true
 	}
 	return text

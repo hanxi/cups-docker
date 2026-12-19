@@ -92,7 +92,7 @@ func convertOffice(_ js.Value, args []js.Value) any {
 	js.CopyBytesToGo(source, args[0])
 	js.CopyBytesToGo(font, args[2])
 
-	converter := docconvert.NewOfficeConverter(font, "/cups-web-office.ttf")
+	converter := docconvert.NewOfficeConverterWithFallbackFontPath(font, "/cups-web-office.ttf", "/cups-web-fallback.ttf")
 	var output bytes.Buffer
 	filename := ""
 	if len(args) == 4 {
@@ -190,7 +190,7 @@ func composeDocuments(_ js.Value, args []js.Value) any {
 	}
 	font := make([]byte, args[3].Get("byteLength").Int())
 	js.CopyBytesToGo(font, args[3])
-	converter := docconvert.NewOfficeConverter(font, "/cups-web-office.ttf")
+	converter := docconvert.NewOfficeConverterWithFallbackFontPath(font, "/cups-web-office.ttf", "/cups-web-fallback.ttf")
 	var output bytes.Buffer
 	changed, err := converter.ComposeDocuments(context.Background(), documents, args[1].String(), args[2].String(), &output)
 	if err != nil {

@@ -17,10 +17,14 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
-func renderDOCX(ctx context.Context, src io.ReaderAt, size int64, files map[string]*zip.File, dst io.Writer, font []byte, fontPath string, warnings map[OfficeWarning]bool) error {
+func renderDOCX(ctx context.Context, src io.ReaderAt, size int64, files map[string]*zip.File, dst io.Writer, font []byte, fontPath string, fallbackFont []byte, fallbackPath string, warnings map[OfficeWarning]bool) error {
 	face, err := sfnt.Parse(font)
 	if err != nil {
 		return fmt.Errorf("load application font: %w", err)
+	}
+	fallbackFace, err := sfnt.Parse(fallbackFont)
+	if err != nil {
+		return fmt.Errorf("load application fallback font: %w", err)
 	}
 	for name, file := range files {
 		switch {
@@ -32,7 +36,7 @@ func renderDOCX(ctx context.Context, src io.ReaderAt, size int64, files map[stri
 			(strings.HasPrefix(name, "word/") && strings.HasSuffix(name, ".xml") &&
 				(strings.HasPrefix(name, "word/header") || strings.HasPrefix(name, "word/footer") ||
 					name == "word/footnotes.xml" || name == "word/endnotes.xml")):
-			if err := checkWordXML(ctx, file, face, warnings); err != nil {
+			if err := checkWordXML(ctx, file, face, fallbackFace, warnings); err != nil {
 				return err
 			}
 		}
@@ -42,9 +46,16 @@ func renderDOCX(ctx context.Context, src io.ReaderAt, size int64, files map[stri
 		return err
 	}
 	defer closeFont()
+	fallbackName, closeFallback, err := openWordFont(fallbackFont, fallbackPath)
+	if err != nil {
+		return fmt.Errorf("open DOCX fallback font: %w", err)
+	}
+	defer closeFallback()
 
 	return docx.ConvertReaderContext(ctx, src, size, contextWriter{ctx, dst}, docx.Options{
-		FontRegular: name,
+		FontRegular:  name,
+		FontFallback: name,
+		FontSymbol:   fallbackName,
 	})
 }
 
@@ -61,7 +72,7 @@ func checkWordImage(ctx context.Context, file *zip.File) error {
 	return nil
 }
 
-func checkWordXML(ctx context.Context, file *zip.File, font *sfnt.Font, warnings map[OfficeWarning]bool) error {
+func checkWordXML(ctx context.Context, file *zip.File, font, fallback *sfnt.Font, warnings map[OfficeWarning]bool) error {
 	r, err := file.Open()
 	if err != nil {
 		return err
@@ -101,8 +112,11 @@ func checkWordXML(ctx context.Context, file *zip.File, font *sfnt.Font, warnings
 			for _, r := range value {
 				glyph, err := font.GlyphIndex(&scratch, r)
 				if err != nil || glyph == 0 {
-					warnings[OfficeMissingGlyphs] = true
-					break
+					glyph, err = fallback.GlyphIndex(&scratch, r)
+					if err != nil || glyph == 0 {
+						warnings[OfficeMissingGlyphs] = true
+						break
+					}
 				}
 			}
 		}

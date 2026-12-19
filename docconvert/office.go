@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/go-fonts/dejavu/dejavusans"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyxls"
 	"github.com/signintech/gopdf"
 )
@@ -41,15 +42,18 @@ const (
 // For DOCX, fontPath names the same font when the caller already has a file or
 // has exposed a read-only font in a browser worker's filesystem.
 type OfficeConverter struct {
-	font     []byte
-	fontPath string
-	loadFont func() (*gopdf.FontContainer, error)
+	font             []byte
+	fontPath         string
+	fontFallback     []byte
+	fontFallbackPath string
+	loadFont         func() (*gopdf.FontContainer, error)
 }
 
 func NewOfficeConverter(font []byte, fontPath string) *OfficeConverter {
 	return &OfficeConverter{
-		font:     font,
-		fontPath: fontPath,
+		font:         font,
+		fontPath:     fontPath,
+		fontFallback: dejavusans.TTF,
 		loadFont: sync.OnceValues(func() (*gopdf.FontContainer, error) {
 			container := new(gopdf.FontContainer)
 			if err := container.AddTTFFontData("workbench", font); err != nil {
@@ -58,6 +62,15 @@ func NewOfficeConverter(font []byte, fontPath string) *OfficeConverter {
 			return container, nil
 		}),
 	}
+}
+
+// NewOfficeConverterWithFallbackFontPath configures the path where the
+// bundled fallback font is available to the DOCX renderer. Native callers can
+// use NewOfficeConverter, which creates a temporary font file as needed.
+func NewOfficeConverterWithFallbackFontPath(font []byte, fontPath, fallbackPath string) *OfficeConverter {
+	converter := NewOfficeConverter(font, fontPath)
+	converter.fontFallbackPath = fallbackPath
+	return converter
 }
 
 // Convert writes an Office document as PDF. It reports known layout or
@@ -111,7 +124,7 @@ func (c *OfficeConverter) ConvertNamed(ctx context.Context, src io.ReaderAt, siz
 		if files["word/document.xml"] == nil {
 			return nil, ErrInvalidOfficeDocument
 		}
-		err = renderDOCX(ctx, src, size, files, dst, c.font, c.fontPath, warnings)
+		err = renderDOCX(ctx, src, size, files, dst, c.font, c.fontPath, c.fontFallback, c.fontFallbackPath, warnings)
 	case "xlsx":
 		filename = path.Base(strings.ReplaceAll(filename, "\\", "/"))
 		if filename == "." || filename == "/" || filename == ".." {

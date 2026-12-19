@@ -1,7 +1,6 @@
 // Font mounting adapted from hanxi/pdf-workbench (MIT). See docconvert/LICENSE-PDF-Workbench.
 // docx2pdf-go takes a font path. Expose the packaged font within this Worker.
-function mountFont(buffer) {
-  const name = "/cups-web-office.ttf";
+function mountFont(buffer, name) {
   const bytes = new Uint8Array(buffer);
   const fs = self.fs;
   const descriptors = new Map();
@@ -48,8 +47,14 @@ async function loadOfficeFont(mount) {
   const response = await fetch('./docconvert/NotoSansSC.ttf')
   if (!response.ok) throw new Error('Office conversion font is unavailable')
   const font = await response.arrayBuffer()
-  if (mount) mountFont(font)
+  if (mount) mountFont(font, "/cups-web-office.ttf")
   return new Uint8Array(font)
+}
+
+async function loadOfficeFallbackFont() {
+  const response = await fetch('./docconvert/DejaVuSans.ttf')
+  if (!response.ok) throw new Error('Office fallback font is unavailable')
+  mountFont(await response.arrayBuffer(), "/cups-web-fallback.ttf")
 }
 
 self.onmessage = async ({ data }) => {
@@ -69,10 +74,12 @@ self.onmessage = async ({ data }) => {
       const needsFont = data.files.some(({ format }) => /^(ofd|docx?|xlsx?|pptx?)$/.test(format))
       const mount = data.files.some(({ format }) => format === 'docx')
       const font = needsFont ? await loadOfficeFont(mount) : new Uint8Array()
+      if (mount) await loadOfficeFallbackFont()
       const files = data.files.map(({ format, bytes, filename }) => ({ format, bytes: new Uint8Array(bytes), filename }))
       result = self.cupsWebComposeDocuments(files, data.mode, data.paper, font)
     } else if (data.task === 'office') {
       const font = await loadOfficeFont(data.format === 'docx')
+      if (data.format === 'docx') await loadOfficeFallbackFont()
       result = self.cupsWebConvertOffice(input, data.format, font, data.filename || '')
     } else if (data.task === 'preparePDF') {
       result = data.mode === 'repair-fonts'

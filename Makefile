@@ -42,6 +42,7 @@ docconvert-wasm:
 	mkdir -p frontend/public/docconvert
 	cd docconvert && GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o ../frontend/public/docconvert/docconvert.wasm ./cmd/wasm
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" frontend/public/docconvert/
+	cp "$$(cd docconvert && go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)/DejaVuSans.ttf" frontend/public/docconvert/
 	cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt frontend/public/docconvert/
 	cp docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-DejaVu.txt docconvert/LICENSE-Go-fonts.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-inquire.txt docconvert/LICENSE-PDF-Workbench docconvert/LICENSE-pptx-ts.txt docconvert/assets/NotoSansGothic-OFL.txt frontend/public/docconvert/
 

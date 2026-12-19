@@ -35,6 +35,7 @@ WORKDIR /src/docconvert
 COPY docconvert ./
 RUN mkdir -p /out \
     && GOPROXY="$GOPROXY" GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o /out/docconvert.wasm ./cmd/wasm \
+    && cp "$(go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)/DejaVuSans.ttf" /out/ \
     && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/
 
 FROM frontend-source AS frontend-document-assets

@@ -3,7 +3,7 @@ import { access, rename, rm } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { createGzip, constants } from 'node:zlib'
 
-for (const name of ['docconvert.wasm', 'NotoSansSC.ttf']) {
+for (const name of ['docconvert.wasm', 'NotoSansSC.ttf', 'DejaVuSans.ttf']) {
   const source = new URL(`../dist/docconvert/${name}`, import.meta.url)
   const packed = new URL(`${source.href}.gz`)
   try {

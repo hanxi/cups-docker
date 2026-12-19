@@ -21,6 +21,8 @@ global.fetch = async url => {
         { headers: { 'Content-Type': 'application/wasm' } })
     case './docconvert/NotoSansSC.ttf':
       return new Response(readFileSync(join(assets, 'NotoSansSC.ttf')))
+    case './docconvert/DejaVuSans.ttf':
+      return new Response(readFileSync(join(assets, 'DejaVuSans.ttf')))
     default:
       throw new Error(`Unexpected fetch: ${url}`)
   }

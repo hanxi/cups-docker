@@ -49,6 +49,31 @@ All three endpoints do it the same way:
 - On a match, the script does an atomic in-place replacement of the original path (temporary file in the same directory plus `os.Rename`); on a miss it must not touch a single byte. It must not change the file name or path and must not leave any persistent side files. Temporary file names must be unique (`uploads/YYYYMMDD/` is a shared directory), and the script cleans up its own temporary files if killed on timeout. The script must be idempotent: preview and print may each call it once, and reprints or scheduled jobs call it again.
 - Logs look like `[upload-preprocess] path=... cmd=... status=... err=... duration=... size_before=... size_after=... stderr=...`. "Changed" is decided only by whether the byte size differs before and after replacement; there is no content comparison and no separate response field.
 
+## Writing your own script
+
+Anything directly executable works — sh, py, or a compiled binary: give scripts a shebang and the execute bit (`chmod +x`). Enter the file's absolute path in the setting, not a folder and no argument string (`PUT` returns 400); to pass fixed arguments or chain several steps, write a wrapper and enter only the wrapper's path.
+
+You install the dependencies: the interpreters, libraries, and tools your script or binary needs must be installed in the runtime environment by you. This project ships and installs none of them, and `go.mod` and `Dockerfile` don't change for it. The official Docker image lacks libraries like pikepdf by default (the AIO image has python3; the web-only image doesn't even have python3), so with py you build on the official image, install what you need (e.g. `python3-pikepdf`), and put the script directory into the image. Missing dependencies fail open: printing continues, preprocessing has no effect, status `failed`.
+
+The backend passes the saved file's absolute path as the only argument, the same for all three endpoints: `$1` / `sys.argv[1]` / `argv[1]`. Just replace that path in place atomically — no need to return a new path, no renaming, no side files. Three minimal skeletons:
+
+```sh
+#!/bin/sh
+exec /usr/local/bin/mytool --flag "$1"   # wrapper: fixed args / multiple steps go here
+```
+
+```python
+#!/usr/bin/env python3
+import sys
+path = sys.argv[1]      # process and write back to the same path atomically
+```
+
+```go
+path := os.Args[1]      // binary/Go: process and write back to path atomically
+```
+
+For the env whitelist, stderr, exit codes, idempotency, and the 30-second budget, see [How the script is called](#how-the-script-is-called) above.
+
 ## The three call sites
 
 | Endpoint | Location | What follows |

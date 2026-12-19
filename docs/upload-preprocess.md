@@ -49,6 +49,31 @@
 - 命中时脚本对原路径做原地原子替换（同目录临时文件 + `os.Rename`），没命中就一个字节都不动；不能改文件名/路径，不能留持久副文件。临时文件名必须唯一（`uploads/YYYYMMDD/` 是共享目录），超时被 kill 时脚本自己清临时文件。脚本必须幂等：预览和打印可能各调一次，重打和定时任务还会再调。
 - 日志形如 `[upload-preprocess] path=... cmd=... status=... err=... duration=... size_before=... size_after=... stderr=...`。「是否改动」只按替换前后字节数变没变判断并写日志，不做内容比对，也不单独回传字段。
 
+## 写自己的脚本
+
+能直接跑的文件都行——sh、py、二进制都可以：脚本写 shebang、加执行位（`chmod +x`）。设置里填的是文件的绝对路径，不是文件夹，也不能带参数串（`PUT` 会 400）；想固定带参数或串多步，就写个 wrapper，设置仍只填 wrapper 的路径。
+
+依赖自己装：脚本/二进制用的解释器、库、工具由你在运行环境里装好，本项目不带不装，`go.mod`、`Dockerfile` 都不为它改。Docker 官方镜像默认没有 pikepdf 这类库（AIO 镜像有 python3，仅 Web 镜像连 python3 都没有），用 py 就自己基于官方镜像补装（如 `python3-pikepdf`）并把脚本目录放进镜像。缺依赖走 fail-open：照常打印、处理不生效，状态 `failed`。
+
+后端把落盘后文件的绝对路径当唯一参数传进来，三个接口都一样：`$1` / `sys.argv[1]` / `argv[1]`。脚本把这个路径原地原子替换掉就行，不用返回新路径、不改文件名、不留副文件。三个最小骨架：
+
+```sh
+#!/bin/sh
+exec /usr/local/bin/mytool --flag "$1"   # wrapper：固定参数/多步都写在这
+```
+
+```python
+#!/usr/bin/env python3
+import sys
+path = sys.argv[1]      # 处理完原子写回同一个 path
+```
+
+```go
+path := os.Args[1]      // 二进制/Go：处理完原子写回 path
+```
+
+env 白名单、stderr、退出码、幂等、30 秒预算这些契约，见上一节「脚本怎么被调用」。
+
 ## 三个调用点
 
 | 接口 | 位置 | 之后 |

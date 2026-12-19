@@ -1,0 +1,100 @@
+package legacyppt
+
+import (
+	"context"
+	"encoding/binary"
+	"testing"
+)
+
+func TestReadPowerPoint2WindowsSlideChainAndSearchableText(t *testing.T) {
+	data := testPowerPoint2Deck("Classic presentation")
+	slides, err := readPowerPoint2(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slides) != 1 {
+		t.Fatalf("got %d slides, want 1", len(slides))
+	}
+	slide := slides[0]
+	if slide.Width != 720 || slide.Height != 540 {
+		t.Fatalf("page size = %.1f×%.1f, want 720×540 points", slide.Width, slide.Height)
+	}
+	if len(slide.Elements) != 1 || slide.Elements[0].Text != "Classic presentation" {
+		t.Fatalf("slide elements = %#v", slide.Elements)
+	}
+	if slide.Elements[0].TextBox == nil || len(slide.Elements[0].TextBox.Paragraphs) != 1 {
+		t.Fatalf("PowerPoint 2.0 text was not retained as searchable text: %#v", slide.Elements[0])
+	}
+}
+
+func TestReadPowerPoint2RejectsCyclicSlideChain(t *testing.T) {
+	data := testPowerPoint2Deck("Cycle")
+	// Slide zone 2 points back to itself instead of to master zone 1.
+	directoryStart := int(binary.LittleEndian.Uint32(data[8:]))
+	zone2Offset := int(binary.LittleEndian.Uint32(data[directoryStart+2*8+4:]))
+	binary.LittleEndian.PutUint32(data[zone2Offset:], 2)
+	if _, err := readPowerPoint2(context.Background(), data); err == nil {
+		t.Fatal("cyclic PowerPoint 2.0 slide chain was accepted")
+	}
+}
+
+func testPowerPoint2Deck(text string) []byte {
+	const zoneCount = 5
+	zones := make([][]byte, zoneCount)
+	zones[0] = make([]byte, 192) // Document zone.
+	// The printable page is 720 × 540 points, in eighth-point units.
+	binary.LittleEndian.PutUint16(zones[0][40:], 4320)
+	binary.LittleEndian.PutUint16(zones[0][42:], 5760)
+	binary.LittleEndian.PutUint16(zones[0][30:], 2) // Last slide in the linked list.
+	zones[1] = testPowerPoint2Slide(0xffffffff, 0xffff, 0xffff, 0, false)
+	zones[2] = testPowerPoint2Slide(1, 4, 3, 1, true)
+	zones[3] = make([]byte, ppt2FrameRecordSize)
+	binary.LittleEndian.PutUint16(zones[3][4:], 4320)
+	binary.LittleEndian.PutUint16(zones[3][6:], 5760)
+	zones[3][8] = 2 // Text frame.
+	zones[4] = testPowerPoint2TextZone(text)
+
+	directoryEnd := ppt2HeaderSize + zoneCount*ppt2ZoneEntrySize
+	total := directoryEnd
+	for _, zone := range zones {
+		total += len(zone)
+	}
+	data := make([]byte, total+4)
+	copy(data, ppt4Magic)
+	binary.LittleEndian.PutUint32(data[4:], 2)
+	binary.LittleEndian.PutUint32(data[8:], ppt2HeaderSize)
+	binary.LittleEndian.PutUint16(data[12:], zoneCount)
+	binary.LittleEndian.PutUint16(data[14:], 4)
+	binary.LittleEndian.PutUint32(data[16:], uint32(total))
+	binary.LittleEndian.PutUint16(data[22:], 0) // Document zone ID.
+	cursor := directoryEnd
+	for id, zone := range zones {
+		entry := ppt2HeaderSize + id*ppt2ZoneEntrySize
+		binary.LittleEndian.PutUint32(data[entry:], uint32(len(zone)))
+		binary.LittleEndian.PutUint32(data[entry+4:], uint32(cursor))
+		copy(data[cursor:], zone)
+		cursor += len(zone)
+	}
+	copy(data[total:], ppt4Magic)
+	return data
+}
+
+func testPowerPoint2Slide(previous uint32, textID, frameID, frameCount uint16, useMaster bool) []byte {
+	data := make([]byte, ppt2SlideRecordSize)
+	binary.LittleEndian.PutUint32(data, previous)
+	binary.LittleEndian.PutUint16(data[12:], textID)
+	binary.LittleEndian.PutUint16(data[16:], frameID)
+	binary.LittleEndian.PutUint16(data[18:], frameCount)
+	if useMaster {
+		data[20] = 1
+	}
+	return data
+}
+
+func testPowerPoint2TextZone(text string) []byte {
+	data := make([]byte, 40+2+len(text)+8+8)
+	binary.LittleEndian.PutUint16(data[40:], uint16(len(text)))
+	copy(data[42:], text)
+	// Zero character-format and ruler entries follow the 8-byte headers.
+	return data
+}

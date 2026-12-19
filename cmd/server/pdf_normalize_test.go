@@ -95,9 +95,7 @@ func TestDiagnosePDF_DoesNotPanic(t *testing.T) {
 }
 
 // TestNormalizePDF_MinimalPDF 验证：normalizePDF 不会对输入文件报错，
-// 且 Method ∈ {"ghostscript","libreoffice","passthrough"}——具体走哪条取决于
-// 本机是否装了 gs / libreoffice。本用例在有 gs 的开发机上会走 ghostscript 路径；
-// 在未装任何外部工具的环境走 passthrough。
+// 且默认使用纯 Go PDF 修复，不调用外部转换程序。
 func TestNormalizePDF_MinimalPDF(t *testing.T) {
 	path := writeTempFile(t, minimalPDF, "mini.pdf")
 	ctx := context.Background()
@@ -108,21 +106,14 @@ func TestNormalizePDF_MinimalPDF(t *testing.T) {
 	if res == nil {
 		t.Fatal("res is nil")
 	}
-	switch res.Method {
-	case "ghostscript", "libreoffice":
-		// 真实标准化路径：输出文件必须存在
-		if st, err := os.Stat(res.OutputPath); err != nil || st.Size() == 0 {
-			t.Errorf("normalized output missing or empty: %v", err)
-		}
-		if res.Cleanup != nil {
-			res.Cleanup()
-		}
-	case "passthrough":
-		if res.OutputPath != path {
-			t.Errorf("passthrough OutputPath = %q, want %q", res.OutputPath, path)
-		}
-	default:
-		t.Errorf("unexpected Method=%q", res.Method)
+	if res.Method != "go" {
+		t.Fatalf("Method = %q, want go", res.Method)
+	}
+	if st, err := os.Stat(res.OutputPath); err != nil || st.Size() == 0 {
+		t.Errorf("Go repaired output missing or empty: %v", err)
+	}
+	if res.Cleanup != nil {
+		res.Cleanup()
 	}
 }
 
@@ -140,6 +131,7 @@ func TestNormalizePDF_MissingFile(t *testing.T) {
 //
 // 通过把 PATH 临时清空来模拟两个工具都未安装。
 func TestNormalizePDF_FriendlyWarningsWhenToolsMissing(t *testing.T) {
+	t.Setenv("DOCUMENT_ENGINE", "compat")
 	origPath := os.Getenv("PATH")
 	t.Cleanup(func() { _ = os.Setenv("PATH", origPath) })
 	emptyDir := t.TempDir()

@@ -52,7 +52,7 @@ CUPS Web brings CUPS printing to your browser. Upload files, submit jobs remotel
 ### Printing
 
 - **Supported formats** include PDF, images (JPG/PNG/GIF/HEIC), Office documents (doc/docx/xls/xlsx/ppt/pptx), OFD, and plain text.
-- **Automatic conversion** uses LibreOffice for Office documents and the bundled Java converter based on ofdrw for OFD. The server renders text and images to PDF.
+- **Automatic conversion** uses Go/WASM in the browser first to create preview and print PDFs for Office, OFD, text, and images. API requests and scheduled jobs use Go on the server.
 - **Multi-image printing** combines selected images into one PDF.
 - **Print options** include copies, duplex or simplex, color or monochrome, paper size including driver-supported borderless sizes, media type, quality, orientation, page range, scaling, and mirroring.
 - **Live previews** show the PDF and paper orientation and provide an estimated page count.
@@ -217,14 +217,14 @@ Automation scripts can upload a file to `POST /api/print` with `preset_name` to 
 - **Backend** uses Go 1.26, Gorilla Mux, and SQLite through the pure Go `modernc.org/sqlite` driver.
 - **Print protocol** uses IPP through [OpenPrinting/goipp](https://github.com/OpenPrinting/goipp).
 - **Frontend** uses Vue 3, Vite 7, [Nuxt UI v4](https://ui.nuxt.com/), Tailwind CSS v4, and Vue Router in hash mode.
-- **Document conversion** uses LibreOffice for Office files and [ofdrw](https://github.com/ofdrw/ofdrw) on Java 21 for OFD.
+- **Document conversion** uses the pure Go `docconvert` library shared by native Go and browser WASM.
 - **Print service** uses [CUPS](https://www.cups.org/) 2.4.x built from source over the apt version.
 
 ## 🚀 Quick Start
 
 | Installation | When to use it |
 | --- | --- |
-| [Docker Compose with CUPS and Web](#docker-deployment) | Deploy both services on a Linux host. The default file includes USB and AirPrint settings. Use the Web Lite override for browser-only document preparation. |
+| [Docker Compose with separate CUPS and Web services](#docker-deployment) | Deploy two separate services on Linux. The default file includes USB and AirPrint settings. Use the Web Lite override for browser document processing. |
 | [Web or Web Lite with an existing CUPS server](#web-only-image-external-cups) | Deploy the web app and connect to an existing CUPS server via TCP or a Unix socket. |
 | [Standalone binary](#standalone-binary) | Run the full Web app directly on a host with access to CUPS. |
 | [Native fnOS FPK](#native-fnos-installation) | Install the Web FPK in App Center. Connect to an existing CUPS server or install the separate CUPS FPK. |
@@ -315,19 +315,19 @@ The bridge example is suitable for printers configured by address. The default `
 
 ## Web Lite Preview
 
-Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The preview prints PDFs, converts OFD, DOCX, XLSX, and PPTX, and assembles invoice and ID card print sheets in the browser. WASM and the frontend are served as separate static files, keeping them and the embedded fonts outside the Go executable.
+Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The browser uses Go/WASM to convert DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, images, and text, and to assemble invoice and ID card print sheets. WASM and the frontend are served as separate static files, keeping them and embedded fonts outside the Go executable. The executable is capped at 20 MiB.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Use the full edition for legacy Office files, image preparation, or scheduled printing.
+For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Lite accepts browser-prepared PDFs only; use the full edition for photo printing and scheduled jobs.
 
 ## Web-Only Image (External CUPS)
 
 Use the web-only image when you already run CUPS. It provides the web interface, multiple users, print records, and Office, OFD, and PDF conversion. It connects to CUPS over TCP via `CUPS_HOST` or over a Unix socket via `CUPS_SOCKET_PATH`.
 
-Web prepares Office, OFD, and PDF files in the browser by default. If server conversion is needed, the app asks before uploading the original. Preview and printing use the same generated PDF.
+Web prepares Office, OFD, and PDF files in the browser by default. Go on the server handles API requests and scheduled jobs; the Web image contains no Office software. If browser conversion cannot handle a file, the app asks before uploading the original to the Go server. Preview and printing use the same generated PDF.
 
 | Tags | Contents |
 | --- | --- |
@@ -410,7 +410,7 @@ Use the binary when you already operate a CUPS server. Install and configure CUP
 
 - **Driver installation**. The CUPS image supplies `driver-install` and the persistence directory `/opt/cups-drivers`. Without those files, the **Drivers** page displays drivers as uninstalled and disables installation. Direct API calls to install them fail with `no such file or directory`. Use the host package manager, such as `apt install printer-driver-*`, or the CUPS administration UI.
 - **Printer discovery** needs `lpinfo` from the `cups-client` package. The scan action reports `failed to detect printers` when it is missing.
-- **Office, OFD, and PDF normalization** require system installations of LibreOffice, Java, and Ghostscript as applicable.
+- **Document processing** uses pure Go libraries. The browser prepares preview and print PDFs; Go on the server handles API and scheduled conversion.
 
 ### 1. Download the Binary
 
@@ -448,7 +448,7 @@ The command-line flag overrides the environment:
 ./cups-web-linux-amd64 -addr :8080
 ```
 
-> The Docker image bundles OFD printing support. To enable it with the standalone binary, install a Java runtime (the image uses Java 21) and place `ofd-converter.jar` at `/ofd-converter.jar`, or configure the converter path.
+> Document conversion does not require LibreOffice, Java, or Ghostscript. An external CUPS service provides printers and drivers.
 
 ### 3. Open the Web App
 
@@ -479,7 +479,6 @@ Open <http://localhost:8080> and sign in with `admin/admin`.
 | `PASSKEY_RP_NAME` | Passkey display name | `CUPS Web` |
 | `PRINTER_HOST_ALLOWLIST` | Comma-separated printer URI host allowlist for SSRF protection | Empty (no allowlist) |
 | `PRINTER_BLOCK_PRIVATE` | Reject printer URIs that resolve to private addresses when `true` | `false` |
-| `OFD_CONVERTER_JAR` | OFD-to-PDF converter JAR path | `/ofd-converter.jar` |
 | `SCAN_DIR` | Scan output directory, backed by `./.scans` in Compose | `scans` |
 | `SCAN_DEVICES_CACHE_TTL` | Scanner discovery cache lifetime as a Go duration, such as `60s` or `24h`. `scanimage -L` can take around 17 seconds. A longer lifetime keeps page transitions fast, and **Refresh** sends `?force=1` to rediscover connected devices. Values of zero or less disable caching | `60s` |
 | `FONTS_DIR` | Custom font directory. The container uses `/data/fonts`, backed by `./.data/fonts` | `/data/fonts` in the container or `data/fonts` on the host |
@@ -559,7 +558,7 @@ The following mounts support USB printer discovery and hot-plugging.
 | --- | --- | --- |
 | PDF | `.pdf` | Prints directly |
 | Images | `.jpg` `.jpeg` `.png` `.gif` `.heic` | Converts to PDF and can combine multiple images |
-| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | Converts with LibreOffice |
+| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | Converts with the pure Go library |
 | OFD | `.ofd` | Converts with ofdrw |
 | Text | `.txt` `.md` `.html` | Renders to PDF on the server |
 

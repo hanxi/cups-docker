@@ -177,7 +177,6 @@ setup_runtime() {
             sed -n '/^<Policy default>/,/^<\/Policy>/p' "$stage/etc/cups/cupsd.conf" >> "$stage/opt/fnos/cupsd.conf"
         else
             mkdir -p "$stage/usr/share/fonts/truetype/custom"
-            cp "$TRIM_APPDEST/document-engine" "$stage/opt/fnos/document-engine"
             # Keep package UIDs in sync with fnOS without changing host accounts.
             chroot "$stage" groupadd --non-unique --gid "$TRIM_GID" cups-web
             chroot "$stage" useradd --non-unique --uid "$TRIM_UID" --gid cups-web --no-create-home --home-dir /data/home cups-web

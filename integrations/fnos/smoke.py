@@ -7,10 +7,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from build import ARCH, PORTS, WEB_ENGINES, validate_runtime
+from build import ARCH, PORTS, validate_runtime
 
 
-def check(path, variant, arch, version, web_engine="compat"):
+def check(path, variant, arch, version):
     with tarfile.open(path) as fpk:
         fields = {key.strip(): value.strip() for key, value in (
             line.split("=", 1) for line in fpk.extractfile("manifest").read().decode().splitlines() if "=" in line
@@ -49,17 +49,15 @@ def check(path, variant, arch, version, web_engine="compat"):
                             shutil.copyfileobj(app.extractfile(member), out, 1024 * 1024)
                     if member.name == "variant":
                         assert app.extractfile(member).read().decode().strip() == variant
-                    if member.name == "document-engine":
-                        assert app.extractfile(member).read().decode().strip() == web_engine
                 assert {"variant", "inside", "runtime.tar"} <= found
                 cups_files = {"usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf"}
                 if variant == "web":
-                    assert {"ui/config", "ui/images/icon_64.png", "document-engine"} <= found
+                    assert {"ui/config", "ui/images/icon_64.png"} <= found
                     assert not cups_files & found
                 else:
                     assert cups_files <= found
-                    assert not {"ui/config", "document-engine"} & found
-            validate_runtime(runtime, variant, arch, web_engine)
+                    assert not {"ui/config"} & found
+            validate_runtime(runtime, variant, arch)
 
 
 if __name__ == "__main__":
@@ -68,6 +66,5 @@ if __name__ == "__main__":
     parser.add_argument("--variant", choices=PORTS, required=True)
     parser.add_argument("--arch", choices=ARCH, required=True)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--web-engine", choices=WEB_ENGINES, default="compat")
     args = parser.parse_args()
-    check(args.package, args.variant, args.arch, args.version, args.web_engine)
+    check(args.package, args.variant, args.arch, args.version)

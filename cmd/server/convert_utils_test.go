@@ -55,6 +55,7 @@ esac
 `
 
 func TestLibreOfficeConversion(t *testing.T) {
+	t.Setenv("DOCUMENT_ENGINE", "compat")
 	for _, tc := range []struct {
 		name     string
 		mode     string
@@ -118,6 +119,7 @@ func TestLibreOfficeConversion(t *testing.T) {
 }
 
 func TestOFDConversionUTF8Locale(t *testing.T) {
+	t.Setenv("DOCUMENT_ENGINE", "compat")
 	tmpDir := installFakeConversionTool(t, "java", `
 [ "$LANG" = "C.UTF-8" ] && [ "$LC_ALL" = "C.UTF-8" ] || exit 90
 [ "$1" = "-Xmx512m" ] && [ "$2" = "-jar" ] || exit 91

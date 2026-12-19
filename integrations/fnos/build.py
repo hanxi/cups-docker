@@ -20,7 +20,6 @@ FNPACK = {
     "aarch64": ("arm", "443a8020576e415f753f1e9ef672ab168b00c9de8530f50d25fd8707797190ce"),
 }
 PORTS = {"cups": "631", "web": "1181"}
-WEB_ENGINES = ("compat", "go-only")
 
 
 def field(kind, name, title, default=None, required=False):
@@ -56,14 +55,13 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def validate_runtime(archive, variant, arch, web_engine="compat"):
-    if variant == "cups" and web_engine != "compat":
-        raise ValueError("the Web engine setting only applies to the Web package")
+def validate_runtime(archive, variant, arch):
     with tarfile.open(archive) as tar:
         members = {m.name.removeprefix("./").rstrip("/"): m for m in tar}
         printing = {"usr/sbin/cupsd", "usr/sbin/lpadmin", "usr/bin/lpstat", "usr/sbin/ipp-usb",
                     "usr/sbin/avahi-daemon"}
-        documents = {"ofd-converter.jar", "usr/bin/java", "usr/bin/libreoffice"}
+        documents = {"ofd-converter.jar", "usr/bin/java", "usr/bin/libreoffice",
+                     "usr/bin/soffice", "usr/lib/libreoffice/program/soffice.bin"}
         if variant == "cups":
             executable = "usr/sbin/cupsd"
             required = printing | {"usr/bin/dbus-daemon", "etc/cups/cupsd.conf", "usr/bin/gs"}
@@ -72,10 +70,7 @@ def validate_runtime(archive, variant, arch, web_engine="compat"):
             executable = "cups-web"
             required = {executable, "usr/bin/fc-cache"}
             forbidden = printing | {"usr/bin/scanimage"}
-            if web_engine == "go-only":
-                forbidden |= documents | {"usr/bin/gs", "usr/bin/soffice", "usr/lib/libreoffice/program/soffice.bin"}
-            else:
-                required |= documents | {"usr/bin/gs", "etc/ghostscript/cidfmap.local"}
+            forbidden |= documents | {"usr/bin/gs"}
         required.add("var/lib/dpkg/status")
         missing = required - members.keys()
         unexpected = forbidden & members.keys()
@@ -91,7 +86,7 @@ def validate_runtime(archive, variant, arch, web_engine="compat"):
 def build(args):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
         raise ValueError("FPK version must be numeric X.Y.Z")
-    validate_runtime(args.runtime, args.variant, args.arch, args.web_engine)
+    validate_runtime(args.runtime, args.variant, args.arch)
     name = f"cups-web-{args.variant}"
     web = args.variant == "web"
     with tempfile.TemporaryDirectory(prefix="fnos-") as work:
@@ -101,8 +96,6 @@ def build(args):
         for path in ("app", "cmd", "config", "wizard"):
             (stage / path).mkdir(parents=True)
         (app / "variant").write_text(args.variant + "\n")
-        if web:
-            (app / "document-engine").write_text(args.web_engine + "\n")
         files = ("inside",) if web else ("inside", "usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf")
         for name_in in files:
             shutil.copy2(HERE / name_in, app / name_in)
@@ -176,8 +169,6 @@ if __name__ == "__main__":
     parser.add_argument("--arch", choices=ARCH, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--runtime", type=Path, required=True, help="tar exported from the matching Dockerfile target")
-    parser.add_argument("--web-engine", choices=WEB_ENGINES, default="compat",
-                        help="use go-only for a Web runtime exported from web-go-runtime")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--fnpack", type=Path, help="use an already verified fnpack binary")
     build(parser.parse_args())

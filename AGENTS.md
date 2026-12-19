@@ -17,7 +17,7 @@
 - **项目定位**：基于 CUPS 的 Web 打印管理工具，前后端分离
 - **技术栈**：Go 1.26（后端）+ Vue 3（前端）+ SQLite（存储）+ IPP（打印协议）
 - **部署形态**使用连接已有 CUPS 的单二进制，或由 Docker Compose 分别部署 CUPS 和 Web。
-- **仅 Web 镜像**：同一 `Dockerfile` 的 `web-runtime` 目标，保留文档转换依赖，通过 `CUPS_HOST` 或 `CUPS_SOCKET_PATH` 连接外部 CUPS；标签带 `-web` 后缀，使用 `docker-compose.web.yml`，不运行 cupsd 或安装驱动/扫描工具。
+- **Web 镜像**：同一 `Dockerfile` 的 `web-runtime` 目标使用纯 Go 文档处理，通过 `CUPS_HOST` 或 `CUPS_SOCKET_PATH` 连接外部 CUPS；标签带 `-web` 后缀，使用 `docker-compose.web.yml`，不包含 Office、Java、Ghostscript 或 cupsd。
 
 - **独立 CUPS 镜像**使用 `cups-runtime` 目标，通过 `docker-compose.split.yml` 与 Web 镜像搭配部署。
 - **Web Lite 预览镜像**使用 `web-lite-runtime` 目标和 `docker-compose.web.lite.yml`。浏览器转换文件，服务端接收已准备好的 PDF 并提交给 CUPS。
@@ -52,7 +52,7 @@
 
 ### 外部依赖
 
-CUPS（IPP 通信）、LibreOffice（Office → PDF）、Java 21 + `ofd-converter.jar`（OFD → PDF）、Ghostscript（PDF 标准化）、`dpkg`/`apt-get`（运行时驱动安装）。
+CUPS（IPP 通信）、`dpkg`/`apt-get`（CUPS 镜像内的运行时驱动安装）。Web 的文档处理由 Go 库和浏览器 WASM 实现；CUPS 镜像因部分打印过滤器需要而保留 Ghostscript。
 
 > 各依赖的坑位说明（LibreOffice 可写 HOME、gs 字体破坏性改造、runtime 无 `dpkg-dev`）见 [docs/architecture.md](docs/architecture.md)。
 

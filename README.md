@@ -52,7 +52,7 @@
 ### 打印能力
 
 - **多格式支持**：PDF、图片（JPG/PNG/GIF/HEIC）、Office 文档（doc/docx/xls/xlsx/ppt/pptx）、OFD、纯文本
-- **自动转换**：Office 文档通过 LibreOffice 转 PDF；OFD 通过内置 Java 转换器（基于 ofdrw）转 PDF；文本/图片在服务端渲染为 PDF
+- **自动转换**：浏览器优先用 Go/WASM 将 Office、OFD、文本和图片生成预览及打印 PDF；API 与定时任务使用 Go 服务端转换
 - **多图片合并打印**：一次选择多张图片自动合并为一份 PDF
 - **打印选项**：份数、单双面、彩色/黑白、纸张大小（含驱动支持的无边距规格）、介质类型、打印质量、页面方向、页码范围、缩放、镜像打印
 - **实时预览**：支持 PDF 预览、纸张方向的可视化预览、页数估算
@@ -217,14 +217,14 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - **后端**：Go 1.26 · Gorilla Mux · SQLite（`modernc.org/sqlite`，纯 Go 实现，无需 CGO）
 - **打印协议**：[OpenPrinting/goipp](https://github.com/OpenPrinting/goipp)（IPP）
 - **前端**：Vue 3 · Vite 7 · [Nuxt UI v4](https://ui.nuxt.com/) · Tailwind CSS v4 · Vue Router（hash 模式）
-- **文档转换**：LibreOffice（Office → PDF）· [ofdrw](https://github.com/ofdrw/ofdrw)（OFD → PDF，Java 21）
+- **文档转换**：纯 Go `docconvert` 库（原生 Go 与浏览器 WASM 共用）
 - **打印服务**：[CUPS](https://www.cups.org/)（源码编译 2.4.x，覆盖 apt 版本）
 
 ## 🚀 快速开始
 
 | 安装方式 | 适用场景 |
 | --- | --- |
-| [Docker Compose 同时部署 CUPS 和 Web](#docker-部署) | 在 Linux 部署两项服务。默认配置支持 USB 和 AirPrint；可用 Lite 覆盖文件切换为浏览器转换。 |
+| [Docker Compose 分开部署 CUPS 和 Web](#docker-部署) | 在 Linux 部署两个独立服务。默认配置支持 USB 和 AirPrint；可用 Lite 覆盖文件启用浏览器文档处理。 |
 | [已有 CUPS，仅部署 Web 或 Web Lite](#仅-web-镜像外部-cups) | 通过 TCP 或 Unix Socket 连接已有 CUPS。 |
 | [独立二进制](#二进制部署) | 直接运行完整版 Web 程序，并连接 CUPS。 |
 | [飞牛原生 FPK](#飞牛-fnos-原生安装) | 在应用中心安装 Web FPK。连接已有 CUPS，或另装 CUPS FPK。 |
@@ -320,19 +320,19 @@ docker compose -f docker-compose.split.yml exec cups lpstat -p
 
 ## Web Lite 预览版
 
-Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。当前预览版可直接打印 PDF，也可在浏览器转换 OFD 和 DOCX、XLSX、PPTX，并完成发票与证件拼版。Lite 的 WASM 和网页作为独立静态文件提供，Go 可执行文件不包含这些资源或嵌入字体。
+Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。浏览器使用 Go/WASM 转换 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD、图片和文本，并完成发票与证件拼版。Lite 的 WASM 和网页作为独立静态文件提供，Go 可执行文件不包含这些资源或嵌入字体，体积限制为 20 MiB。
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。需要旧版 Office 格式、图片处理或定时打印时请使用完整版。
+已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 仅处理浏览器生成的 PDF；打印照片或执行定时任务请使用完整版。
 
 ## 仅 Web 镜像（外部 CUPS）
 
-如果已有 CUPS 服务，可以使用仅包含 cups-web 服务的镜像。它保留 Web 界面、多用户、打印记录和 Office / OFD / PDF 文档转换能力，通过 `CUPS_HOST`（TCP）或 `CUPS_SOCKET_PATH`（Unix Socket）连接外部 CUPS。
+如果已有 CUPS 服务，可以使用仅包含 cups-web 服务的镜像。它保留 Web 界面、多用户、打印记录和纯 Go Office / OFD / PDF 文档处理能力，通过 `CUPS_HOST`（TCP）或 `CUPS_SOCKET_PATH`（Unix Socket）连接外部 CUPS。
 
-Web 默认在浏览器准备 Office、OFD 和 PDF。需要服务端转换时，界面会先询问是否上传原文件。预览和打印共用生成的 PDF。
+Web 默认在浏览器准备 Office、OFD 和 PDF。Go 服务端处理 API 与定时任务；Web 镜像不带 Office 软件。遇到浏览器不能处理的文件时，界面会先询问是否上传原文件给 Go 服务端。预览和打印共用生成的 PDF。
 
 | 标签 | 内容 |
 | --- | --- |
@@ -417,7 +417,7 @@ make docker-build-web
 >
 > - **驱动管理页面用不了**：驱动的安装 / 卸载脚本（`driver-install` 等）和持久化目录 `/opt/cups-drivers` 是**镜像内置**的。裸二进制环境下这些文件不存在，「驱动」页面里所有驱动都会显示为未安装、「安装」按钮被禁用并提示「当前镜像缺少该驱动的安装脚本」；如果强行调用接口，任务会以 `no such file or directory` 失败。请直接用宿主机的包管理器（`apt install printer-driver-*`）或 CUPS 管理界面装驱动。
 > - **自动检测打印机**依赖 `lpinfo`（`cups-client` 包），缺失时「扫描打印机」会报 `failed to detect printers`。
-> - **Office / OFD / PDF 标准化**依赖 LibreOffice、Java、Ghostscript，需要自行安装（见下文）。
+> - **文档处理**由纯 Go 库实现；浏览器负责预览和打印 PDF，API 与定时任务由 Go 服务端转换。
 
 ### 1. 下载二进制
 
@@ -455,7 +455,7 @@ export LISTEN_ADDR=:8080
 ./cups-web-linux-amd64 -addr :8080
 ```
 
-> ⚠️ **OFD 打印仅在 Docker 镜像中开箱即用**。二进制部署若需支持 OFD，需要另行安装 Java 运行时（镜像内为 Java 21）并把 `ofd-converter.jar` 放到 `/ofd-converter.jar`（或手动改源码中的路径）。
+> 文档转换不需要 LibreOffice、Java 或 Ghostscript。打印机和驱动由外部 CUPS 服务提供。
 
 ### 3. 访问 Web
 
@@ -486,7 +486,6 @@ export LISTEN_ADDR=:8080
 | `PASSKEY_RP_NAME` | Passkey 展示名 | `CUPS Web` |
 | `PRINTER_HOST_ALLOWLIST` | 打印机 URI 的主机白名单，逗号分隔。收紧 SSRF 面 | 空（不限制） |
 | `PRINTER_BLOCK_PRIVATE` | `true` 时拒绝指向私网地址的打印机 URI | `false` |
-| `OFD_CONVERTER_JAR` | OFD → PDF 转换器 jar 路径 | `/ofd-converter.jar` |
 | `SCAN_DIR` | 扫描件输出目录，Docker 内挂到 `./.scans` | `scans` |
 | `SCAN_DEVICES_CACHE_TTL` | 扫描设备发现缓存有效期（Go duration 格式，如 `60s` / `24h`）。`scanimage -L` 需约 17s（多个 SANE 后端串行发现累加），调大可减少切页等待；插拔设备后前端「刷新」会带 `?force=1` 打穿缓存。`<=0` 禁用缓存 | `60s` |
 | `FONTS_DIR` | 自定义字体存储目录，Docker 镜像内通常落在 `/data/fonts`，对应挂载卷 `./.data/fonts` | `/data/fonts`（容器）/ `data/fonts`（宿主） |
@@ -566,7 +565,7 @@ Docker 默认卷映射：
 | --- | --- | --- |
 | PDF | `.pdf` | 直接打印 |
 | 图片 | `.jpg` `.jpeg` `.png` `.gif` `.heic` | 转换为 PDF（支持多张合并） |
-| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | 通过 LibreOffice 转换 |
+| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | 使用纯 Go 转换库 |
 | OFD | `.ofd` | 通过 ofdrw 转换 |
 | 文本 | `.txt` `.md` `.html` | 服务端渲染为 PDF |
 

@@ -161,7 +161,8 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 			repairRequired := r.FormValue("repair_required") == "true"
 			res, normErr := normalizePDFWithPreference(ctx, inPath, repairRequired, allowFontFallback)
 			if normErr != nil {
-				err = normErr
+				writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(normErr))
+				return
 			} else if repairRequired && res.Method == "passthrough" {
 				writeJSONError(w, http.StatusUnprocessableEntity, "PDF could not be repaired")
 				return

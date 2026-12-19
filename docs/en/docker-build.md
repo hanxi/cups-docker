@@ -4,15 +4,13 @@
 
 ## Multi-Stage Docker Build
 
-The public image targets are `web-runtime`, `cups-runtime`, and `web-lite-runtime`. The default `runtime` target produces Web. The Web and CUPS FPKs export their filesystems from `web-runtime` and `cups-runtime`, respectively.
+The public image targets are `web-runtime`, `cups-runtime`, and `web-lite-runtime`. The default `runtime` target produces Web. Web uses pure Go document processing without Office software, Java, or Ghostscript. The Web and CUPS FPKs export their filesystems from `web-runtime` and `cups-runtime`, respectively.
 
 CUPS runs as root for USB printer access and driver installation. Compose runs the Web server in its own container.
 
-### Testing the Full Web Image with the Go Engine
+### Web
 
-Build the full image with `docker build --target web-go-runtime -t cups-web:web-go .`. Start the split deployment with `WEB_IMAGE=cups-web:web-go docker compose up -d`. The image sets `DOCUMENT_ENGINE=go-only` and ships without LibreOffice, Java, the OFD converter JAR, or Ghostscript. API requests and scheduled jobs use Go. The separate CUPS service retains Ghostscript for its drivers and filters.
-
-The default tagged Web image retains the compatibility engines until legacy-format coverage has been verified.
+Build Web with `make docker-build-web`, then start the split deployment with `docker compose up -d`. Browser WASM handles document preview and print PDFs first; Go on the server handles API requests and scheduled jobs. The Web image contains no LibreOffice, Java, OFD JAR, or Ghostscript. The separate CUPS service retains Ghostscript for print filters that require it.
 
 ### Web Lite
 
@@ -22,11 +20,11 @@ The Lite executable omits the print-upload conversion paths for Office, OFD, ima
 
 ### Web-Only Image
 
-`make docker-build-web` is equivalent to `docker build --target web-runtime --build-arg VERSION=... -t cups-web:web .`. BuildKit runs only the stages the selected target needs, so `web-runtime` skips `cups-builder`. LibreOffice may bring in the `libcups` shared library for document conversion. The image still runs without the `cupsd` service.
+`make docker-build-web` builds `web-runtime`. BuildKit runs only the stages the selected target needs, so Web skips `cups-builder` and does not run a CUPS service.
 
 `docker-compose.web.yml` uses a bridge network, maps host port 1180 to container port 8080, and persists `/data` and `/uploads`. For TCP, configure the external `CUPS_HOST`. For a Unix socket, set `CUPS_SOCKET_PATH` and share the CUPS runtime directory. A nonempty socket configuration takes precedence, and a connection failure stops the request without trying TCP. In combination with `docker-compose.web.socket.yml`, the default read-only mount comes from `/var/run/cups` on the host. `CUPS_SOCKET_DIR` overrides the host directory. The external CUPS server handles queues, drivers, USB access, and AirPrint advertising. The Web container ships without those management commands or local scanning tools. [Shared CUPS runtime volume example](../../README.en.md#connect-through-a-unix-socket)
 
-The Web-only target sets `SCAN_DEVICES_CACHE_TTL=0` to skip scanner cache prewarming. The OFD converter's Maven Shade configuration excludes dependency JAR signatures (`META-INF/*.SF`, `*.DSA`, `*.RSA`, and `*.EC`). Merging JARs and rewriting the manifest invalidates the original signatures. If present, Java rejects the merged JAR with `Invalid signature file digest for Manifest main attributes`. Both images use the corrected converter.
+The Web-only target sets `SCAN_DEVICES_CACHE_TTL=0` to skip scanner cache prewarming.
 
 ### Why Debian CUPS Packages Are Overlaid with a Source Build
 

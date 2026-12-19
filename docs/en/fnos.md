@@ -55,6 +55,6 @@ for variant in cups web; do
 done
 ```
 
-For pure Go compatibility testing, export the Web runtime from `web-go-runtime` and pass `--web-engine go-only` to both `build.py` and `smoke.py`. This Web FPK uses the same app ID and data directory and starts with `DOCUMENT_ENGINE=go-only`. The published Web package uses the compatibility engine until format coverage passes acceptance testing.
+The Web FPK uses pure Go document processing and contains no LibreOffice, Java, OFD JAR, or Ghostscript. Browser WASM handles document preview and print PDFs first; Go on the server handles API requests and scheduled jobs. The CUPS FPK retains Ghostscript for print filters that require it.
 
 Test on both fnOS architectures running version 1.2.1200 or later. Cover offline installation, separate start, stop and upgrade, printing from Web, USB printers, LAN IPP, AirPrint and A4 paper.

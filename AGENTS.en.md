@@ -17,7 +17,7 @@ This guide covers the project architecture, API, development workflow, and exten
 - **Purpose**: A web print management tool built on CUPS, with a separate frontend and backend.
 - **Stack**: Go 1.26 backend, Vue 3 frontend, SQLite storage, and IPP printing.
 - **Deployment** uses a standalone binary with an existing CUPS server or separate CUPS and Web services in Docker Compose.
-- **Web-only image**: The `web-runtime` target in the same `Dockerfile` retains document conversion dependencies and connects to external CUPS via `CUPS_HOST` or `CUPS_SOCKET_PATH`. These tags end in `-web` and use `docker-compose.web.yml`. This target ships without cupsd, printer drivers, or scanning utilities.
+- **Web image**: The `web-runtime` target in the same `Dockerfile` uses pure Go document processing and connects to external CUPS via `CUPS_HOST` or `CUPS_SOCKET_PATH`. These tags end in `-web` and use `docker-compose.web.yml`. It contains no Office software, Java, Ghostscript, or cupsd.
 
 - The **standalone CUPS image** uses the `cups-runtime` target and pairs with the Web image in `docker-compose.split.yml`.
 - The **Web Lite preview image** uses the `web-lite-runtime` target and `docker-compose.web.lite.yml`. The browser converts documents, and the server submits prepared PDFs to CUPS.
@@ -52,7 +52,7 @@ The fnOS Web and CUPS FPKs are available for amd64 and arm64. Web connects to an
 
 ### External dependencies
 
-CUPS provides IPP communication, LibreOffice converts Office documents to PDFs, Java 21 and `ofd-converter.jar` convert OFD documents to PDFs, Ghostscript normalizes PDFs, and `dpkg`/`apt-get` install drivers at runtime.
+CUPS provides IPP communication, and `dpkg`/`apt-get` install drivers in the CUPS image. Go libraries and browser WASM process documents for Web. The CUPS image retains Ghostscript because some print filters require it.
 
 > See [architecture.md](docs/en/architecture.md) for details on LibreOffice's writable home directory, Ghostscript font changes, and the runtime image's lack of `dpkg-dev`.
 

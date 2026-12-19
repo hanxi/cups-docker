@@ -5,7 +5,7 @@ export TMPDIR=/tmp
 
 if [[ "$1" == init || "$2" == web ]]; then
     export DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
-    export FONTS_DIR=/data/fonts HOME=/data/home OFD_CONVERTER_JAR=/ofd-converter.jar
+    export FONTS_DIR=/data/fonts HOME=/data/home DOCUMENT_ENGINE=go-only
 fi
 if [[ "$1" == init ]]; then
     exec /cups-web --init-admin-password-stdin
@@ -117,12 +117,7 @@ if [[ "$variant" == cups ]]; then
     exit
 fi
 export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
-export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT=fnos-web SCAN_DEVICES_CACHE_TTL=0
-case $(cat /opt/fnos/document-engine) in
-    go-only) export DOCUMENT_ENGINE=go-only ;;
-    compat) ;;
-    *) echo 'Invalid packaged document engine.' >&2; exit 1 ;;
-esac
+export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT=fnos-web SCAN_DEVICES_CACHE_TTL=0 DOCUMENT_ENGINE=go-only
 
 # Fontconfig uses the writable application directory for custom fonts.
 mkdir -p /data/home /data/fonts

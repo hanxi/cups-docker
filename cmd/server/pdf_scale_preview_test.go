@@ -27,7 +27,7 @@ func TestConvertPDFRequiredRepairRejectsUnchangedFallback(t *testing.T) {
 	}{
 		{"required succeeds with Go", "true", twoPagePDF(t), http.StatusOK},
 		{"required rejects unchanged PDF", "true", invalid, http.StatusUnprocessableEntity},
-		{"legacy normalization allows passthrough", "", invalid, http.StatusOK},
+		{"failed Go repair reports unsupported PDF", "", invalid, http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := map[string]string{"normalize": "true", "repair_required": tc.required}

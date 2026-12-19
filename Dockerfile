@@ -5,19 +5,18 @@
 # Default target "runtime" serves Web and connects to external CUPS.
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
 # Target "cups-runtime" runs the standalone printer service.
-# Target "web-go-runtime" ships the full Web app with the Go document engine.
+# Target "web-runtime" ships the full Web app with pure Go document processing.
 # Target "web-lite-runtime" serves browser conversion assets beside a small Go binary.
 #
 ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 
 # Build stages:
 #   1. frontend-build  — Node.js: npm ci + npm run build (Vite)
-#   2. java-builder    — OpenJDK 21 + Maven: OFD converter JAR
-#   3. builder         — Go 1.26: cups-web binary with embedded frontend
-#   4. cups-builder    — Debian: compile CUPS from OpenPrinting source
-#   5. font-runtime     — shared print fonts and Ghostscript setup
-#   6. web-runtime      — cups-web with document conversion tools
-#   7. cups-runtime     — cupsd and printing ecosystem
+#   2. builder         — Go 1.26: cups-web binary with embedded frontend
+#   3. cups-builder    — Debian: compile CUPS from OpenPrinting source
+#   4. font-runtime     — CUPS print fonts and Ghostscript filter setup
+#   5. web-runtime      — pure Go cups-web connected to external CUPS
+#   6. cups-runtime     — cupsd and printing ecosystem
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
@@ -51,54 +50,8 @@ ARG VITE_EXPERIMENTAL_GO_PDF_REPAIR=true
 RUN npm run build && node scripts/package-document-assets.js
 
 FROM frontend-document-assets AS frontend-lite-build
-ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=false
+ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
 RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
-
-# ═══════════════════════════════════════════════════════════════
-# Stage 2: java-builder (OFD converter)
-# ═══════════════════════════════════════════════════════════════
-#
-# 关键点：`FROM --platform=$BUILDPLATFORM ...` 把本阶段锁在 **host 本地架构**（CI 上是 amd64），
-# 不跟随 buildx 的 TARGETPLATFORM 走进 QEMU armhf 模拟。这么做的核心理由：
-#
-#   QEMU 用户态模拟 armhf 下，OpenJDK 17 不稳定。Maven 无论是用 Debian 的 `apt install maven`
-#   还是 Apache 官方 Maven 3.9.x 二进制 tarball，启动时都会随机抛
-#   `java.lang.ClassNotFoundException: org.apache.maven.cli.MavenCli`（堆栈完全一致，只差
-#   classworlds 版本行号），这说明问题在 JVM 层——具体是 QEMU 模拟下的 ClassLoader /
-#   JIT 稳定性问题，而非 Maven 安装方式。侧面佐证：Adoptium Temurin JDK 17/21/25 对 Linux
-#   ARM 32-bit Hard-Float **官方不支持**（仅 JDK 8/11 有 armhf 二进制），说明 ARM 32-bit 上的
-#   现代 JVM 本来就是薄弱环节，在 QEMU 下更是雪上加霜。
-#
-# 由于 ofd-converter 是纯 Java 项目（maven.compiler.source=1.8 → target JVM bytecode），
-# 产物 `.jar` 跨架构通吃，让 java-builder 固定跑在 amd64 上构建一次、各架构的 runtime
-# 统一 `COPY --from=java-builder` 这份纯字节码 jar，是 Docker 官方推荐的多架构 Java
-# 最佳实践，也是 `BUILDPLATFORM` 这个自动变量最典型的用法。
-FROM --platform=$BUILDPLATFORM debian:trixie-slim AS java-builder
-ENV DEBIAN_FRONTEND=noninteractive
-ENV MAVEN_VERSION=3.9.9
-ENV MAVEN_HOME=/opt/maven
-ENV PATH=/opt/maven/bin:$PATH
-# Maven tarball 来源策略：
-# 1) 优先 dlcdn.apache.org（Apache CDN，快）—— 但它只保留 current release，
-#    一旦官方发布 3.9.10+，3.9.9 会立即 404，CI 会挂（exit code 22）。
-# 2) Fallback 到 Maven Central（包含历史发布版本）。
-# 这样日常走 CDN 快，被 dlcdn 抛弃后自动用归档也能跑通，升级 Maven 时只需改 MAVEN_VERSION。
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      openjdk-21-jdk-headless ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && ( \
-        curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o /tmp/maven.tar.gz \
-        || curl -fsSL "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o /tmp/maven.tar.gz \
-       ) \
-    && mkdir -p "${MAVEN_HOME}" \
-    && tar -xzf /tmp/maven.tar.gz -C "${MAVEN_HOME}" --strip-components=1 \
-    && rm -f /tmp/maven.tar.gz \
-    && mvn -version
-WORKDIR /src/ofd-converter
-COPY ofd-converter/pom.xml ./
-RUN mvn dependency:go-offline -q
-COPY ofd-converter/src ./src
-RUN mvn clean package -q -DskipTests
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
@@ -229,7 +182,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-dejavu-core \
       fonts-liberation2 \
       fonts-urw-base35 \
-      gsfonts \
       fontconfig \
     && fc-cache -f \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -248,7 +200,7 @@ RUN --mount=type=bind,source=docker-fonts,target=/tmp/docker-fonts \
     && fc-cache -f
 
 FROM document-fonts AS font-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ghostscript \
+RUN apt-get update && apt-get install -y --no-install-recommends ghostscript gsfonts \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # ────────────────────────────────────────────────────────────────
@@ -298,7 +250,7 @@ RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | 
 # ═══════════════════════════════════════════════════════════════
 # Stage 6: web-runtime (cups-web only, connects to external CUPS)
 # ═══════════════════════════════════════════════════════════════
-FROM document-fonts AS web-go-runtime
+FROM document-fonts AS web-runtime
 ENV DOCUMENT_ENGINE=go-only
 ENV CUPS_WEB_DEPLOYMENT=docker-web
 ENV HOME=/root
@@ -315,14 +267,6 @@ COPY --from=builder /out/cups-web /cups-web
 EXPOSE 8080
 ENTRYPOINT ["/cups-web"]
 
-FROM web-go-runtime AS web-runtime
-ENV DOCUMENT_ENGINE=""
-RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
-    bash /install-document-runtime.sh
-COPY --from=font-runtime /etc/ghostscript/cidfmap.local /etc/ghostscript/cidfmap.local
-RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | head -1) && \
-    if [ -n "$GS_INIT_DIR" ]; then cp /etc/ghostscript/cidfmap.local "$GS_INIT_DIR/cidfmap"; fi
-COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 7: cups-runtime (standalone printer service)

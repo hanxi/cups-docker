@@ -6,7 +6,7 @@ import (
 )
 
 func goOnlyDocumentEngine() bool {
-	return os.Getenv("DOCUMENT_ENGINE") == "go-only"
+	return os.Getenv("DOCUMENT_ENGINE") != "compat"
 }
 
 func serverDocumentFeature(handler http.HandlerFunc) http.HandlerFunc {

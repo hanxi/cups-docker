@@ -35,6 +35,19 @@ type pptTableCell struct {
 	Style      pptTableCellStyle     `xml:"tcPr"`
 }
 
+func (table *pptTable) bindBulletPictures(find pptPictureLookup) {
+	for _, row := range table.Rows {
+		for _, cell := range row.Cells {
+			if cell.ListStyle != nil {
+				cell.ListStyle.bindPictures(find)
+			}
+			for i := range cell.Paragraphs {
+				cell.Paragraphs[i].Style.bindPicture(find)
+			}
+		}
+	}
+}
+
 type pptTableCellStyle struct {
 	NoFill       *struct{}    `xml:"noFill"`
 	Fill         pptPaint     `xml:"solidFill"`

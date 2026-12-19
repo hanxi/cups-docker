@@ -81,7 +81,7 @@ func ppt95Bullet(mark byte, font ppt95Font) rune {
 	if font.charset == 2 && !strings.EqualFold(font.family, "Wingdings") {
 		return '•'
 	}
-	return listBullet(charmap.Windows1252.DecodeByte(mark), font.family)
+	return ListBullet(charmap.Windows1252.DecodeByte(mark), font.family)
 }
 
 func (f ppt95Font) decodeByte(c byte) (rune, error) {

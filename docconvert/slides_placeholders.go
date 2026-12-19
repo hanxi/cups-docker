@@ -17,7 +17,18 @@ type pptParagraphStyle struct {
 	} `xml:"buChar"`
 	NoBullet      *struct{}          `xml:"buNone"`
 	Numbered      *pptNumberedBullet `xml:"buAutoNum"`
-	PictureBullet *struct{}          `xml:"buBlip"`
+	PictureBullet *pptPictureBullet  `xml:"buBlip"`
+	SizePercent   *struct {
+		Value string `xml:"val,attr"`
+	} `xml:"buSzPct"`
+	SizePoints *struct {
+		Value int `xml:"val,attr"`
+	} `xml:"buSzPts"`
+	SizeText   *struct{} `xml:"buSzTx"`
+	BulletFont *struct {
+		Typeface string `xml:"typeface,attr"`
+	} `xml:"buFont"`
+	BulletFontText *struct{} `xml:"buFontTx"`
 }
 
 func (style pptParagraphStyle) hasBulletChoice() bool {
@@ -30,6 +41,12 @@ func (style *pptParagraphStyle) inherit(base pptParagraphStyle) {
 	if !style.hasBulletChoice() {
 		style.Bullet, style.NoBullet = base.Bullet, base.NoBullet
 		style.Numbered, style.PictureBullet = base.Numbered, base.PictureBullet
+	}
+	if style.SizePoints == nil && style.SizePercent == nil && style.SizeText == nil {
+		style.SizePoints, style.SizePercent, style.SizeText = base.SizePoints, base.SizePercent, base.SizeText
+	}
+	if style.BulletFont == nil && style.BulletFontText == nil {
+		style.BulletFont, style.BulletFontText = base.BulletFont, base.BulletFontText
 	}
 	if style.Alignment == "" {
 		style.Alignment = base.Alignment
@@ -120,15 +137,17 @@ func loadPPTPlaceholderStyles(ctx context.Context, files map[string]*zip.File, s
 	if err := readPPTPart(ctx, files, layoutName, &layout); err != nil {
 		return result, err
 	}
-	result.layout = make(map[uint32]pptPlaceholderShape)
-	for _, shape := range layout.Shapes {
-		if shape.Placeholder != nil {
-			result.layout[shape.Placeholder.Index] = shape
-		}
-	}
 	rels, err := packageRelationships(ctx, files, layoutName)
 	if err != nil {
 		return result, err
+	}
+	layoutPictureFiles := pptPictureFiles(files, rels)
+	result.layout = make(map[uint32]pptPlaceholderShape)
+	for _, shape := range layout.Shapes {
+		if shape.Placeholder != nil {
+			shape.ListStyle.bindPictures(layoutPictureFiles)
+			result.layout[shape.Placeholder.Index] = shape
+		}
 	}
 	masterName, err := pptRelationshipPart(rels, "slideMaster")
 	if err != nil || masterName == "" {
@@ -143,10 +162,19 @@ func loadPPTPlaceholderStyles(ctx context.Context, files map[string]*zip.File, s
 	if err := readPPTPart(ctx, files, masterName, &master); err != nil {
 		return result, err
 	}
+	rels, err = packageRelationships(ctx, files, masterName)
+	if err != nil {
+		return result, err
+	}
+	masterPictureFiles := pptPictureFiles(files, rels)
+	master.Title.bindPictures(masterPictureFiles)
+	master.Body.bindPictures(masterPictureFiles)
+	master.Other.bindPictures(masterPictureFiles)
 	result.title, result.body, result.other = master.Title, master.Body, master.Other
 	result.master = make(map[string]pptPlaceholderShape)
 	for _, shape := range master.Shapes {
 		if shape.Placeholder != nil {
+			shape.ListStyle.bindPictures(masterPictureFiles)
 			result.master[shape.Placeholder.masterType()] = shape
 		}
 	}

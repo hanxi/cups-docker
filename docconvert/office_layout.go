@@ -53,6 +53,7 @@ type layout struct {
 	pageNoteHeight           float64
 	vectorTemplates          map[[32]byte]vectorTemplate
 	vectorBytes              int
+	pptPictures              *pptPictureCache
 }
 
 func (c *OfficeConverter) newLayout(ctx context.Context, warnings map[OfficeWarning]bool) (*layout, error) {

@@ -261,6 +261,7 @@ func (c *OfficeConverter) renderPPTX(ctx context.Context, src io.ReaderAt, size 
 }
 
 func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden bool, deck map[string]packageTarget, styles pptTableStyleList) error {
+	defer func() { l.pptPictures = nil }()
 	content, err := readFile(l.ctx, files[name], 16<<20)
 	if err != nil {
 		return err
@@ -393,6 +394,11 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 			if element.Name.Local == "cxnSp" && shape.Geometry.Form == "" {
 				shape.Geometry.Form = "line"
 			}
+			findPicture := pptPictureFiles(files, targets)
+			shape.ListStyle.bindPictures(findPicture)
+			for i := range shape.Lines {
+				shape.Lines[i].Style.bindPicture(findPicture)
+			}
 			var inherited pptPlaceholderStyles
 			if shape.Placeholder != nil && depth == 0 {
 				inherited, err = placeholders()
@@ -410,6 +416,7 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 				return err
 			}
 			if frame.Table != nil {
+				frame.Table.bindBulletPictures(pptPictureFiles(files, targets))
 				theme, err := tableTheme()
 				if err != nil {
 					return err

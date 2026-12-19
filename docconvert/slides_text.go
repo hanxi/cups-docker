@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
+	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
+	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 )
 
 type pptTextBodyProperties struct {
@@ -26,14 +28,21 @@ type pptTextFrame struct {
 }
 
 type pptTextLine struct {
-	line, bullet       wordRunLine
+	line               wordRunLine
+	bullet             pptBulletMark
 	height             float64
 	left, right, markX float64
 	align              string
 }
 
+type pptBulletMark struct {
+	text          wordRunLine
+	picture       *pptBulletImage
+	width, height float64
+}
+
 func (p pptParagraph) text() (string, float64) {
-	size := p.End.Size
+	size := cmp.Or(p.Style.Default.Size, p.End.Size)
 	var text strings.Builder
 	first := true
 	for _, run := range p.Runs {
@@ -111,26 +120,58 @@ func (l *layout) measurePPTStyledParagraph(p pptParagraph, width, firstWidth flo
 	return l.wordRunLinesWithFirstWidth(styled.text(pptTextPointSize(paragraphSize)), width, firstWidth)
 }
 
-func (l *layout) pptBullet(paragraph pptParagraph, label string, theme pptTableThemeContext, inherited pptTextAppearance) (wordRunLine, error) {
+func (l *layout) pptBullet(paragraph pptParagraph, label string, theme pptTableThemeContext, inherited pptTextAppearance) (pptBulletMark, error) {
 	style := paragraph.Style
-	if strings.TrimSpace(label) == "" {
-		return wordRunLine{}, nil
+	if style.PictureBullet == nil && strings.TrimSpace(label) == "" {
+		return pptBulletMark{}, nil
 	}
 	body, firstSize := paragraph.text()
 	if strings.TrimSpace(body) == "" {
-		return wordRunLine{}, nil
+		return pptBulletMark{}, nil
 	}
 	size := firstSize
 	if style.Default.Size != 0 {
 		size = pptTextPointSize(style.Default.Size)
 	}
+	switch {
+	case style.SizePoints != nil:
+		size = pptTextPointSize(style.SizePoints.Value)
+	case style.SizePercent != nil:
+		if ratio, ok := pptPercentage(style.SizePercent.Value); ok {
+			size = firstSize * max(.25, min(4, ratio))
+		}
+	case style.SizeText != nil:
+		size = firstSize
+	}
+	if style.PictureBullet != nil {
+		picture, err := l.pptPictureBullet(style.PictureBullet)
+		if err != nil {
+			return pptBulletMark{}, err
+		}
+		if picture.aspect > 0 {
+			height := size
+			if style.SizePoints == nil && style.SizePercent == nil {
+				height = firstSize * .75
+			}
+			return pptBulletMark{picture: &picture, width: height * picture.aspect, height: height}, nil
+		}
+		label = "•"
+	} else if style.Bullet != nil && style.BulletFont != nil {
+		label = strings.Map(func(r rune) rune {
+			if r >= 0xF020 && r <= 0xF0FF {
+				return legacyppt.ListBullet(r, style.BulletFont.Typeface)
+			}
+			return r
+		}, label)
+	}
 	c := inherited.withStyle(theme, style.Default).Color
 	mark := wordRunBuilder{foreground: color.NRGBA{R: c.r, G: c.g, B: c.b, A: 255}}
 	if err := l.appendWordText(&mark, label, size, legacydoc.DefaultFont); err != nil {
-		return wordRunLine{}, err
+		return pptBulletMark{}, err
 	}
 	text := mark.text(size)
-	return l.measureWordRunLine(text, officeLine{start: 0, end: len(text.text)})
+	line, err := l.measureWordRunLine(text, officeLine{start: 0, end: len(text.text)})
+	return pptBulletMark{text: line, width: line.width, height: line.size}, err
 }
 
 func pptTextPointSize(size int) float64 {
@@ -151,7 +192,8 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 		left: pptInset(body.Left, 7.2), right: pptInset(body.Right, 7.2),
 		top: pptInset(body.Top, 3.6), bottom: pptInset(body.Bottom, 3.6),
 	}
-	width := max(1, boxWidth-frame.left-frame.right)
+	contentWidth := max(1, boxWidth-frame.left-frame.right)
+	width := contentWidth
 	if body.Wrap == "none" {
 		width = math.Inf(1)
 	}
@@ -167,9 +209,13 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 		if err != nil {
 			return nil, err
 		}
+		if bullet.picture != nil && bullet.width > contentWidth {
+			bullet.height *= contentWidth / bullet.width
+			bullet.width = contentWidth
+		}
 		markX := first
-		if len(bullet.fragments) != 0 {
-			first = max(left, markX+bullet.width+bullet.size*.25)
+		if bullet.width > 0 {
+			first = max(left, markX+bullet.width+bullet.height*.25)
 			if style.Left == nil {
 				left = first
 			}
@@ -191,6 +237,9 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 				placed.left, placed.bullet, placed.markX = first, bullet, markX
 			}
 			height := line.size * 1.25
+			if placed.bullet.picture != nil {
+				height = max(height, placed.bullet.height/.8)
+			}
 			placed.height = height
 			frame.width = max(frame.width, placed.left+line.width+right)
 			frame.height += height
@@ -211,8 +260,15 @@ func (l *layout) drawPPTTextFrame(frame *pptTextFrame, x, y, w, h float64, ancho
 		top += remaining
 	}
 	for _, line := range frame.lines {
-		if len(line.bullet.fragments) != 0 {
-			if err := l.drawWordRunLine(line.bullet, x+frame.left+line.markX, top, 0, line.height, ""); err != nil {
+		bullet := line.bullet
+		markX := x + frame.left + line.markX
+		if bullet.picture != nil {
+			y := top + line.height*.8 - bullet.height
+			if err := l.drawOfficePicture(bullet.picture.image, slidegeom.Crop{}, markX, y, bullet.width, bullet.height); err != nil {
+				return err
+			}
+		} else if len(bullet.text.fragments) != 0 {
+			if err := l.drawWordRunLine(bullet.text, markX, top, 0, line.height, ""); err != nil {
 				return err
 			}
 		}

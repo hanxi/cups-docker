@@ -27,6 +27,25 @@ func (p Picture) Empty() bool { return len(p.Raster) == 0 && len(p.Vector) == 0 
 
 const maxMetafileBytes = 8 << 20
 
+// DecodeWindowsMetafile converts a standalone DrawingML image part to a PDF form.
+func DecodeWindowsMetafile(ctx context.Context, data []byte) (Picture, error) {
+	if len(data) > maxMetafileBytes {
+		return Picture{}, ErrUnsupportedImage
+	}
+	if err := ctx.Err(); err != nil {
+		return Picture{}, err
+	}
+	switch metafile.KindOf(data) {
+	case metafile.EMF:
+		page, err := renderMetafilePDF(data)
+		return Picture{Vector: page}, err
+	case metafile.WMF:
+		return DecodePowerPointWMF(ctx, data)
+	default:
+		return Picture{}, ErrUnsupportedImage
+	}
+}
+
 func DecodeBLIP(kind, instance uint16, body []byte) (Picture, error) {
 	var signature []byte
 	switch kind {

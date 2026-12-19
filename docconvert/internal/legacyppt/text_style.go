@@ -263,10 +263,9 @@ func readTextRuler(data []byte) textRuler {
 	return ruler
 }
 
-// Symbol fonts encode glyphs using characters from a different alphabet.
-// Map common list markers and keep a conventional bullet for other glyphs
-// from those fonts when documents are rendered with the shared PDF font.
-func listBullet(mark rune, family string) rune {
+// ListBullet maps common symbol font list markers to Unicode. Other glyphs
+// from those fonts use a conventional bullet with the shared PDF font.
+func ListBullet(mark rune, family string) rune {
 	switch strings.ToLower(family) {
 	case "wingdings":
 		switch mark & 0xff {
@@ -413,7 +412,7 @@ func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextS
 			if style.mask&(1<<4) != 0 && style.bulletFlags&(1<<1) != 0 {
 				family = fonts[style.bulletFont]
 			}
-			p.Bullet = listBullet(style.bulletChar, family)
+			p.Bullet = ListBullet(style.bulletChar, family)
 			if style.bulletFlags&(1<<3) != 0 {
 				p.BulletSize = style.bulletSize
 			}

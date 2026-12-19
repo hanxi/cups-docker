@@ -407,8 +407,17 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			}
 			floating = append(floating, picture)
 		case 0x0e:
-			if !columns || len(tables) != 0 {
-				return nil, fmt.Errorf("%w: column break outside the body of a multicolumn section", ErrUnsupportedLayout)
+			if len(tables) != 0 {
+				putText(i, "\n")
+				continue
+			}
+			if !columns {
+				if text.Len() > 0 || marker != "" || len(notes) > 0 || len(floating) > 0 || pageBreak {
+					appendParagraph()
+				}
+				pageBreak = true
+				paragraphStart = true
+				continue
 			}
 			if text.Len() > 0 || marker != "" || len(notes) > 0 || len(floating) > 0 || pageBreak {
 				appendParagraph()

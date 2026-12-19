@@ -29,6 +29,25 @@ func TestLinkedWordParagraphPropertiesKeepTableGeometry(t *testing.T) {
 	}
 }
 
+func TestWord6ParagraphPropertiesKeepTableGeometryAfterFixedOperands(t *testing.T) {
+	// Word 6 stores one-byte opcodes. Fixed-size table properties before
+	// sprmTDefTable must not be mistaken for variable-length operands.
+	grpprl := []byte{
+		24, 1, // sprmPFInTable
+		25, 1, // sprmPTtp
+		182, 0, 0, // sprmTJc
+		189, 30, 0, // sprmTDyaRowHeight
+		190, 6, 0, 1, 0, 0, 0x80, 0x0c, // one cell, 0..3200 twips
+	}
+	props, err := scanWord6ParaSprms(grpprl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !props.inTable || !props.rowEnd || !slices.Equal(props.cellEdges, []int{0, 3200}) {
+		t.Fatalf("expected Word 6 table geometry, got %+v", props)
+	}
+}
+
 func TestWordParagraphPropertiesReportInvalidLinks(t *testing.T) {
 	link := []byte{0x46, 0x66, 0, 0, 0, 0}
 	for _, tc := range []struct {

@@ -74,25 +74,26 @@ const (
 	fib97MinLength = 0x1AA
 
 	// Word 6/95 FIB offsets.
-	fib6Lid       = 0x06
-	fib6Charset   = 0x14
-	fib6FcMin     = 0x18
-	fib6FcMac     = 0x1C
-	fib6CcpText   = 0x34
-	fib6CcpFtn    = 0x38
-	fib6CcpHdd    = 0x3C
-	fib6CcpMcr    = 0x40
-	fib6CcpAtn    = 0x44
-	fib6CcpEdn    = 0x48
-	fib6FtnRef    = 0x68
-	fib6FtnText   = 0x70
-	fib6PlcfSed   = 0x88
-	fib6PlcfHdd   = 0xB0
-	fib6Dop       = 0x150
-	fib6Clx       = 0x160
-	fib6MinLength = 0x168
-	fib6EdnRef    = 0x1D2
-	fib6EdnText   = 0x1DA
+	fib6Lid         = 0x06
+	fib6Charset     = 0x14
+	fib6FcMin       = 0x18
+	fib6FcMac       = 0x1C
+	fib6CcpText     = 0x34
+	fib6CcpFtn      = 0x38
+	fib6CcpHdd      = 0x3C
+	fib6CcpMcr      = 0x40
+	fib6CcpAtn      = 0x44
+	fib6CcpEdn      = 0x48
+	fib6FtnRef      = 0x68
+	fib6FtnText     = 0x70
+	fib6PlcfSed     = 0x88
+	fib6PlcfHdd     = 0xB0
+	fib6PlcfBtePapx = 0xC0
+	fib6Dop         = 0x150
+	fib6Clx         = 0x160
+	fib6MinLength   = 0x168
+	fib6EdnRef      = 0x1D2
+	fib6EdnText     = 0x1DA
 
 	// Paragraph sprms (Word 97+) that place a paragraph in a table
 	// (sprmPFInTable, sprmPFInnerTableCell for a nested one), that mark a
@@ -371,6 +372,21 @@ func (d *document) parseWord6(flags uint16) error {
 		}
 	}
 	d.noteVersion = binary.LittleEndian.Uint16(s[2:])
+	if lcb := int(binary.LittleEndian.Uint32(s[fib6PlcfBtePapx+4:])); lcb >= 10 && (lcb-4)%6 == 0 {
+		fc := int(binary.LittleEndian.Uint32(s[fib6PlcfBtePapx:]))
+		plc, err := slice(s, fc, lcb, "Word 6 PlcfBtePapx")
+		if err != nil {
+			return err
+		}
+		n := (lcb - 4) / 6
+		d.bteFc, d.btePn = make([]uint32, n+1), make([]uint32, n)
+		for i := range d.bteFc {
+			d.bteFc[i] = binary.LittleEndian.Uint32(plc[4*i:])
+		}
+		for i := range d.btePn {
+			d.btePn[i] = uint32(binary.LittleEndian.Uint16(plc[4*(n+1)+2*i:]))
+		}
+	}
 	readTable := func(field int, name string) ([]byte, error) {
 		size := int(binary.LittleEndian.Uint32(s[field+4:]))
 		if size == 0 {
@@ -603,7 +619,13 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if !ok {
 		return paraProps{}, nil
 	}
-	props, err := scanParaSprms(grpprl, d.data)
+	var props paraProps
+	var err error
+	if d.word6 {
+		props, err = scanWord6ParaSprms(grpprl)
+	} else {
+		props, err = scanParaSprms(grpprl, d.data)
+	}
 	if err != nil {
 		return paraProps{}, err
 	}
@@ -619,6 +641,97 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 	return props, nil
 }
 
+func scanWord6ParaSprms(grl []byte) (paraProps, error) {
+	var p paraProps
+	for i := 0; i < len(grl); {
+		op := grl[i]
+		i++
+		n := 0
+		switch op {
+		case 5, 6, 7, 8, 9, 10, 11, 13, 14, 24, 25, 29, 44, 50, 51:
+			n = 1
+		case 23:
+			if i >= len(grl) {
+				return p, nil
+			}
+			if grl[i] == 0xff {
+				n = extendedTabSize(grl[i:])
+				if n == 0 {
+					return p, nil
+				}
+			} else {
+				n = int(grl[i]) + 1
+			}
+		case 12, 15, 52:
+			if i >= len(grl) {
+				return p, nil
+			}
+			n = int(grl[i]) + 1
+		case 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 36, 37, 45, 46, 47, 48, 49, 182, 183, 184, 189, 195, 197, 198:
+			n = 2
+		case 30, 31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43:
+			n = 4
+		case 187:
+			n = 12
+		case 192:
+			n = 4
+		case 193, 199:
+			n = 5
+		case 194, 196:
+			n = 4
+		case 188, 190:
+			if i+2 > len(grl) {
+				return p, nil
+			}
+			n = int(binary.LittleEndian.Uint16(grl[i:])) + 1
+		default:
+			// Unknown Word 6 sprms must not be guessed as variable length;
+			// stop rather than desynchronize the following table properties.
+			return p, nil
+		}
+		if n < 0 || i+n > len(grl) {
+			return p, nil
+		}
+		v := grl[i : i+n]
+		set := v[0] != 0
+		switch op {
+		case 5:
+			switch v[0] {
+			case 1:
+				p.alignment = "center"
+			case 2:
+				p.alignment = "right"
+			default:
+				p.alignment = ""
+			}
+		case 7:
+			p.pagination.override(keepParagraphLines, set)
+		case 8:
+			p.pagination.override(keepWithFollowingParagraph, set)
+		case 9:
+			p.pagination.override(startParagraphOnNewPage, set)
+		case 16, 17:
+			p.list.left, p.list.hasLeft = int16(binary.LittleEndian.Uint16(v)), true
+		case 19:
+			p.list.first, p.list.hasFirst = int16(binary.LittleEndian.Uint16(v)), true
+		case 20:
+			p.spacing.line = LineSpacing{Amount: int16(binary.LittleEndian.Uint16(v)), Set: true}
+		case 21:
+			p.spacing.before, p.spacing.hasBefore = binary.LittleEndian.Uint16(v), true
+		case 22:
+			p.spacing.after, p.spacing.hasAfter = binary.LittleEndian.Uint16(v), true
+		case 24:
+			p.inTable = p.inTable || set
+		case 25:
+			p.rowEnd = p.rowEnd || set
+		case 188, 190:
+			p.cellEdges = tableEdges(v)
+		}
+		i += n
+	}
+	return p, nil
+}
+
 // papx returns the paragraph property sprms and style index at file offset fc.
 func (d *document) papx(fc uint32) ([]byte, uint16, bool) {
 	// bteFc is ascending; the page is the last entry at or below fc.
@@ -632,6 +745,38 @@ func (d *document) papx(fc uint32) ([]byte, uint16, bool) {
 	}
 	fkp := d.stream[off : off+fkpSize]
 	crun := int(fkp[fkpSize-1])
+	if d.word6 {
+		if crun == 0 || 4*(crun+1)+7*crun > fkpSize-1 {
+			return nil, 0, false
+		}
+		for r := 0; r < crun; r++ {
+			lo, hi := binary.LittleEndian.Uint32(fkp[4*r:]), binary.LittleEndian.Uint32(fkp[4*(r+1):])
+			if fc < lo || fc >= hi {
+				continue
+			}
+			p := 2 * int(fkp[4*(crun+1)+7*r])
+			if p == 0 {
+				return nil, 0, true
+			}
+			if p+2 > fkpSize {
+				return nil, 0, false
+			}
+			start, size := p+1, int(fkp[p])*2
+			if fkp[p] == 0 {
+				if p+2 > fkpSize {
+					return nil, 0, false
+				}
+				size = int(fkp[p+1]) * 2
+				start++
+			}
+			if size < 2 || start+size > fkpSize {
+				return nil, 0, false
+			}
+			record := fkp[start : start+size]
+			return record[2:], binary.LittleEndian.Uint16(record), true
+		}
+		return nil, 0, false
+	}
 	if crun == 0 || 4*(crun+1)+13*crun > fkpSize-1 {
 		return nil, 0, false
 	}

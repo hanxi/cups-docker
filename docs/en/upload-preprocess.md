@@ -97,6 +97,7 @@ Clients should treat only an explicit `ok` as "processed". A missing header (not
 - Using `/api/convert` (or `/api/preview-page`) with the parameter and rendering the processed bytes you get back is genuinely what-you-see-is-what-you-get: the script edits the temporary file in place, convert's PDF branch sets `outPath=inPath` and returns it unchanged, and preview renders from that same file.
 - Sending `preprocess=true` to `/api/print` alone does not change any preview. The official web UI's local `URL.createObjectURL` preview is untouched by the server: the preview shows the original while the printed output is processed — that's how any server-side preprocessing works. For consistency, call convert / preview explicitly to fetch the bytes (the official "Apply preprocessing" button is the reference implementation).
 - `/api/print-records/{id}/file` downloads the processed file (in-place replacement keeps the path unchanged).
+- "Apply GS normalization" and "Apply preprocessing" are two independent conversions, and whichever you click last overwrites the earlier result. You don't need both buttons; if you want both, normalize first and then remove the watermark — normalization re-encodes images and may break the structure the watermark-removal script relies on, so never apply normalization after preprocessing.
 
 ## Large files and timeouts
 

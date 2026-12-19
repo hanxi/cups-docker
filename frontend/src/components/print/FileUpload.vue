@@ -83,6 +83,7 @@
             "应用 GS 规范化"按钮：仅在已上传 PDF 时显示。点击后调用
             /api/convert?normalize=true 走 Ghostscript 重写 PDF（嵌入所有字体、统一为 1.4 版本），
             用于修复 CJK 字体外挂 CMap 导致的乱码等问题。
+            去水印后再规范化会重编码图像、盖掉去水印结果，所以去水印后就禁用它。
           -->
           <UButton
             v-if="isPdf"
@@ -90,7 +91,7 @@
             size="xs"
             :icon="gsApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
             :loading="gsApplying"
-            :disabled="gsApplied || gsApplying"
+            :disabled="gsApplied || gsApplying || preprocessApplied"
             @click="$emit('apply-gs')"
           >{{ gsApplied ? t('ui.normalised') : t('ui.apply_ghostscript_normalisation') }}</UButton>
           <UButton
@@ -113,6 +114,7 @@
           >{{ t('ui.download') }}</UButton>
         </div>
       </div>
+      <p v-if="isPdf && preprocessAvailable" class="text-xs text-muted mt-1">{{ t('ui.preprocess_gs_order_hint') }}</p>
     </div>
   </UCard>
 </template>

@@ -1,0 +1,168 @@
+// check-parity compares native conversion with the production WASM worker.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	pdf "github.com/F31/go-pdf"
+	"github.com/hanxi/cups-web/docconvert"
+)
+
+//go:embed worker.cjs
+var workerHarness string
+
+func main() {
+	worker := flag.String("worker", "../frontend/public/docconvert-worker.js", "production worker script")
+	assets := flag.String("assets", "../frontend/public/docconvert", "directory with the WASM, runtime and Noto Sans SC assets")
+	flag.Parse()
+	if flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "usage: check-parity [flags] document...")
+		flag.PrintDefaults()
+		os.Exit(2)
+	}
+	if err := check(*worker, *assets, flag.Args()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func check(worker, assets string, paths []string) error {
+	fontPath := filepath.Join(assets, "NotoSansSC.ttf")
+	font, err := os.ReadFile(fontPath)
+	if err != nil {
+		return fmt.Errorf("read packaged font: %w", err)
+	}
+	converter := docconvert.NewOfficeConverter(font, fontPath)
+	failures := 0
+	for _, path := range paths {
+		if err := checkDocument(converter, font, worker, assets, path); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
+			failures++
+		}
+	}
+	if failures != 0 {
+		return fmt.Errorf("%d of %d documents failed native/WASM verification", failures, len(paths))
+	}
+	return nil
+}
+
+func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, path string) error {
+	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	switch format {
+	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd":
+	default:
+		return fmt.Errorf("unsupported input format %q", format)
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 64<<20 {
+		return fmt.Errorf("input must be a regular file between 1 byte and 64 MiB")
+	}
+	var native bytes.Buffer
+	var warnings []docconvert.OfficeWarning
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	if format == "ofd" {
+		_, err = docconvert.ConvertOFDWithFallbackFont(ctx, source, info.Size(), &native, font)
+	} else {
+		warnings, err = converter.ConvertNamed(ctx, source, info.Size(), &native, format, filepath.Base(path))
+	}
+	cancel()
+	if err != nil {
+		return fmt.Errorf("native conversion: %w", err)
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+	var stderr bytes.Buffer
+	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", worker, assets, path, format)
+	command.Stderr = &stderr
+	browser, err := command.Output()
+	deadline := ctx.Err()
+	cancel()
+	if err != nil {
+		if deadline != nil {
+			return fmt.Errorf("WASM worker: %w", deadline)
+		}
+		return fmt.Errorf("WASM worker (native warnings %v): %w: %s", warnings, err, strings.TrimSpace(stderr.String()))
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pages, err := describePDF(ctx, native.Bytes())
+	if err != nil {
+		return fmt.Errorf("native PDF: %w", err)
+	}
+	if !bytes.Equal(native.Bytes(), browser) {
+		browserPages, err := describePDF(ctx, browser)
+		if err != nil {
+			return fmt.Errorf("WASM PDF: %w", err)
+		}
+		if len(pages) != len(browserPages) {
+			return fmt.Errorf("page count differs: native %d, WASM %d", len(pages), len(browserPages))
+		}
+		for i, page := range pages {
+			if page != browserPages[i] {
+				return fmt.Errorf("page %d differs (size %t, text %t, rendered pixels %t)", i+1,
+					page.width != browserPages[i].width || page.height != browserPages[i].height,
+					page.text != browserPages[i].text, page.png != browserPages[i].png)
+			}
+		}
+	}
+	searchable := 0
+	for _, page := range pages {
+		if strings.TrimSpace(page.text) != "" {
+			searchable++
+		}
+	}
+	fmt.Printf("%s: %d page(s) match, %d with searchable text, native warnings %v\n", path, len(pages), searchable, warnings)
+	return nil
+}
+
+type pdfPage struct {
+	width, height float64
+	text          string
+	png           [sha256.Size]byte
+}
+
+func describePDF(ctx context.Context, data []byte) ([]pdfPage, error) {
+	reader := bytes.NewReader(data)
+	doc, err := pdf.Open(ctx, reader, int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	defer doc.Close()
+	pages := make([]pdfPage, doc.NumPages())
+	for i := range pages {
+		page, err := doc.Page(i)
+		if err != nil {
+			return nil, err
+		}
+		pages[i].width, pages[i].height = page.Size()
+		text, err := page.Text(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pages[i].text = text.Text
+	}
+	err = docconvert.RenderPDFPNGPages(ctx, reader, int64(len(data)), len(pages), 72, func(page int, data []byte) error {
+		pages[page-1].png = sha256.Sum256(data)
+		return nil
+	})
+	return pages, err
+}

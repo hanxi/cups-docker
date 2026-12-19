@@ -2,12 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -158,13 +156,9 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 		// 否则原样回传，预览端使用原始字节，打印端也读同一份字节，预览/打印一致。
 		if r.FormValue("normalize") == "true" {
 			diagnosePDF(inPath)
-			repairRequired := r.FormValue("repair_required") == "true"
-			res, normErr := normalizePDFWithPreference(ctx, inPath, repairRequired, allowFontFallback)
+			res, normErr := normalizePDFWithPreference(ctx, inPath, allowFontFallback)
 			if normErr != nil {
 				writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(normErr))
-				return
-			} else if repairRequired && res.Method == "passthrough" {
-				writeJSONError(w, http.StatusUnprocessableEntity, "PDF could not be repaired")
 				return
 			} else {
 				outPath = res.OutputPath
@@ -196,12 +190,6 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func convertErrMsg(err error) string {
-	if errors.Is(err, errBinaryNotInstalled) {
-		return "服务器未安装 LibreOffice，无法转换 Office 文档。请联系管理员安装 LibreOffice。"
-	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return "服务器缺少文件转换所需的工具，请联系管理员安装相关依赖。"
-	}
 	return "文件转换失败：" + err.Error()
 }
 

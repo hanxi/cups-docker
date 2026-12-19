@@ -34,31 +34,13 @@
 
 Web 通过 IPP 与独立的打印服务通信。CUPS 镜像用 `scripts/build/install-cups.sh` 从 OpenPrinting 源码编译 CUPS，覆盖 apt 安装的二进制和共享库。默认 Compose 通过共享 Unix Socket 连接这两个服务。
 
-### LibreOffice（headless）
+### Go 文档处理
 
-兼容版 Web 用 LibreOffice 将 Office 文档转为 PDF，并为 PDF 标准化提供兜底。纯 Go 完整版的验收镜像与 Web Lite 使用独立的构建目标。见 [Docker 构建](docker-build.md)。
+`docconvert` 以原生 Go 和浏览器 WASM 两种形式处理 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD。Web 镜像不包含 Office 软件、Java 转换器或 Ghostscript。浏览器生成预览和打印共用的 PDF；服务端 API 与定时任务使用原生 Go 库。PDF 修复和缩放会尽可能保留矢量与可搜索文字。生成图像版必须由用户明确确认。
 
-**⚠️ 依赖可写 `HOME`**：Dockerfile 显式 `ENV HOME=/root` + 预建 `~/.config/libreoffice`，拿不到可写 HOME 时 `--convert-to pdf` 会返回 0 但不产出 PDF（静默失败，极难排查）。
+### CUPS 镜像中的 Ghostscript
 
-**⚠️ 转换子进程必须使用可用的 UTF-8 locale（issue #125）**：LibreOffice、OFD 和 Ghostscript 使用 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`，与 Debian slim 镜像自带环境一致。不要强制使用未生成的 `zh_CN.UTF-8`，否则中文文件名的 DOCX 可能报 `Error: source file could not be loaded`，退出码仍为 0。LibreOffice 转换完成后还会检查产物可读、为普通文件且非空；缺失或无效时保留命令输出，便于诊断。locale 只作用于转换子进程。
-
-### Java 21 + `ofd-converter.jar`
-
-OFD 文档 → PDF（基于 `ofdrw`）。构建期 `openjdk-21-jdk-headless`，运行期 `openjdk-21-jre`。
-
-### Ghostscript (`gs`)
-
-PDF 标准化首选链路：统一降级到 PDF 1.4 兼容性（主要面向 CUPS/老打印机对新版 PDF 解析能力弱的场景）。
-
-**⚠️ `gs pdfwrite` 会对原 PDF 的每个字体对象强行加上 subset 前缀（`CCGWER+` 之类 6 位随机码）并重建字体字典**，对"空壳 Type0 字体 + `UniGB-UCS2-H` 外部 CMap"（Acrobat 导出的准考证/国标表格最常见的形态）是**破坏性改造**：原 PDF 的 `/BaseFont /#ba#da#cc#e5`（宋体 GBK 字节转义）会被改写成 `/BaseFont /BPCXJX+#cb#ce#cc#e5`，让 pdf.js 等渲染器误以为有内嵌字形可用、走内嵌路径却拿不到真实 FontFile，字宽表 vs 字形度量对不上导致"先正确一闪、再错位挤压"。因此该链路**不是 PDF 预览乱码的解药**，只在 CUPS 驱动确认无法解析原字体字典时才有收益。
-
-本地 macOS 需要 `brew install ghostscript`；Docker 镜像里给 gs 配了**三层中文字体兜底**（见 `Dockerfile` 注释）：
-
-1. `docker-fonts/cidfmap.local` 把 GBK 字节 BaseFont（宋/黑/楷/仿宋 × Regular/Bold，共 8 条）精准映射到 `arphic-uming` / `arphic-ukai` / `wqy-zenhei` 这三套**纯 TrueType** 字体（用户放了 `simsun.ttf` 等 Windows 字体时构建期 `sed` 换成真实字体），构建期同时装到 `/etc/ghostscript/cidfmap.local` 与 gs 的 `Resource/Init/cidfmap`（后者被 gs 启动时自动加载，详见 [pdf-pipeline.md](pdf-pipeline.md) cidfmap 小节）；
-2. `fonts-droid-fallback` 作为 cidfmap 未命中时的 Adobe-GB1 CID 兜底（Debian 把 gs 依赖的 `DroidSansFallback.ttf` 剥离到独立包）；
-3. `fonts-noto-cjk` 等 Unicode 字形包仅服务 LibreOffice 渲染 Office 文档，不参与 CIDFSubst 路径。
-
-之所以只用 arphic/wqy 而不用 Noto CJK OTC，是因为 gs 10.x 对 CFF-based OpenType Collection 的 CIDFont 子字体索引偶有坑，纯 TrueType 最稳。
+独立 CUPS 镜像保留部分打印过滤器需要的 Ghostscript。Web 文档转换、PDF 预览、修复、渲染和缩放均不调用它。Web 自定义字体通过 fontconfig 同步；字体管理不修改 Ghostscript `cidfmap`。
 
 ### `dpkg` / `apt-get`
 

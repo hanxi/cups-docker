@@ -79,20 +79,16 @@
             :loading="converting"
             @click="$emit('convert')"
           >{{ isMultiImage ? t('ui.merge') : t('ui.convert_to_pdf') }}</UButton>
-          <!--
-            "应用 GS 规范化"按钮：仅在已上传 PDF 时显示。点击后调用
-            /api/convert?normalize=true 走 Ghostscript 重写 PDF（嵌入所有字体、统一为 1.4 版本），
-            用于修复 CJK 字体外挂 CMap 导致的乱码等问题。
-          -->
+          <!-- Repair with local Go/WASM or the Go server after user confirmation. -->
           <UButton
             v-if="isPdf && (!webLite || localPdfRepair)"
             variant="ghost"
             size="xs"
-            :icon="gsApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
-            :loading="gsApplying"
-            :disabled="gsApplied || gsApplying"
-            @click="$emit('apply-gs')"
-          >{{ gsApplied ? t('ui.normalised') : t(localPdfRepair ? 'ui.prepare_pdf_for_print' : 'ui.apply_ghostscript_normalisation') }}</UButton>
+            :icon="pdfRepaired ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
+            :loading="pdfRepairing"
+            :disabled="pdfRepaired || pdfRepairing"
+            @click="$emit('repair-pdf')"
+          >{{ pdfRepaired ? t('ui.pdf_repaired') : t(localPdfRepair ? 'ui.prepare_pdf_for_print' : 'ui.repair_pdf') }}</UButton>
           <UButton
             v-if="converted && pdfBlob && previewUrl"
             variant="ghost"
@@ -132,11 +128,11 @@ const props = defineProps({
   printing: { type: Boolean, default: false },
   isMultiImage: { type: Boolean, default: false },
   totalSize: { type: Number, default: 0 },
-  gsApplying: { type: Boolean, default: false },
-  gsApplied: { type: Boolean, default: false }
+  pdfRepairing: { type: Boolean, default: false },
+  pdfRepaired: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'apply-gs', 'print', 'download'])
+const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'repair-pdf', 'print', 'download'])
 
 const liteFileAccept = computed(() => {
   if (!props.webLite) return undefined

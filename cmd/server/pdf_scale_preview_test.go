@@ -11,34 +11,30 @@ import (
 	"github.com/hanxi/cups-web/docconvert"
 )
 
-func TestConvertPDFRequiredRepairRejectsUnchangedFallback(t *testing.T) {
+func TestConvertPDFGoRepairRejectsBrokenInput(t *testing.T) {
 	s, _ := scheduledTestStore(t)
 	previous := appStore
 	appStore = s
 	t.Cleanup(func() { appStore = previous })
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("DOCUMENT_ENGINE", "")
-	t.Setenv("PDF_NORMALIZER", "")
 	invalid := []byte("%PDF-1.4\nbroken structure\n")
 	for _, tc := range []struct {
-		name, required string
-		source         []byte
-		want           int
+		name   string
+		source []byte
+		want   int
 	}{
-		{"required succeeds with Go", "true", twoPagePDF(t), http.StatusOK},
-		{"required rejects unchanged PDF", "true", invalid, http.StatusUnprocessableEntity},
-		{"failed Go repair reports unsupported PDF", "", invalid, http.StatusUnprocessableEntity},
+		{"valid PDF repaired with Go", twoPagePDF(t), http.StatusOK},
+		{"broken PDF rejected", invalid, http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fields := map[string]string{"normalize": "true", "repair_required": tc.required}
-			request := photoUploadRequest(t, "/api/convert", "file", tc.source, 1, fields)
+			request := photoUploadRequest(t, "/api/convert", "file", tc.source, 1, map[string]string{"normalize": "true"})
 			response := httptest.NewRecorder()
 			convertHandler(response, request)
 			if response.Code != tc.want {
 				t.Fatalf("status %d, want %d: %s", response.Code, tc.want, response.Body)
 			}
-			if tc.required != "" && tc.want == http.StatusOK && bytes.Equal(response.Body.Bytes(), tc.source) {
-				t.Fatal("required repair returned the original document")
+			if tc.want == http.StatusOK && bytes.Equal(response.Body.Bytes(), tc.source) {
+				t.Fatal("PDF repair returned the original document")
 			}
 		})
 	}

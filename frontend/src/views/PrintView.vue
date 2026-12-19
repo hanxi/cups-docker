@@ -93,14 +93,14 @@
           :printing="printing"
           :is-multi-image="isMultiImage"
           :total-size="multiImageTotalSize"
-          :gs-applying="gsApplying"
-          :gs-applied="gsApplied"
+          :pdf-repairing="pdfRepairing"
+          :pdf-repaired="pdfRepaired"
           @file-selected="processFile"
           @files-selected="processMultipleImages"
           @files-batch-selected="processBatchFiles"
           @clear="clearFile"
           @convert="convertToPdf"
-          @apply-gs="applyGsNormalization"
+          @repair-pdf="repairPDF"
           @print="uploadAndPrint"
         />
 
@@ -459,9 +459,9 @@ const imageThumbnails = ref([])
 const imageRotations = ref([])
 const fileDisplayName = ref('')
 const displayName = computed(() => typeof fileDisplayName.value === 'string' ? fileDisplayName.value : t(fileDisplayName.value.key, fileDisplayName.value.params))
-// 是否对当前 PDF 应用了后端 gs 规范化（仅 PDF 上传后通过 UI 按钮显式触发）
-const gsApplying = ref(false)
-const gsApplied = ref(false)
+// 是否已修复当前 PDF（仅 PDF 上传后由用户显式触发）
+const pdfRepairing = ref(false)
+const pdfRepaired = ref(false)
 
 // ─── 批量打印 ────────────────────────────────────────────
 const batchFiles = ref([])
@@ -765,7 +765,7 @@ function invalidatePhotoPreview() {
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
-  gsApplied.value = false
+  pdfRepaired.value = false
   // HEIC 解码未完成时保留加载提示，等待原有解码流程更新预览。
   const url = isMultiImage.value
     ? imageThumbnails.value.find(Boolean)
@@ -787,7 +787,7 @@ watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, (
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
-  gsApplied.value = false
+  pdfRepaired.value = false
   clearPreviewUrl()
   previewType.value = 'text'
 }, { flush: 'sync' })
@@ -963,8 +963,8 @@ function clearFile() {
   imageRotations.value = []
   imagesPerPage.value = 1
   fileDisplayName.value = ''
-  gsApplying.value = false
-  gsApplied.value = false
+  pdfRepairing.value = false
+  pdfRepaired.value = false
   batchFiles.value = []
 }
 
@@ -986,9 +986,8 @@ function processFile(f) {
       ? 'ui.ofd_documents_cannot_be_previewed_directly_select_convert_to_pdf'
       : 'ui.office_documents_cannot_be_previewed_directly_select_convert_to_pdf', params: {} }
   } else if (pdf) {
-    // 默认不再对上传 PDF 走 /api/convert (gs 规范化)：直接用原始字节做预览和打印，
-    // 上传即可秒开预览。如需修复 CJK 字体乱码等问题，用户可点击"应用 GS 规范化"
-    // 显式触发 applyGsNormalization()，把当前 PDF 替换为 gs 产物。
+    // 默认直接使用原始 PDF 做预览和打印。需要修复时，用户可显式触发 Go PDF 修复；
+    // 浏览器处理失败后，会先征得同意再把原文件上传给 Go 服务端。
     clearPreviewUrl()
     previewUrl.value = URL.createObjectURL(f)
     previewType.value = 'pdf'
@@ -1449,14 +1448,13 @@ async function repairPDFOnServer(file, forceAllowFallback, signal) {
   const fd = new FormData()
   fd.append('file', file, file.name)
   fd.append('normalize', 'true')
-  fd.append('repair_required', 'true')
   if (forceAllowFallback || allowFontFallback.value) fd.append('allow_font_fallback', 'true')
   const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (resp.status === 422) {
     const errInfo = await parseResponseError(resp)
     if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
       missingFontsList.value = errInfo.missingFonts
-      pendingFontAction = () => selectedFile.value === file && applyGsNormalization(true, file)
+      pendingFontAction = () => selectedFile.value === file && repairPDF(true, file)
       showFontMissingModal.value = true
       return null
     }
@@ -1465,15 +1463,15 @@ async function repairPDFOnServer(file, forceAllowFallback, signal) {
   return resp.blob()
 }
 
-async function applyGsNormalization(forceAllowFallback = false, approvedOriginal = null) {
+async function repairPDF(forceAllowFallback = false, approvedOriginal = null) {
   const file = selectedFile.value
   if (!file || isSourceDocument(file) || (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name))) return
-  if (gsApplying.value || gsApplied.value || (localConversion && !localConversion.signal.aborted)) return
+  if (pdfRepairing.value || pdfRepaired.value || (localConversion && !localConversion.signal.aborted)) return
   const controller = new AbortController()
   const { signal } = controller
   const active = () => !signal.aborted && selectedFile.value === file
   localConversion = controller
-  gsApplying.value = true
+  pdfRepairing.value = true
   try {
     let result
     if (localPDFRepair && approvedOriginal !== file) {
@@ -1511,14 +1509,14 @@ async function applyGsNormalization(forceAllowFallback = false, approvedOriginal
     previewType.value = 'pdf'
     textPreview.value = ''
     pdfBlob.value = result
-    gsApplied.value = true
+    pdfRepaired.value = true
     toast.add({ title: t('ui.pdf_repair_complete'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (error) {
     if (active()) toast.add({ title: t('ui.pdf_repair_failed'), description: error.message, color: 'error', icon: 'i-lucide-x-circle' })
   } finally {
     if (localConversion === controller) {
       localConversion = undefined
-      gsApplying.value = false
+      pdfRepairing.value = false
     }
   }
 }

@@ -221,7 +221,7 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 		}
 	}
 
-	scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(ctx, printPath, printScaling, printMime, "scheduler")
+	scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(ctx, printPath, printScaling, printMime)
 	if scaleErr != nil {
 		return "failed", scaleErr
 	}

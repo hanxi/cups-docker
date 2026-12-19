@@ -85,7 +85,7 @@ The HP LaserJet Professional M1136 MFP and some other models require the HP HPLI
 
 Missing fonts can change the line breaks and layout of Chinese government documents and business files that use fonts such as FangSong_GB2312 and Founder XiaoBiaoSong, HeiTi, or KaiTi.
 
-- **Mounted fonts and live refresh**. Put fonts in the host directory mapped to `/data/fonts`, normally `./.data/fonts`. Startup synchronizes them and patches the Ghostscript `cidfmap`. During operation, **Refresh font cache** reloads fonts without a container restart.
+- **Mounted fonts and live refresh**. Put fonts in the host directory mapped to `/data/fonts`, normally `./.data/fonts`. Startup synchronizes them and refreshes the fontconfig cache. During operation, **Refresh font cache** reloads fonts without a container restart.
 - **Font management in the web UI**. Administrators can open **Fonts** or `/#/fonts`. Upload `.ttf`, `.ttc`, and `.otf` files, search by name, or delete fonts. The SFNT Name table supplies the real family, weight, and TTC faces, so a file called `1.ttf` can still display as Arial.
 - **Preflight for missing fonts**. Before converting a `.docx` or a PDF without embedded fonts, the service checks the required families against installed fonts. If a required font is missing and fallback is disabled, the API returns `422`. The warning dialog offers **Cancel**, **Allow fallback this time**, and **Always allow fallback** so you can decide before submission.
 
@@ -734,7 +734,7 @@ Use `security_opt: [apparmor:unconfined]` in the service. The current Compose fi
 CUPS Web bundles open-source Source Han Serif and Source Han Sans. Documents that use commercial fonts such as FangSong_GB2312, KaiTi_GB2312, or Founder XiaoBiaoSong can show wrong line breaks, overlapping characters, or layout shifts when those fonts are missing. With preflight blocking enabled, the service stops submission and lists missing families.
 
 1. **Upload in the web UI**. As an administrator, open **Fonts** (`/#/fonts`) and upload the appropriate `.ttf`, `.otf`, or `.ttc` files. CUPS Web reads the real family names and reloads the fonts immediately.
-2. **Use the Docker volume for bulk setup**. Place fonts in `./.data/fonts` on the host, mapped to `/data/fonts` in the container. Refresh the font cache or restart the container to synchronize files and patch Ghostscript font mappings.
+2. **Use the Docker volume for bulk setup**. Place fonts in `./.data/fonts` on the host, mapped to `/data/fonts` in the container. Refresh the font cache or restart the container to synchronize files and refresh the fontconfig cache.
 3. **Allow substitution for a temporary print**. Enable font fallback in **Fonts** to use the bundled Source Han fonts when originals are unavailable.
 
 ### View Logs

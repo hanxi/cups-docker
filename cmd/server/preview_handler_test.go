@@ -47,7 +47,6 @@ func TestPreviewPageRendersPNG(t *testing.T) {
 	if webLite {
 		t.Skip("native preview is disabled in Web Lite")
 	}
-	t.Setenv("PDF_PREVIEW_RENDERER", "")
 	t.Setenv("PATH", t.TempDir())
 	data := twoPagePDF(t)
 	for _, page := range []string{"", "2"} {
@@ -75,7 +74,6 @@ func TestPreviewPageRejectsInvalidInput(t *testing.T) {
 	if webLite {
 		t.Skip("native preview is disabled in Web Lite")
 	}
-	t.Setenv("PDF_PREVIEW_RENDERER", "go")
 	pdf := twoPagePDF(t)
 	cases := []struct {
 		name string

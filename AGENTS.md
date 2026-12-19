@@ -54,7 +54,7 @@
 
 CUPS（IPP 通信）、`dpkg`/`apt-get`（CUPS 镜像内的运行时驱动安装）。Web 的文档处理由 Go 库和浏览器 WASM 实现；CUPS 镜像因部分打印过滤器需要而保留 Ghostscript。
 
-> 各依赖的坑位说明（LibreOffice 可写 HOME、gs 字体破坏性改造、runtime 无 `dpkg-dev`）见 [docs/architecture.md](docs/architecture.md)。
+> 各依赖的坑位说明（纯 Go 文档处理、CUPS Ghostscript 过滤器、runtime 无 `dpkg-dev`）见 [docs/architecture.md](docs/architecture.md)。
 
 ## 📁 项目结构
 
@@ -72,7 +72,7 @@ cups-web/
 │   ├── print_records_handlers.go  # 打印记录查询 / 下载 / 重打
 │   ├── printer_info_handler.go    # 打印机属性查询
 │   ├── convert_handler.go         # /api/convert
-│   ├── convert_utils.go           # LibreOffice / OFD 转换工具
+│   ├── convert_utils.go           # Go Office / OFD 转换入口
 │   ├── compose_handler.go         # /api/compose（多页拼版）
 │   ├── estimate_handler.go        # /api/estimate（预估页数）
 │   ├── preview_handler.go         # /api/preview-page（预览兜底：PDF 单页 → PNG）
@@ -98,7 +98,6 @@ cups-web/
 │   └── store/                     # 数据层（users / prints / settings）
 ├── frontend/                      # Vue 3 前端（go:embed dist）
 ├── docconvert/                    # 前端 WASM 和后端共用的 Go 文档处理库
-├── ofd-converter/                 # Java OFD 兼容引擎
 ├── scripts/
 │   ├── build/install-cups.sh      # 源码编译 CUPS
 │   └── driver/                    # 驱动管理命令 + 安装脚本 + capture-debs.sh（apt 钩子）
@@ -248,7 +247,6 @@ cups-web/
   - 启动阶段（`entrypoint.sh` 步骤 1b）或接口触发（上传 / 删除 / 刷新）时调用 `syncAndRefreshFonts`：
     - 将字体软链接（或拷贝）到系统字体目录 `/usr/share/fonts/truetype/custom`，并清理已被物理删除的孤儿软链；
     - 执行 `fc-cache -f /usr/share/fonts/truetype/custom` 刷新 fontconfig 缓存（带 30s 超时保护）；
-    - 若发现 `simsun.ttf`、`simhei.ttf`、`simkai.ttf`、`simfang.ttf` 等基础字库，原地修补 `/etc/ghostscript/cidfmap.local` 并同步覆盖 `$GS_INIT_DIR/cidfmap`，使 Ghostscript `pdfwrite` 标准化管线能正确命中字形；
     - 调用 `InvalidateSystemFontCache()` 立即重置进程内缓存。
 - **元数据解析（`font_parser.go`）**：
   - 传统按文件名判断字体会导致 `1.ttf` 这类文件被误判。实现针对 SFNT 二进制结构（TTF/OTF/TTC）的标准 `name` 表解析器；
@@ -438,13 +436,12 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 
 `printHandler` 流程：接收 multipart → 落盘 `uploads/YYYYMMDD/` → 类型识别 & 转换 → 页数统计 → 插入 `queued` 记录 → IPP 提交 → 回写 `printed`。
 
-- `pdf` → `normalizePDF`（gs → LibreOffice → passthrough）
-- `office` → LibreOffice `--convert-to pdf`
-- `ofd` → `java -jar /ofd-converter.jar`
+- `pdf` → Go PDF 结构修复，默认保留矢量与可搜索文字
+- `office` / `ofd` → `docconvert` Go 库（原生 Go 与浏览器 WASM）
 - `image` → `gofpdf`（默认保留原始像素，显式压缩时限制 3000px / 每图 800KB；旋转使用 PDF 矩阵）
 - `text` → `gofpdf` + 内嵌中文字体
 
-> ⚠️ 标准化管线只解决 CUPS 老驱动兼容性问题，gs 会破坏空壳 CJK 字体导致 pdf.js 预览错位。管线原理与 cidfmap 机制见 [docs/pdf-pipeline.md](docs/pdf-pipeline.md)。
+> 浏览器优先生成预览和打印共用的 PDF；服务端 API 与定时任务使用同一 Go 库。修复失败时，完整版先征得用户同意再上传原文档；图像版 PDF 需单独确认。CUPS 打印过滤器可能仍依赖 Ghostscript。
 
 ### 双面翻页方式（issue #129）
 
@@ -454,12 +451,10 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 
 ### 自定义百分比缩放（`pdf_scale.go`）
 
-`print_scaling` 为纯数字时走 `resolveCustomScaling`：gs 预缩放 PDF 内容 → 发给 CUPS 的 `print-scaling` 换成 `none`。
+`print_scaling` 为纯数字时走 `resolveCustomScaling`：Go 预缩放 PDF 内容 → 发给 CUPS 的 `print-scaling` 换成 `none`。
 打印与重打（`reprintHandler`）两条路径都必须调用它。
 
-- 🚫 **纯数字绝不能透传给 IPP**：`print-scaling` 是 keyword，`"40"` 不是合法取值。gs 失败/非 PDF 时退回空串（打印机默认），不是原样下发。
-- 🚫 gs 缩放**不要**用 `-dFIXEDMEDIA` + 固定 `-dDEVICEWIDTHPOINTS`：横向页会被塞进纵向纸并偏移。现在的 `Install` 过程逐页读 `currentpagedevice /PageSize`，纸张尺寸原样保留。
-- ⚠️ `-sOutputFile` 必须排在 `-f` **之前**——`-f` 之后的参数会被 gs 当成输入文件名，放末尾会直接报 `requires an output file`（Issue #98 的根因）。
+- 🚫 **纯数字绝不能透传给 IPP**：`print-scaling` 是 keyword，`"40"` 不是合法取值。Go 缩放失败时返回错误，不要静默改成打印机默认值。
 - 前端预览用等比 CSS transform 同步这个百分比（`PrintPreview.vue` / `PdfCanvas.vue`），其余缩放模式交给 CUPS，预览不模拟。
 
 ### 驱动打印选项（issue #122）
@@ -656,7 +651,7 @@ Docker 目标为 `cups-runtime`、`web-runtime` 和 `web-lite-runtime`，覆盖 
 >
 > ⚠️ `cupsd` **不会自己创建** `/etc/cups/ssl`（源码里那处 `cupsdCheckPermissions` 的 `create_dir` 传的是 0，`lstat` 失败时既不 mkdir 也不报错），缺了它要到第一次 ipps 握手才炸 `Unable to create server credentials`，而 AirPrint 客户端优先挑 `_ipps._tcp`。以前它之所以存在纯粹是因为 Debian 的 `cups-daemon` 把它作为 package-owned 空目录发布 —— 那是别人的实现细节，现在 Dockerfile 与 entrypoint 各显式建一次。
 >
-> 构建目标与共享依赖设计、三架构镜像选型史、HOME/LibreOffice profile 见 [docs/docker-build.md](docs/docker-build.md)。
+> 构建目标与共享依赖设计、三架构镜像选型史、纯 Go 文档处理与多架构构建 见 [docs/docker-build.md](docs/docker-build.md)。
 
 ### CI/CD
 

@@ -380,7 +380,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 			printScaling = "none"
 		}
 	} else {
-		scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "print")
+		scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime)
 		if scaleErr != nil {
 			writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
 			return

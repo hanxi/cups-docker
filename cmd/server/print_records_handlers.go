@@ -530,7 +530,7 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 重打同样要走自定义百分比缩放：记录里存的是用户原始选择（自定义时为纯数字）。
-	scaledPath, scaleCleanup, printScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "reprint")
+	scaledPath, scaleCleanup, printScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime)
 	if scaleErr != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
 		return

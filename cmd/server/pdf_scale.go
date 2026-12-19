@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -34,18 +32,14 @@ func parseScalePercent(printScaling string) (int, bool) {
 // print-scaling 是 IPP keyword，纯数字不是合法取值，因此数字形态的 printScaling
 // 绝不能透传给 CUPS，必须在这里换掉：
 //   - 100 或缩放成功 → none（内容尺寸已经定死，再让 CUPS 缩放会二次变形）
-//   - 无法缩放时，纯 Go 验收直接返回错误，兼容模式退回打印机默认并记录日志。
-func resolveCustomScaling(ctx context.Context, printPath, printScaling, printMime, logTag string) (string, func(), string, error) {
+//   - 无法缩放时返回错误，避免静默改用打印机默认比例。
+func resolveCustomScaling(ctx context.Context, printPath, printScaling, printMime string) (string, func(), string, error) {
 	percent, isCustom := parseScalePercent(printScaling)
 	if !isCustom {
 		return printPath, nil, printScaling, nil
 	}
 	fallback := func(err error) (string, func(), string, error) {
-		if goOnlyDocumentEngine() {
-			return "", nil, "", fmt.Errorf("custom scaling %d%%: %w", percent, err)
-		}
-		log.Printf("[%s] custom scaling %d%% failed: %v", logTag, percent, err)
-		return printPath, nil, "", nil
+		return "", nil, "", fmt.Errorf("custom scaling %d%%: %w", percent, err)
 	}
 	if percent < minScalePercent || percent > maxScalePercent {
 		return fallback(fmt.Errorf("percentage is outside %d–%d", minScalePercent, maxScalePercent))
@@ -73,51 +67,7 @@ func resolveCustomScaling(ctx context.Context, printPath, printScaling, printMim
 
 // scalePDFByPercent scales page content while preserving the page dimensions.
 func scalePDFByPercent(ctx context.Context, inputPath, outputPath string, percent int) error {
-	goCtx, cancelGo := context.WithTimeout(ctx, 90*time.Second)
-	goErr := scalePDFWithGo(goCtx, inputPath, outputPath, percent)
-	cancelGo()
-	if goErr == nil || goOnlyDocumentEngine() || ctx.Err() != nil {
-		return goErr
-	}
-	if _, err := exec.LookPath("gs"); err != nil {
-		return goErr
-	}
-	log.Printf("[scale] Go scaling failed, trying Ghostscript: %v", goErr)
-	if err := os.Remove(outputPath); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	scale := float64(percent) / 100.0
-	offsetRatio := (1 - scale) / 2
-
-	// 栈变化：w h → w*r h*r → translate → scale
-	installCmd := fmt.Sprintf(
-		"<</Install { currentpagedevice /PageSize get aload pop "+
-			"%.6f mul exch %.6f mul exch translate %.6f %.6f scale }>> setpagedevice",
-		offsetRatio, offsetRatio, scale, scale,
-	)
-
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	goCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-
-	// ⚠️ -sOutputFile 必须排在 -f 之前：-f 之后的参数会被 gs 当成输入文件名。
-	// 曾经把它放末尾，gs 直接报 "requires an output file" 退出，缩放静默失效（Issue #98）。
-	args := []string{
-		"-sDEVICE=pdfwrite",
-		"-dNOPAUSE", "-dBATCH", "-dQUIET", "-dSAFER",
-		"-dCompatibilityLevel=1.4",
-		"-sOutputFile=" + outputPath,
-		"-c", installCmd,
-		"-f", inputPath,
-	}
-
-	cmd := exec.CommandContext(ctx, "gs", args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		log.Printf("[scale] ghostscript failed: %v, output: %s", err, out)
-		return err
-	}
-
-	log.Printf("[scale] scaled PDF to %d%% -> %s", percent, outputPath)
-	return nil
+	return scalePDFWithGo(goCtx, inputPath, outputPath, percent)
 }

@@ -2,12 +2,7 @@ package main
 
 import (
 	"net/http"
-	"os"
 )
-
-func goOnlyDocumentEngine() bool {
-	return os.Getenv("DOCUMENT_ENGINE") != "compat"
-}
 
 func serverDocumentFeature(handler http.HandlerFunc) http.HandlerFunc {
 	if !webLite {

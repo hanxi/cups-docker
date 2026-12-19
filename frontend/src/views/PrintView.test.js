@@ -377,7 +377,6 @@ test('PDF repair uploads only after approval and prepares an image PDF only afte
         if (url === '/api/convert') {
           assert.equal(prompts, missingFont ? 2 : 1)
           assert.equal(answers[prompts - 1], true)
-          assert.equal(options.body.get('repair_required'), 'true')
           if (serverFails) return { ok: false, status: 500 }
         }
         return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
@@ -390,7 +389,7 @@ test('PDF repair uploads only after approval and prepares an image PDF only afte
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.processFile(original)
-      await state.applyGsNormalization()
+      await state.repairPDF()
       const expected = success ? prepared : original
       assert.deepEqual(modes, modesExpected)
       assert.equal(prompts, answers.length)

@@ -253,8 +253,8 @@ func countPDFPages(path string) (int, error) {
 	return doc.NumPage(), nil
 }
 
-// countPDFPagesWithFallback 在 countPDFPages 失败时尝试先通过 normalizePDF 把 PDF
-// 标准化（gs / libreoffice），再次读取页数。若仍失败则返回 (1, true, err)——
+// countPDFPagesWithFallback 在 countPDFPages 失败时尝试先通过 Go PDF 修复读取，
+// 再次读取页数。若仍失败则返回 (1, true, err)——
 // estimated=true 表示页数不可信，调用方可据此决定是否继续流程而非直接 400。
 func countPDFPagesWithFallback(ctx context.Context, path string) (int, bool, error) {
 	if pages, err := countPDFPages(path); err == nil {

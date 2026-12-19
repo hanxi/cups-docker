@@ -96,7 +96,7 @@ func TestWebLiteSubmitsOnlyPreparedPDF(t *testing.T) {
 	}
 }
 
-func TestGoOnlyDocumentEngineDoesNotUseCompatibilityTools(t *testing.T) {
+func TestDocumentConversionsDoNotUseCompatibilityTools(t *testing.T) {
 	requireNativeDocumentPreparation(t)
 	marker := filepath.Join(t.TempDir(), "external-call")
 	bin := t.TempDir()
@@ -108,12 +108,6 @@ func TestGoOnlyDocumentEngineDoesNotUseCompatibilityTools(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("EXTERNAL_CALL_MARKER", marker)
-	t.Setenv("DOCUMENT_ENGINE", "go-only")
-	t.Setenv("OFFICE_CONVERTER", "libreoffice")
-	t.Setenv("LEGACY_OFFICE_CONVERTER", "go")
-	t.Setenv("OFD_CONVERTER", "java")
-	t.Setenv("PDF_NORMALIZER", "ghostscript")
-	t.Setenv("PDF_PREVIEW_RENDERER", "ghostscript")
 	ctx := t.Context()
 
 	for _, ext := range []string{"doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd"} {
@@ -140,7 +134,7 @@ func TestGoOnlyDocumentEngineDoesNotUseCompatibilityTools(t *testing.T) {
 			t.Fatalf("repair method = %q", result.Method)
 		}
 	}
-	if output, cleanup, keyword, err := resolveCustomScaling(ctx, input, "50", "application/pdf", "test"); err == nil || output != "" || cleanup != nil || keyword != "" {
+	if output, cleanup, keyword, err := resolveCustomScaling(ctx, input, "50", "application/pdf"); err == nil || output != "" || cleanup != nil || keyword != "" {
 		t.Fatal("invalid input returned an unscaled file for printing")
 	}
 	if response := servePreview(t, invalidPDF, "1"); response.Code != http.StatusUnprocessableEntity {
@@ -154,9 +148,8 @@ func TestGoOnlyDocumentEngineDoesNotUseCompatibilityTools(t *testing.T) {
 	}
 }
 
-func TestGoOnlyScheduledPrintStopsOnInvalidScalingInput(t *testing.T) {
+func TestScheduledPrintStopsOnInvalidScalingInput(t *testing.T) {
 	requireNativeDocumentPreparation(t)
-	t.Setenv("DOCUMENT_ENGINE", "go-only")
 	uploads := t.TempDir()
 	filename := "invalid.pdf"
 	if err := os.WriteFile(filepath.Join(uploads, filename), []byte("%PDF-1.4\ninvalid structure\n"), 0600); err != nil {
@@ -173,14 +166,13 @@ func TestGoOnlyScheduledPrintStopsOnInvalidScalingInput(t *testing.T) {
 
 func TestCustomScalingKeepsIndependentPrintArtifacts(t *testing.T) {
 	requireNativeDocumentPreparation(t)
-	t.Setenv("DOCUMENT_ENGINE", "go-only")
 	source := writeTempFile(t, twoPagePDF(t), "source.pdf")
-	first, removeFirst, keyword, err := resolveCustomScaling(t.Context(), source, "50", "application/pdf", "test")
+	first, removeFirst, keyword, err := resolveCustomScaling(t.Context(), source, "50", "application/pdf")
 	if err != nil || keyword != "none" || removeFirst == nil {
 		t.Fatalf("first print: keyword = %q, err = %v", keyword, err)
 	}
 	defer removeFirst()
-	second, removeSecond, keyword, err := resolveCustomScaling(t.Context(), source, "75", "application/pdf", "test")
+	second, removeSecond, keyword, err := resolveCustomScaling(t.Context(), source, "75", "application/pdf")
 	if err != nil || keyword != "none" || removeSecond == nil || first == second {
 		t.Fatalf("second print: keyword = %q, paths = %q / %q, err = %v", keyword, first, second, err)
 	}

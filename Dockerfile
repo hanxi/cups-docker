@@ -251,7 +251,6 @@ RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | 
 # Stage 6: web-runtime (cups-web only, connects to external CUPS)
 # ═══════════════════════════════════════════════════════════════
 FROM document-fonts AS web-runtime
-ENV DOCUMENT_ENGINE=go-only
 ENV CUPS_WEB_DEPLOYMENT=docker-web
 ENV HOME=/root
 ENV XDG_CACHE_HOME=/root/.cache
@@ -380,7 +379,7 @@ RUN mkdir -p /etc/cups/ssl && chmod 700 /etc/cups/ssl
 
 # ── cups-browsed: PDF→PostScript 渲染器改用 Ghostscript（issue #105）────
 # cups-filters 的 pdftops 滤镜默认用 Poppler 渲染 PDF→PostScript，对某些 PDF
-# （gofpdf 生成的、LibreOffice 导出的）会失败，导致打印任务卡在 processing。
+# （gofpdf 生成的或其他应用导出的）会失败，导致打印任务卡在 processing。
 # 将渲染器切换为 Ghostscript 可解决此问题。此配置影响 cups-browsed 为 Avahi/DNS-SD
 # 自动发现的远程打印机创建的队列（AirPrint 打印走这条路径）。
 RUN if [ -f /etc/cups/cups-browsed.conf ] && ! grep -q '^PdftopsRenderer' /etc/cups/cups-browsed.conf; then \

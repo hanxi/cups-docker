@@ -54,7 +54,7 @@ The fnOS Web and CUPS FPKs are available for amd64 and arm64. Web connects to an
 
 CUPS provides IPP communication, and `dpkg`/`apt-get` install drivers in the CUPS image. Go libraries and browser WASM process documents for Web. The CUPS image retains Ghostscript because some print filters require it.
 
-> See [architecture.md](docs/en/architecture.md) for details on LibreOffice's writable home directory, Ghostscript font changes, and the runtime image's lack of `dpkg-dev`.
+> See [architecture.md](docs/en/architecture.md) for pure Go document processing, CUPS Ghostscript filters, and the runtime image's lack of `dpkg-dev`.
 
 ## 📁 Project layout
 
@@ -72,7 +72,7 @@ cups-web/
 │   ├── print_records_handlers.go  # Print record listing, downloads, and reprints
 │   ├── printer_info_handler.go    # Printer attributes
 │   ├── convert_handler.go         # /api/convert
-│   ├── convert_utils.go           # LibreOffice and OFD conversion helpers
+│   ├── convert_utils.go           # Go Office and OFD conversion entry points
 │   ├── compose_handler.go         # /api/compose (multi-page layout)
 │   ├── estimate_handler.go        # /api/estimate (page count estimate)
 │   ├── preview_handler.go         # /api/preview-page (PDF page to PNG fallback)
@@ -98,7 +98,6 @@ cups-web/
 │   └── store/                     # Data layer (users, prints, and settings)
 ├── frontend/                      # Vue 3 frontend (go:embed dist)
 ├── docconvert/                    # Go document processing shared by browser WASM and the backend
-├── ofd-converter/                 # Java OFD compatibility engine
 ├── scripts/
 │   ├── build/install-cups.sh       # Build CUPS from source
 │   └── driver/                    # Driver commands, installers, and capture-debs.sh apt hook
@@ -248,7 +247,6 @@ Each `customDebs[]` item is an informational `CustomDebPackage` with `filename`,
   - Startup (`entrypoint.sh` step 1b) and the upload, delete, and refresh endpoints call `syncAndRefreshFonts`.
     - Symlink or copy fonts into `/usr/share/fonts/truetype/custom` and clean up orphaned symlinks for files deleted from storage.
     - Run `fc-cache -f /usr/share/fonts/truetype/custom` with a 30-second timeout.
-    - When basic fonts such as `simsun.ttf`, `simhei.ttf`, `simkai.ttf`, and `simfang.ttf` are present, patch `/etc/ghostscript/cidfmap.local` and sync `$GS_INIT_DIR/cidfmap` so Ghostscript's `pdfwrite` normalization uses the correct glyphs.
     - Call `InvalidateSystemFontCache()` to reset the in-process cache immediately.
 - **Metadata parser (`font_parser.go`)**
   - Filename-based recognition can misidentify files such as `1.ttf`. Parse the standard SFNT (TTF/OTF/TTC) `name` table.
@@ -422,13 +420,12 @@ The in-process limiter uses `clientIP|username` as its key and locks for 15 minu
 
 `printHandler` accepts multipart data, stores the upload under `uploads/YYYYMMDD/`, detects and converts the file, counts pages, inserts a `queued` record, submits via IPP, and writes back `printed`.
 
-- `pdf` uses `normalizePDF` (Ghostscript → LibreOffice → passthrough).
-- `office` uses LibreOffice `--convert-to pdf`.
-- `ofd` uses `java -jar /ofd-converter.jar`.
+- `pdf` uses Go PDF structural repair, preserving vectors and searchable text by default.
+- `office` and `ofd` use the `docconvert` Go library in native server and browser WASM builds.
 - `image` uses `gofpdf`. It retains original pixels unless compression is enabled, which limits images to 3000 pixels and 800 KB each. A PDF matrix applies rotation.
 - `text` uses `gofpdf` with embedded Chinese fonts.
 
-> ⚠️ Normalization addresses older CUPS driver compatibility. Ghostscript can damage placeholder CJK fonts and misalign pdf.js previews. See the [PDF pipeline](docs/en/pdf-pipeline.md) for the pipeline and cidfmap.
+> The browser prepares one PDF for preview and printing; server APIs and scheduled jobs use the same Go library. If repair fails, the full edition asks before uploading the original. Image-only PDF output requires separate confirmation. CUPS print filters may still require Ghostscript.
 
 ### Duplex binding (issue #129)
 
@@ -438,11 +435,9 @@ The in-process limiter uses `clientIP|username` as its key and locks for 15 minu
 
 ### Custom percentage scaling (`pdf_scale.go`)
 
-Numeric `print_scaling` uses `resolveCustomScaling` to scale PDF content using Ghostscript and send `print-scaling=none` to CUPS. Use it on both printing and reprinting (`reprintHandler`).
+Numeric `print_scaling` uses the Go PDF library to scale content and sends `print-scaling=none` to CUPS. Use it on both printing and reprinting (`reprintHandler`).
 
-- IPP `print-scaling` accepts keywords, so omit numeric strings such as `"40"`. After a Ghostscript failure or for a non-PDF input, use the empty string for the printer default.
-- Avoid fixed media and dimensions via `-dFIXEDMEDIA` and `-dDEVICEWIDTHPOINTS`. They shift landscape pages onto portrait paper. The `Install` procedure reads `currentpagedevice /PageSize` per page to preserve dimensions.
-- Put `-sOutputFile` before `-f`. Ghostscript interprets later arguments as input filenames and reports `requires an output file` (issue #98).
+- IPP `print-scaling` accepts keywords, so omit numeric strings such as `"40"`. If Go scaling fails, return an error instead of silently changing the requested output.
 - `PrintPreview.vue` and `PdfCanvas.vue` preview percentages with a proportional CSS transform. CUPS applies the other scaling modes.
 
 ### Driver print options (issue #122)
@@ -639,7 +634,7 @@ The Docker targets are `cups-runtime`, `web-runtime`, and `web-lite-runtime` for
 >
 > Explicitly create `/etc/cups/ssl`. In the source, `cupsdCheckPermissions` passes `create_dir=0` for this path. A failed `lstat` neither creates the directory nor returns an immediate error. The first IPPS handshake then reports `Unable to create server credentials`. AirPrint clients prefer `_ipps._tcp`. Debian once supplied the empty directory as part of `cups-daemon`. The Dockerfile and entrypoint now create it explicitly.
 >
-> See [Docker builds](docs/en/docker-build.md) for target dependencies, the three image architectures, and the writable HOME and LibreOffice profile requirements.
+> See [Docker builds](docs/en/docker-build.md) for target dependencies, the three image architectures, and pure Go document processing and multi-architecture builds.
 
 ### CI/CD
 

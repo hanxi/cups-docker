@@ -75,8 +75,8 @@ Use Go 1.26 and Node.js 22 to compare native and WASM output on a local corpus. 
 
 ```sh
 make docconvert-wasm
+make test-docconvert
 cd docconvert
-go test . -run TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF -count=1
 go run ./cmd/check-parity testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt
 go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*

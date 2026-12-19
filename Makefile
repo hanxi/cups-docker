@@ -14,7 +14,7 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm
+.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert
 all: frontend build
 
 frontend: docconvert-wasm
@@ -48,3 +48,6 @@ docconvert-wasm:
 
 docker-build-web-lite:
 	docker build --target web-lite-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web-lite .
+
+test-docconvert:
+	cd docconvert && go test ./...

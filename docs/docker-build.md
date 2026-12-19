@@ -81,8 +81,8 @@ PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时�
 
 ```sh
 make docconvert-wasm
+make test-docconvert
 cd docconvert
-go test . -run TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF -count=1
 go run ./cmd/check-parity testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt
 go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*

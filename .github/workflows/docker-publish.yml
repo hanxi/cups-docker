@@ -35,10 +35,13 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify PDF submission in Web Lite
+      - name: Verify document conversion and Web Lite PDF submission
         env:
           CGO_ENABLED: '0'
-        run: go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
+          GOTOOLCHAIN: local
+        run: |
+          make test-docconvert
+          go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

@@ -12,9 +12,27 @@ permissions:
   contents: read
 
 jobs:
+  test-docconvert:
+    name: Test document conversion library
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.1'
+
+      - name: Test native document conversion
+        env:
+          GOTOOLCHAIN: local
+        run: make test-docconvert
+
   build:
     name: Build binaries
     runs-on: ubuntu-latest
+    needs: test-docconvert
     strategy:
       matrix:
         include:
@@ -106,6 +124,7 @@ jobs:
     name: Build fnOS ${{ matrix.variant }} (${{ matrix.arch }})
     if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    needs: test-docconvert
     strategy:
       fail-fast: false
       matrix:

@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"os"
 	"testing"
+
+	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
+	"github.com/hanxi/cups-web/docconvert/internal/officebinary"
 )
 
 func TestParsePowerPoint4StreamUsesHeaderZoneDirectory(t *testing.T) {
@@ -143,7 +146,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	addBlock("Visible", [4]int16{80, 160, 480, 240})
 	addBlock("", [4]int16{240, 320, 560, 400})
 
-	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7)
+	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +169,7 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 		[]byte("whole text"), "whole text",
 		[]ppt4CharacterStyle{{count: 5, size: 28}},
 		[]ppt4ParagraphStyle{{count: 10}},
+		nil,
 	)
 	if len(paragraphs) != 1 || paragraphs[0].Text != "whole text" || len(paragraphs[0].Runs) != 0 || paragraphs[0].FontSize != 18 {
 		t.Fatalf("incomplete character-style coverage changed the text: %+v", paragraphs)
@@ -178,6 +182,7 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 			{count: 5, size: 18, color: TextColor{RGB: 0x003366, Set: true}},
 		},
 		[]ppt4ParagraphStyle{{count: 9}},
+		nil,
 	)
 	if len(paragraphs) != 1 || len(paragraphs[0].Runs) != 2 ||
 		paragraphs[0].Runs[0].End != 4 || paragraphs[0].Runs[0].Color.RGB != 0xc00000 ||
@@ -189,8 +194,74 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 	binary.LittleEndian.PutUint32(colorRef, 5)
 	binary.LittleEndian.PutUint16(colorRef[6:], 18)
 	binary.LittleEndian.PutUint32(colorRef[10:], 0xfe123456)
-	if got := ppt4CharacterStyleFromRecord(colorRef).color; got != (TextColor{RGB: 0x123456, Set: true}) {
+	if got := ppt4CharacterStyleFromRecord(colorRef, nil).color; got != (TextColor{RGB: 0x123456, Set: true}) {
 		t.Fatalf("literal character color = %+v", got)
+	}
+}
+
+func TestPowerPoint4ColorSchemeMapsTheSelectedSchemeAndRGBSlots(t *testing.T) {
+	const schemeID = 2
+	table := make([]byte, 18+2*6)
+	binary.LittleEndian.PutUint16(table[6:], 5)
+	binary.LittleEndian.PutUint16(table[12:], 1) // two scheme entries
+	binary.LittleEndian.PutUint16(table[18:], 1)
+	binary.LittleEndian.PutUint32(table[20:], 41)
+	binary.LittleEndian.PutUint16(table[24:], 1)
+	binary.LittleEndian.PutUint32(table[26:], 42)
+
+	colors := make([]byte, 54+8*6)
+	binary.LittleEndian.PutUint16(colors[52:], 7)
+	colors[54+3*6], colors[54+3*6+2], colors[54+3*6+4] = 0x33, 0x44, 0x55
+	palette := ppt4ColorScheme(table, schemeID, func(id uint32) []byte {
+		if id == 42 {
+			return colors
+		}
+		return nil
+	})
+	if len(palette) != 32 || binary.LittleEndian.Uint32(palette[12:16])&0xffffff != 0x334455 {
+		t.Fatalf("scheme palette slot 3 = % x", palette)
+	}
+	if got := (colorIndex{value: 3 << 24, set: true}).resolve(palette); got != (TextColor{RGB: 0x334455, Set: true}) {
+		t.Fatalf("scheme color reference = %+v", got)
+	}
+}
+
+func TestPowerPoint4CorpusColorSchemeDirectoryResolves(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/PowerPoint4.pp40.ppt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compound, err := cfb.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, ok := officebinary.RootStream(compound, "PP40")
+	if !ok {
+		t.Fatal("PP40 stream is missing")
+	}
+	streamData, err := stream.Read(maxStreamBytes, "PP40")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parsePowerPoint34Stream(streamData, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := func(id uint32) []byte {
+		if id >= uint32(len(file.zones)) {
+			return nil
+		}
+		entry := file.zones[id]
+		return streamData[entry.start : entry.start+entry.length]
+	}
+	document := zone(uint32(file.docZoneID))
+	if len(document) < 86 {
+		t.Fatalf("short document zone: %d bytes", len(document))
+	}
+	table := zone(binary.LittleEndian.Uint32(document[82:86]))
+	palette := ppt4ColorScheme(table, 5, zone)
+	if len(palette) != 32 {
+		t.Fatalf("PP40 document color scheme was not resolved: table % x", table)
 	}
 }
 
@@ -227,5 +298,19 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	}
 	if !paragraphStyles {
 		t.Fatal("the PP40 corpus did not exercise recorded character and paragraph styles")
+	}
+	paletteTextColor := false
+	for _, slide := range slides {
+		for _, element := range slide.Elements {
+			for _, paragraph := range element.TextBox.Paragraphs {
+				paletteTextColor = paletteTextColor || paragraph.Color.Set
+				for _, run := range paragraph.Runs {
+					paletteTextColor = paletteTextColor || run.Color.Set
+				}
+			}
+		}
+	}
+	if !paletteTextColor {
+		t.Fatal("the PP40 corpus did not apply slide palette colors to any text run")
 	}
 }

@@ -159,11 +159,12 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		}
 		textID := readU32(content, 0)
 		textZone := zone(textID)
+		colorScheme := ppt4ColorScheme(zone(readU32(document, 82)), readU16(content, 8), zone)
 		blocks := []ppt4TextBlock(nil)
 		structured := false
 		var err error
 		if len(textZone) > 0 {
-			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom))
+			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme)
 			if err != nil {
 				return nil, false
 			}
@@ -172,7 +173,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		if structured {
 			for _, block := range blocks {
 				if block.Text != "" {
-					page.Elements = append(page.Elements, ppt4TextElement(block))
+					page.Elements = append(page.Elements, ppt4TextElement(block, colorScheme))
 				}
 			}
 		} else {
@@ -183,7 +184,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			if text := strings.Join(fallback, "\n\n"); text != "" {
 				page.Elements = append(page.Elements, ppt4TextElement(ppt4TextBlock{
 					Text: text, Bounds: ppt4TextBox{left: 36, top: 36, width: width - 72, height: height - 72},
-				}))
+				}, colorScheme))
 			}
 		}
 		slides = append(slides, page)
@@ -213,7 +214,7 @@ type ppt4ParagraphStyle struct {
 	after       int16
 }
 
-func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64) ([]ppt4TextBlock, bool, error) {
+func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64, colorScheme []byte) ([]ppt4TextBlock, bool, error) {
 	const (
 		firstBlockOffset = 12
 		preambleSize     = 60
@@ -264,7 +265,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 			for index := uint64(0); index < count; index++ {
 				record := zone[next+12+int(index*stride) : next+12+int((index+1)*stride)]
 				if list == 0 {
-					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record))
+					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record, colorScheme))
 					continue
 				}
 				paragraphStyles = append(paragraphStyles, ppt4ParagraphStyle{
@@ -287,7 +288,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 		if boxWidth <= 0 || boxHeight <= 0 || boxWidth > 3000 || boxHeight > 3000 {
 			return nil, false, nil
 		}
-		paragraphs := ppt4TextParagraphs(zone[offset+preambleSize:textEnd], text, characterStyles, paragraphStyles)
+		paragraphs := ppt4TextParagraphs(zone[offset+preambleSize:textEnd], text, characterStyles, paragraphStyles, colorScheme)
 		blocks = append(blocks, ppt4TextBlock{
 			Text: text, Bounds: ppt4TextBox{left: originX + math.Min(left, right), top: originY + math.Min(top, bottom), width: boxWidth, height: boxHeight},
 			Paragraphs: paragraphs,
@@ -310,14 +311,49 @@ type ppt4TextBox struct {
 	left, top, width, height float64
 }
 
-func ppt4CharacterStyleFromRecord(record []byte) ppt4CharacterStyle {
+// ppt4ColorScheme resolves a one-based scheme slot through the document's
+// scheme table. PowerPoint 4 stores each RGB component in the high byte of a
+// big-endian 16-bit fraction even though the surrounding zone is little-endian.
+func ppt4ColorScheme(table []byte, schemeID uint16, zone func(uint32) []byte) []byte {
+	const (
+		headerSize   = 18
+		recordSize   = 6
+		colorOffset  = 54
+		colorMaxSlot = 7
+	)
+	if schemeID == 0 || len(table) < headerSize || binary.LittleEndian.Uint16(table[6:8]) != 5 {
+		return nil
+	}
+	count := int(binary.LittleEndian.Uint16(table[12:14])) + 1
+	if count < 1 || count > 256 || int(schemeID) > count {
+		return nil
+	}
+	entry := headerSize + (int(schemeID)-1)*recordSize
+	if entry+recordSize > len(table) {
+		return nil
+	}
+	colors := zone(binary.LittleEndian.Uint32(table[entry+2 : entry+recordSize]))
+	if len(colors) < colorOffset+8*recordSize || binary.LittleEndian.Uint16(colors[52:54]) < colorMaxSlot {
+		return nil
+	}
+	palette := make([]byte, 8*4)
+	for index := range 8 {
+		color := colors[colorOffset+index*recordSize : colorOffset+(index+1)*recordSize]
+		palette[index*4] = color[4]
+		palette[index*4+1] = color[2]
+		palette[index*4+2] = color[0]
+	}
+	return palette
+}
+
+func ppt4CharacterStyleFromRecord(record, colorScheme []byte) ppt4CharacterStyle {
 	if len(record) < 14 {
 		return ppt4CharacterStyle{}
 	}
 	fontSize := binary.LittleEndian.Uint16(record[6:8])
 	style := ppt4CharacterStyle{
 		count: binary.LittleEndian.Uint32(record), size: float64(fontSize),
-		color: (colorIndex{value: binary.LittleEndian.Uint32(record[10:14]), set: true}).resolve(nil),
+		color: (colorIndex{value: binary.LittleEndian.Uint32(record[10:14]), set: true}).resolve(colorScheme),
 	}
 	if fontSize > 4000 {
 		style.size = 0
@@ -325,7 +361,7 @@ func ppt4CharacterStyleFromRecord(record []byte) ppt4CharacterStyle {
 	return style
 }
 
-func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle, styles []ppt4ParagraphStyle) []TextParagraph {
+func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle, styles []ppt4ParagraphStyle, colorScheme []byte) []TextParagraph {
 	var characterCount uint64
 	for _, character := range characters {
 		characterCount += uint64(character.count)
@@ -409,10 +445,10 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 	return paragraphs
 }
 
-func ppt4TextElement(block ppt4TextBlock) Element {
+func ppt4TextElement(block ppt4TextBlock, colorScheme []byte) Element {
 	paragraphs := block.Paragraphs
 	if len(paragraphs) == 0 {
-		paragraphs = ppt4TextParagraphs(nil, block.Text, nil, nil)
+		paragraphs = ppt4TextParagraphs(nil, block.Text, nil, nil, colorScheme)
 	}
 	return Element{
 		Text: block.Text, TextBox: &TextBox{AllowOverflow: true, Paragraphs: paragraphs},

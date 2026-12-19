@@ -53,26 +53,9 @@
 
 能直接跑的文件都行——sh、py、二进制都可以：脚本写 shebang、加执行位（`chmod +x`）。设置里填的是文件的绝对路径，不是文件夹，也不能带参数串（`PUT` 会 400）；想固定带参数或串多步，就写个 wrapper，设置仍只填 wrapper 的路径。
 
-依赖自己装：脚本/二进制用的解释器、库、工具由你在运行环境里装好，本项目不带不装，`go.mod`、`Dockerfile` 都不为它改。Docker 官方镜像默认没有 pikepdf 这类库（AIO 镜像有 python3，仅 Web 镜像连 python3 都没有），用 py 就自己基于官方镜像补装（如 `python3-pikepdf`）并把脚本目录放进镜像。缺依赖走 fail-open：照常打印、处理不生效，状态 `failed`。
+这里放了一个能直接用的单文件示例：[upload-preprocess-example.py](upload-preprocess-example.py)。它用 pikepdf 看「主图旁边有没有水印小图 + 留白 + /Link」，命中就把主图的原始 JPEG 不重编码地搬回原页、同目录临时文件加 `os.replace` 原子替换；认不出就一个字节不动、`exit 0`——0 只表示脚本正常结束，改没改由后端按前后字节数写日志。`chmod +x` 后把它的绝对路径填进 `upload_preprocess_cmd` 就行，不用 wrapper。后端传进来的唯一参数就是落盘文件的绝对路径。
 
-后端把落盘后文件的绝对路径当唯一参数传进来，三个接口都一样：`$1` / `sys.argv[1]` / `argv[1]`。脚本把这个路径原地原子替换掉就行，不用返回新路径、不改文件名、不留副文件。三个最小骨架：
-
-```sh
-#!/bin/sh
-exec /usr/local/bin/mytool --flag "$1"   # wrapper：固定参数/多步都写在这
-```
-
-```python
-#!/usr/bin/env python3
-import sys
-path = sys.argv[1]      # 处理完原子写回同一个 path
-```
-
-```go
-path := os.Args[1]      // 二进制/Go：处理完原子写回 path
-```
-
-env 白名单、stderr、退出码、幂等、30 秒预算这些契约，见上一节「脚本怎么被调用」。
+依赖 pikepdf 由部署方自己装好，本项目不带不装，`go.mod`、`Dockerfile` 都不为它改。Docker 官方镜像默认没有 pikepdf（AIO 镜像有 python3，仅 Web 镜像连 python3 都没有），用这个示例就基于官方镜像补装 `python3-pikepdf` 并把文件放进自己的镜像。缺依赖走 fail-open：照常打印、处理不生效，状态 `failed`。照着改自己的脚本时留好这几条：绝对路径、同目录唯一临时文件加清理、`os.replace` 原子替换、幂等、`MAX_PAGES` 保护；env 白名单、stderr、退出码、30 秒预算见上一节「脚本怎么被调用」。
 
 ## 三个调用点
 

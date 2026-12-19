@@ -53,26 +53,9 @@ All three endpoints do it the same way:
 
 Anything directly executable works — sh, py, or a compiled binary: give scripts a shebang and the execute bit (`chmod +x`). Enter the file's absolute path in the setting, not a folder and no argument string (`PUT` returns 400); to pass fixed arguments or chain several steps, write a wrapper and enter only the wrapper's path.
 
-You install the dependencies: the interpreters, libraries, and tools your script or binary needs must be installed in the runtime environment by you. This project ships and installs none of them, and `go.mod` and `Dockerfile` don't change for it. The official Docker image lacks libraries like pikepdf by default (the AIO image has python3; the web-only image doesn't even have python3), so with py you build on the official image, install what you need (e.g. `python3-pikepdf`), and put the script directory into the image. Missing dependencies fail open: printing continues, preprocessing has no effect, status `failed`.
+Here is a ready-to-use single-file example: [upload-preprocess-example.py](upload-preprocess-example.py). It uses pikepdf to look for "a small watermark image + whitespace + /Link next to the main image". On a match it copies the main image's original JPEG back without re-encoding, using a temporary file in the same directory and `os.replace` for an atomic swap; on a miss it doesn't touch a byte and exits 0 — 0 only means the script finished normally, and the backend decides whether anything changed from the byte sizes before and after. `chmod +x` it and put its absolute path in `upload_preprocess_cmd`; no wrapper needed. The only argument the backend passes is the absolute path of the saved file.
 
-The backend passes the saved file's absolute path as the only argument, the same for all three endpoints: `$1` / `sys.argv[1]` / `argv[1]`. Just replace that path in place atomically — no need to return a new path, no renaming, no side files. Three minimal skeletons:
-
-```sh
-#!/bin/sh
-exec /usr/local/bin/mytool --flag "$1"   # wrapper: fixed args / multiple steps go here
-```
-
-```python
-#!/usr/bin/env python3
-import sys
-path = sys.argv[1]      # process and write back to the same path atomically
-```
-
-```go
-path := os.Args[1]      // binary/Go: process and write back to path atomically
-```
-
-For the env whitelist, stderr, exit codes, idempotency, and the 30-second budget, see [How the script is called](#how-the-script-is-called) above.
+You install pikepdf yourself; this project ships and installs none of it, and `go.mod` and `Dockerfile` don't change for it. The official Docker image lacks pikepdf by default (the AIO image has python3; the web-only image doesn't even have python3), so build on the official image, install `python3-pikepdf`, and put the example file into your own image. Missing dependencies fail open: printing continues, preprocessing has no effect, status `failed`. When you adapt it, keep these points: absolute path, a uniquely named temporary file in the same directory with cleanup, `os.replace` for atomic replacement, idempotency, and the `MAX_PAGES` guard. For the env whitelist, stderr, exit codes, and the 30-second budget, see [How the script is called](#how-the-script-is-called) above.
 
 ## The three call sites
 

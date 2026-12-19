@@ -19,6 +19,7 @@ This directory covers the architecture, troubleshooting, and decisions behind th
 | [Printer options](printer-options.md) | Paper, media, quality, borderless printing, and photo schedules |
 | [Print preset API](print-preset-api.md) | Printing by preset name, authentication, overrides, printer selection, and curl examples |
 | [Upload preprocessing](upload-preprocess.md) | Opt-in single-script hook: configuration, request parameters, how the script runs, status values, preview consistency, and large-file timeouts |
+| [Upload preprocessing example](upload-preprocess-example.py) | Ready-to-use single-file hook example: pikepdf detection, no JPEG re-encoding, same-directory atomic replace, idempotency |
 | [Windows printer sharing](windows-shared-printer.md) | Windows SMB sharing, credentials, Docker bridge networking, and verification |
 | [Screenshots](screenshots/README.md) | All pages at desktop, tablet, and phone sizes |
 | [Changelog](../../CHANGELOG.en.md) | Changes and commits for each stable version |

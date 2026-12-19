@@ -67,3 +67,9 @@ func symbolRune(family string, r rune) rune {
 	}
 	return r
 }
+
+// SymbolRune converts common legacy Symbol and Wingdings font code points to
+// Unicode so they can be embedded as searchable PDF text with ordinary fonts.
+func SymbolRune(family string, r rune) rune {
+	return symbolRune(family, r)
+}

@@ -156,3 +156,17 @@ func TestSlideTextTabStopsUseParagraphAndRulerOrigins(t *testing.T) {
 		t.Fatalf("ruler tabs = %+v, err = %v", paragraphs, err)
 	}
 }
+
+func TestSlideTextMapsLegacySymbolFontToUnicode(t *testing.T) {
+	le := binary.LittleEndian
+	style := le.AppendUint32(nil, 2) // Text plus implicit paragraph mark.
+	style = le.AppendUint16(style, 0)
+	style = le.AppendUint32(style, 0) // Paragraph properties.
+	style = le.AppendUint32(style, 2)
+	style = le.AppendUint32(style, 1<<23) // Symbol font reference.
+	style = le.AppendUint16(style, 1)
+	paragraphs, err := slideTextParagraphs(text{chars: "\uf0b3", style: style}, map[uint16]string{1: "Symbol"}, slideTextStyles{}, nil, slideFieldValues{})
+	if err != nil || len(paragraphs) != 1 || paragraphs[0].Text != "≥" || paragraphs[0].Runs != nil {
+		t.Fatalf("paragraphs = %+v, err = %v", paragraphs, err)
+	}
+}

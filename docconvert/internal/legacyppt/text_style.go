@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/hanxi/cups-web/docconvert/internal/officeart/winmetafile"
 )
 
 // TextBox has local coordinates in points.
@@ -57,9 +59,10 @@ const (
 // TextRun applies through the given byte offset in the paragraph's UTF-8 text.
 // A zero size uses the renderer's default.
 type TextRun struct {
-	End   int
-	Size  float64
-	Color TextColor
+	End        int
+	Size       float64
+	FontFamily string
+	Color      TextColor
 }
 
 type TextColor struct {
@@ -90,8 +93,9 @@ type characterRun struct {
 }
 
 type characterProperties struct {
-	size  float64
-	color colorIndex
+	size       float64
+	fontFamily string
+	color      colorIndex
 }
 
 func (p characterProperties) withDefaults(fallback characterProperties) characterProperties {
@@ -100,6 +104,9 @@ func (p characterProperties) withDefaults(fallback characterProperties) characte
 	}
 	if !p.color.set {
 		p.color = fallback.color
+	}
+	if p.fontFamily == "" {
+		p.fontFamily = fallback.fontFamily
 	}
 	return p
 }
@@ -288,24 +295,40 @@ func ListBullet(mark rune, family string) rune {
 	return mark
 }
 
-func (r *textStyleReader) characterProperties() characterProperties {
+func (r *textStyleReader) characterProperties(fontMaps ...map[uint16]string) characterProperties {
 	mask := r.u32()
 	const characterStyle = 1 | 2 | 4 | 1<<4 | 1<<5 | 1<<7 | 1<<9 | 0xf<<10
 	r.optional(mask, characterStyle, 2)
-	r.optional(mask, 1<<16, 2) // font reference.
-	r.optional(mask, 1<<21, 2) // East Asian font reference.
-	r.optional(mask, 1<<22, 2) // ANSI font reference.
-	r.optional(mask, 1<<23, 2) // symbol font reference.
+	font := r.optional16(mask, 1<<16)
+	eastAsianFont := r.optional16(mask, 1<<21)
+	ansiFont := r.optional16(mask, 1<<22)
+	symbolFont := r.optional16(mask, 1<<23)
+	var fontFamily string
+	if len(fontMaps) > 0 {
+		fonts := fontMaps[0]
+		for _, reference := range []uint16{symbolFont, font, ansiFont, eastAsianFont} {
+			family := fonts[reference]
+			if isLegacySymbolFont(family) {
+				fontFamily = family
+				break
+			}
+		}
+	}
 	size := int16(r.optional16(mask, 1<<17))
 	color := r.color(mask, 1<<18)
 	r.optional(mask, 1<<19, 2) // baseline position.
 	if size < 1 || size > 4000 {
 		size = 0
 	}
-	return characterProperties{size: float64(size), color: color}
+	return characterProperties{size: float64(size), fontFamily: fontFamily, color: color}
 }
 
-func readTextStyle(data []byte, count int) ([]paragraphRun, []characterRun, bool) {
+func isLegacySymbolFont(family string) bool {
+	family = strings.ToLower(strings.TrimSpace(family))
+	return strings.HasPrefix(family, "symbol") || strings.HasPrefix(family, "wingdings")
+}
+
+func readTextStyle(data []byte, count int, fontMaps ...map[uint16]string) ([]paragraphRun, []characterRun, bool) {
 	const maxRuns = 16384
 	r := textStyleReader{data: data}
 	var paragraphs []paragraphRun
@@ -322,7 +345,7 @@ func readTextStyle(data []byte, count int) ([]paragraphRun, []characterRun, bool
 	}
 	for start := 0; start < count; {
 		n := r.u32()
-		properties := r.characterProperties()
+		properties := r.characterProperties(fontMaps...)
 		if r.bad || n == 0 || uint64(n) > uint64(count-start) || len(characters) >= maxRuns {
 			return nil, nil, false
 		}
@@ -348,9 +371,9 @@ func utf16Length(value string) int {
 
 func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextStyles, scheme []byte, values slideFieldValues) ([]TextParagraph, error) {
 	count := utf16Length(source.chars)
-	paragraphs, characters, ok := readTextStyle(source.style, count+1) // implicit final paragraph mark
+	paragraphs, characters, ok := readTextStyle(source.style, count+1, fonts) // implicit final paragraph mark
 	if !ok {
-		paragraphs, characters, _ = readTextStyle(source.style, count)
+		paragraphs, characters, _ = readTextStyle(source.style, count, fonts)
 	}
 	ruler := readTextRuler(source.ruler)
 	fields := slices.Clone(source.fields)
@@ -421,6 +444,8 @@ func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextS
 			}
 		}
 		base, runs := paragraphTextRuns(line, start, end, characters, level.character, scheme)
+		line, base, runs = mapLegacySymbolText(line, base, runs)
+		p.Text = strings.ReplaceAll(line, "\v", "\n")
 		p.FontSize, p.Color, p.Runs = base.Size, base.Color, runs
 		if p.Bullet != 0 && !p.BulletColor.Set {
 			p.BulletColor = p.Color
@@ -452,7 +477,7 @@ func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextS
 func paragraphTextRuns(text string, start, end int, runs []characterRun, fallback characterProperties, scheme []byte) (TextRun, []TextRun) {
 	styleOf := func(p characterProperties) TextRun {
 		p = p.withDefaults(fallback)
-		return TextRun{Size: p.size, Color: p.color.resolve(scheme)}
+		return TextRun{Size: p.size, FontFamily: p.fontFamily, Color: p.color.resolve(scheme)}
 	}
 	if len(runs) == 0 {
 		return styleOf(fallback), nil
@@ -478,7 +503,7 @@ func paragraphTextRuns(text string, start, end int, runs []characterRun, fallbac
 		for len(runs) > 1 && start >= runs[0].end {
 			runs = runs[1:]
 		}
-		if style := styleOf(runs[0].characterProperties); style.Size != current.Size || style.Color != current.Color {
+		if style := styleOf(runs[0].characterProperties); style != current {
 			current.End = offset
 			styles = append(styles, current)
 			current = style
@@ -493,4 +518,36 @@ func paragraphTextRuns(text string, start, end int, runs []characterRun, fallbac
 	}
 	current.End = len(text)
 	return first, append(styles, current)
+}
+
+func mapLegacySymbolText(text string, base TextRun, runs []TextRun) (string, TextRun, []TextRun) {
+	var output strings.Builder
+	output.Grow(len(text))
+	var mappedRuns []TextRun
+	styleIndex := 0
+	for offset, r := range text {
+		for len(runs) > 0 && styleIndex < len(runs)-1 && offset >= runs[styleIndex].End {
+			styleIndex++
+		}
+		style := base
+		if len(runs) > 0 {
+			style = runs[styleIndex]
+		}
+		if style.FontFamily != "" {
+			r = winmetafile.SymbolRune(style.FontFamily, r)
+		}
+		output.WriteRune(r)
+		style.FontFamily = ""
+		style.End = output.Len()
+		if len(mappedRuns) > 0 && mappedRuns[len(mappedRuns)-1].Size == style.Size && mappedRuns[len(mappedRuns)-1].Color == style.Color {
+			mappedRuns[len(mappedRuns)-1].End = style.End
+		} else {
+			mappedRuns = append(mappedRuns, style)
+		}
+	}
+	base.FontFamily = ""
+	if len(mappedRuns) <= 1 {
+		return output.String(), base, nil
+	}
+	return output.String(), base, mappedRuns
 }

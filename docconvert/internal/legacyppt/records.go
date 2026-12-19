@@ -34,6 +34,7 @@ import (
 // Record types this reader looks at.
 const (
 	rtDocument           = 0x03E8
+	rtEndDocumentAtom    = 0x03EA
 	rtSlide              = 0x03EE
 	rtSlideAtom          = 0x03EF
 	rtNotes              = 0x03F0

@@ -60,6 +60,7 @@ type Slide struct {
 }
 
 // Read returns printable slide geometry, text boxes, and embedded pictures.
+// A presentation with no slides can print one blank page at its saved size.
 // Complex OfficeArt drawings are refused to avoid missing printed content.
 func Read(ctx context.Context, data []byte) ([]Slide, error) {
 	return readAt(ctx, data, time.Now())
@@ -90,6 +91,9 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 	slideWidth, slideHeight := float64(d.width)*pointsPerMasterUnit, float64(d.height)*pointsPerMasterUnit
 	if slideWidth < 36 || slideWidth > 3000 || slideHeight < 36 || slideHeight > 3000 {
 		return nil, errors.New("invalid legacy presentation dimensions")
+	}
+	if len(d.slides) == 0 {
+		return []Slide{{Width: slideWidth, Height: slideHeight}}, nil
 	}
 	slides := make([]Slide, 0, len(d.slides))
 	for index, ref := range d.slides {
@@ -415,7 +419,9 @@ func open(c *cfb.Container, data []byte) (*deck, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, atom := range children(document) {
+	atoms := children(document)
+	endDocument := false
+	for _, atom := range atoms {
 		switch {
 		case atom.typ == rtCryptSession10:
 			return nil, fmt.Errorf("%w: password-protected presentation", extraction.ErrEncrypted)
@@ -457,11 +463,31 @@ func open(c *cfb.Container, data []byte) (*deck, error) {
 				}
 			}
 		case atom.typ == rtSlideListWithText && atom.instance == listSlides:
-			d.slides = append(d.slides, slideList(atom)...)
+			refs := slideList(atom)
+			if len(refs) == 0 {
+				return nil, malformed("invalid slide list")
+			}
+			d.slides = append(d.slides, refs...)
 		case atom.typ == rtSlideListWithText && atom.instance == 1:
 			for _, master := range slideList(atom) {
 				d.masters[master.slideID] = master.persistID
 			}
+		case atom.typ == rtEndDocumentAtom:
+			endDocument = atom.version == 0 && atom.instance == 0 && len(atom.body) == 0
+		}
+	}
+	if d.width <= 0 || d.height <= 0 {
+		return nil, malformed("missing slide dimensions")
+	}
+	if len(d.slides) == 0 {
+		// The slide list is optional, but a truncated container cannot
+		// establish that it was intentionally omitted.
+		if !endDocument {
+			return nil, malformed("incomplete empty presentation")
+		}
+		last := atoms[len(atoms)-1]
+		if last.offset+8+len(last.body) != document.offset+8+len(document.body) {
+			return nil, malformed("truncated empty presentation")
 		}
 	}
 	d.recoverDefaultMaster()
@@ -470,9 +496,6 @@ func open(c *cfb.Container, data []byte) (*deck, error) {
 		if err != nil {
 			return nil, err
 		}
-	}
-	if len(d.slides) == 0 || d.width <= 0 || d.height <= 0 {
-		return nil, malformed("missing slides or slide dimensions")
 	}
 	return d, nil
 }

@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"github.com/signintech/gopdf"
@@ -48,15 +49,26 @@ type pptColor struct {
 	} `xml:"srgbClr"`
 }
 
+type pptRunStyle struct {
+	Size   int      `xml:"sz,attr"`
+	Bold   *bool    `xml:"b,attr"`
+	Italic *bool    `xml:"i,attr"`
+	Fill   pptPaint `xml:"solidFill"`
+}
+
 type pptRun struct {
-	Text       string `xml:"t"`
-	Properties struct {
-		Size int `xml:"sz,attr"`
-	} `xml:"rPr"`
+	XMLName    xml.Name
+	Text       string      `xml:"t"`
+	Properties pptRunStyle `xml:"rPr"`
 }
 
 type pptParagraph struct {
-	Runs []pptRun `xml:"r"`
+	Runs  []pptRun `xml:",any"`
+	Style struct {
+		Alignment string      `xml:"algn,attr"`
+		Default   pptRunStyle `xml:"defRPr"`
+	} `xml:"pPr"`
+	End pptRunStyle `xml:"endParaRPr"`
 }
 
 type pptShape struct {
@@ -77,7 +89,8 @@ type pptShape struct {
 		} `xml:"blip"`
 		Crop pptRelativeRect `xml:"srcRect"`
 	} `xml:"blipFill"`
-	Lines []pptParagraph `xml:"txBody>p"`
+	Body  pptTextBodyProperties `xml:"txBody>bodyPr"`
+	Lines []pptParagraph        `xml:"txBody>p"`
 }
 
 type pptRelativeRect struct {
@@ -194,6 +207,14 @@ func (c *OfficeConverter) renderPPTX(ctx context.Context, src io.ReaderAt, size 
 	if err != nil {
 		return err
 	}
+	styleName, err := pptRelationshipPart(targets, "tableStyles")
+	if err != nil {
+		return err
+	}
+	var tableStyles pptTableStyleList
+	if err := readPPTPart(ctx, files, styleName, &tableStyles); err != nil {
+		return err
+	}
 	printHidden := false
 	foundProperties := false
 	for _, target := range targets {
@@ -230,7 +251,7 @@ func (c *OfficeConverter) renderPPTX(ctx context.Context, src io.ReaderAt, size 
 	warnings[OfficeLayoutChanged] = true
 	for i, item := range deck.Slides {
 		name := targets[relatedID(item.Attributes)].path
-		if err := l.pptSlide(files, name, printHidden); err != nil {
+		if err := l.pptSlide(files, name, printHidden, targets, tableStyles); err != nil {
 			return fmt.Errorf("slide %d: %w", i+1, err)
 		}
 	}
@@ -240,15 +261,16 @@ func (c *OfficeConverter) renderPPTX(ctx context.Context, src io.ReaderAt, size 
 	return l.write(dst)
 }
 
-func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden bool) error {
+func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden bool, deck map[string]packageTarget, styles pptTableStyleList) error {
 	content, err := readFile(l.ctx, files[name], 16<<20)
 	if err != nil {
 		return err
 	}
 	// Decode the shape tree separately to preserve mixed shape and image order.
 	var slide struct {
-		Show       *bool    `xml:"show,attr"`
-		Background pptColor `xml:"cSld>bg>bgPr>solidFill"`
+		ColorMap   *pptTableColorMap `xml:"clrMapOvr>overrideClrMapping"`
+		Show       *bool             `xml:"show,attr"`
+		Background pptColor          `xml:"cSld>bg>bgPr>solidFill"`
 		Tree       struct {
 			Body []byte `xml:",innerxml"`
 		} `xml:"cSld>spTree"`
@@ -270,12 +292,15 @@ func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden b
 		l.pdf.SetFillColor(r, g, b)
 		l.pdf.RectFromUpperLeftWithStyle(0, 0, l.width, l.height, "F")
 	}
+	tableTheme := sync.OnceValues(func() (pptTableThemeContext, error) {
+		return loadPPTTableTheme(l.ctx, files, targets, deck, slide.ColorMap)
+	})
 	decoder := xml.NewDecoder(bytes.NewReader(slide.Tree.Body))
 	fallbackY := l.height * .09
 	count := 0
 	return l.pptShapes(decoder, targets, files, &fallbackY, &count, 0, pptPlacement{
 		points: slidegeom.Translate(0, 0), sx: 1, sy: 1,
-	})
+	}, styles, tableTheme)
 }
 
 type pptPlacement struct {
@@ -314,7 +339,7 @@ func (p pptPlacement) group(t pptTransform) (pptPlacement, error) {
 	}, nil
 }
 
-func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement) error {
+func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement, styles pptTableStyleList, tableTheme func() (pptTableThemeContext, error)) error {
 	if depth > slidegeom.MaxGroupDepth {
 		return ErrOfficeTooLarge
 	}
@@ -342,7 +367,7 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 		}
 		switch element.Name.Local {
 		case "grpSp":
-			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement); err != nil {
+			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement, styles, tableTheme); err != nil {
 				return err
 			}
 		case "grpSpPr":
@@ -368,6 +393,26 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 			}
 			if err := l.pptElement(shape, targets, files, fallbackY, placement, depth > 0); err != nil {
 				return err
+			}
+		case "graphicFrame":
+			var frame pptGraphicFrame
+			if err := decoder.DecodeElement(&frame, &element); err != nil {
+				return err
+			}
+			if frame.Table != nil {
+				theme, err := tableTheme()
+				if err != nil {
+					return err
+				}
+				style, err := styles.forTable(frame.Table.Properties)
+				if err != nil {
+					return err
+				}
+				if err := l.pptTable(frame, placement, style, theme); err != nil {
+					return err
+				}
+			} else if depth > 0 {
+				return fmt.Errorf("unsupported PowerPoint group member %s", element.Name.Local)
 			}
 		case "nvGrpSpPr", "extLst":
 			if err := decoder.Skip(); err != nil {
@@ -395,6 +440,18 @@ func (l *layout) pptElement(shape pptShape, targets map[string]packageTarget, fi
 	if box.W < 0 || box.H < 0 {
 		return ErrInvalidOfficeDocument
 	}
+	var frame *pptTextFrame
+	if shape.Body.AutoFit != nil && box.W > 0 && len(shape.Lines) != 0 {
+		var err error
+		frame, err = l.measurePPTTextFrame(shape.Body, shape.Lines, box.W, pptTableThemeContext{}, pptTextAppearance{})
+		if err != nil {
+			return err
+		}
+		if frame.width > 0 {
+			box.W = max(box.W, frame.width+frame.left+frame.right)
+			box.H = max(box.H, frame.height+frame.top+frame.bottom)
+		}
+	}
 	if box.W == 0 || box.H == 0 {
 		switch {
 		case shape.Geometry.Form == "line":
@@ -407,17 +464,21 @@ func (l *layout) pptElement(shape pptShape, targets map[string]packageTarget, fi
 			*fallbackY += box.H
 		}
 	}
-	// DrawingML applies the ancestor transforms to the center, and combines
-	// their scale, rotation and flips for the shape artwork.
-	x, y := placement.points.Apply(box.X+box.W/2, box.Y+box.H/2)
-	matrix := slidegeom.Around(x, y, box.W, box.H, placement.sx, placement.sy, placement.degrees+coords.degrees(),
-		placement.flipH != coords.FlipH, placement.flipV != coords.FlipV)
+	matrix := placement.shapeMatrix(box, coords)
 	return l.drawSlideShape(matrix, box.W, box.H, shape.strokeWidth(), func(layer *layout, x, y float64) error {
-		return layer.pptArtwork(shape, targets, files, x, y, box.W, box.H, grouped)
+		return layer.pptArtwork(shape, targets, files, x, y, box.W, box.H, grouped, frame)
 	})
 }
 
-func (l *layout) pptArtwork(shape pptShape, targets map[string]packageTarget, files map[string]*zip.File, x, y, w, h float64, grouped bool) error {
+func (p pptPlacement) shapeMatrix(box slidegeom.Rect, coords pptTransform) slidegeom.Matrix {
+	// DrawingML applies ancestor transforms to the center and combines their
+	// scale, rotation and flips for the artwork.
+	x, y := p.points.Apply(box.X+box.W/2, box.Y+box.H/2)
+	return slidegeom.Around(x, y, box.W, box.H, p.sx, p.sy, p.degrees+coords.degrees(),
+		p.flipH != coords.FlipH, p.flipV != coords.FlipV)
+}
+
+func (l *layout) pptArtwork(shape pptShape, targets map[string]packageTarget, files map[string]*zip.File, x, y, w, h float64, grouped bool, frame *pptTextFrame) error {
 	if shape.Image.Blip.ID != "" {
 		file := files[targets[shape.Image.Blip.ID].path]
 		if file == nil {
@@ -444,24 +505,28 @@ func (l *layout) pptArtwork(shape pptShape, targets map[string]packageTarget, fi
 	if err := l.pptGeometry(shape, x, y, w, h, grouped); err != nil {
 		return err
 	}
+	if frame != nil {
+		return l.drawPPTTextFrame(frame, x, y, w, h, shape.Body.Anchor)
+	}
 	top := y + 2
 	for _, paragraph := range shape.Lines {
-		var text strings.Builder
-		size := 20.0
-		for i, run := range paragraph.Runs {
-			if i == 0 && run.Properties.Size > 0 {
-				size = max(4, min(200, float64(run.Properties.Size)/100))
-			}
-			text.WriteString(run.Text)
-		}
 		if w <= 8 {
 			continue
 		}
-		lines, err := l.lines(text.String(), size, w-8)
+		body, size := paragraph.text()
+		lineHeight := size * 1.25
+		if hasGothicText(body) {
+			var err error
+			top, err = l.pptParagraphWithFallback(body, x+4, top, w-8, y+h, size, lineHeight)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		lines, err := l.lines(body, size, w-8)
 		if err != nil {
 			return err
 		}
-		lineHeight := size * 1.25
 		for _, line := range lines {
 			if top+lineHeight > y+h {
 				break

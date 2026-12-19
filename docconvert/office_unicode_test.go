@@ -44,3 +44,46 @@ func TestOfficePDFSupplementaryIdeographRemainsSearchable(t *testing.T) {
 		t.Errorf("expected searchable caption %q, got %q", caption, text.Text)
 	}
 }
+
+func TestPPTXGothicFallbackKeepsMixedTextSearchable(t *testing.T) {
+	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const caption = "中文𐌲𐌿𐍄日本語"
+	ctx := t.Context()
+	warnings := make(map[OfficeWarning]bool)
+	l, err := NewOfficeConverter(font, "").newLayout(ctx, warnings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.pptParagraphWithFallback(caption, 30, 20, 180, 100, 12, 15); err != nil {
+		t.Fatal(err)
+	}
+	if warnings[OfficeMissingGlyphs] {
+		t.Fatal("Gothic fallback did not cover the sample")
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.Text, caption) {
+		t.Errorf("expected searchable caption %q, got %q", caption, text.Text)
+	}
+}

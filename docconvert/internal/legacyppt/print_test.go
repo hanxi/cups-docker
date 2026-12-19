@@ -2,11 +2,57 @@ package legacyppt
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb/cfbtest"
+	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/extraction"
 )
+
+func TestPrintEmptyPresentation(t *testing.T) {
+	endDocument := pptRecord(rtEndDocumentAtom, 0, nil)
+	for _, tc := range []struct {
+		name string
+		tail [][]byte
+		ok   bool
+	}{
+		{name: "no slide list", tail: [][]byte{endDocument}, ok: true},
+		{name: "empty slide list", tail: [][]byte{pptContainer(rtSlideListWithText), endDocument}},
+		{name: "missing document end"},
+		{name: "truncated record", tail: [][]byte{endDocument, []byte{0, 0, 0}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			atoms := append([][]byte{testAnchor(1001, 5760, 4320)}, tc.tail...)
+			document := pptContainer(rtDocument, atoms...)
+			dirOffset := int32(len(document))
+			document = append(document, testAnchor(rtPersistDirectory, 1<<20|1, 0)...)
+			editOffset := int32(len(document))
+			document = append(document, testAnchor(rtUserEditAtom, 0, 0, 0, dirOffset, 1, 2)...)
+			user := make([]byte, 12)
+			binary.LittleEndian.PutUint32(user[4:], tokenPlain)
+			binary.LittleEndian.PutUint32(user[8:], uint32(editOffset))
+			source := cfbtest.Build([]cfbtest.Entry{
+				{Path: []string{documentStream}, Data: document},
+				{Path: []string{currentUserStream}, Data: pptRecord(rtCurrentUserAtom, 0, user)},
+			})
+			slides, err := Read(t.Context(), source)
+			if !tc.ok {
+				if !errors.Is(err, extraction.ErrMalformedDocument) {
+					t.Fatalf("Read error = %v, want ErrMalformedDocument", err)
+				}
+				return
+			}
+			if err != nil || len(slides) != 1 {
+				t.Fatalf("Read = %v, %v, want one blank page", slides, err)
+			}
+			slide := slides[0]
+			if slide.Width != 720 || slide.Height != 540 || slide.Background != nil || len(slide.Elements) != 0 {
+				t.Fatalf("page = %+v, want a blank page of 720 x 540 pt", slide)
+			}
+		})
+	}
+}
 
 func TestPrintHiddenSlides(t *testing.T) {
 	for _, tc := range []struct {

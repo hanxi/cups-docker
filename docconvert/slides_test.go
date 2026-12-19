@@ -119,7 +119,7 @@ func TestPPTXNestedGroupRetainsPaintOrderAndSearchableText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.pptSlide(map[string]*zip.File{archive.File[0].Name: archive.File[0]}, archive.File[0].Name, false); err != nil {
+	if err := l.pptSlide(map[string]*zip.File{archive.File[0].Name: archive.File[0]}, archive.File[0].Name, false, nil, pptTableStyleList{}); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer

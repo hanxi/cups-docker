@@ -111,9 +111,9 @@ func (l *layout) measurePPTStyledParagraph(p pptParagraph, width, firstWidth flo
 	return l.wordRunLinesWithFirstWidth(styled.text(pptTextPointSize(paragraphSize)), width, firstWidth)
 }
 
-func (l *layout) pptBullet(paragraph pptParagraph, theme pptTableThemeContext, inherited pptTextAppearance) (wordRunLine, error) {
+func (l *layout) pptBullet(paragraph pptParagraph, label string, theme pptTableThemeContext, inherited pptTextAppearance) (wordRunLine, error) {
 	style := paragraph.Style
-	if style.Bullet == nil || strings.TrimSpace(style.Bullet.Char) == "" {
+	if strings.TrimSpace(label) == "" {
 		return wordRunLine{}, nil
 	}
 	body, firstSize := paragraph.text()
@@ -126,7 +126,7 @@ func (l *layout) pptBullet(paragraph pptParagraph, theme pptTableThemeContext, i
 	}
 	c := inherited.withStyle(theme, style.Default).Color
 	mark := wordRunBuilder{foreground: color.NRGBA{R: c.r, G: c.g, B: c.b, A: 255}}
-	if err := l.appendWordText(&mark, style.Bullet.Char, size, legacydoc.DefaultFont); err != nil {
+	if err := l.appendWordText(&mark, label, size, legacydoc.DefaultFont); err != nil {
 		return wordRunLine{}, err
 	}
 	text := mark.text(size)
@@ -155,6 +155,7 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 	if body.Wrap == "none" {
 		width = math.Inf(1)
 	}
+	var numbering pptListNumbering
 	for _, paragraph := range paragraphs {
 		style := paragraph.Style
 		left, right := pptInset(style.Left, 0), pptInset(style.Right, 0)
@@ -162,7 +163,7 @@ func (l *layout) measurePPTTextFrame(body pptTextBodyProperties, paragraphs []pp
 		if style.Indent != nil {
 			first = max(0, left+float64(*style.Indent)/emuPerPoint)
 		}
-		bullet, err := l.pptBullet(paragraph, theme, appearance)
+		bullet, err := l.pptBullet(paragraph, numbering.label(style), theme, appearance)
 		if err != nil {
 			return nil, err
 		}

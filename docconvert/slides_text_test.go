@@ -64,6 +64,8 @@ func TestPPTXPlaceholderInheritsListStyleAndBounds(t *testing.T) {
 <p><r><t>Inherited bullet</t></r><br/><r><t>Continuation of the same item</t></r></p>
 <p><pPr lvl="1"/><r><t>Bullet from slide</t></r></p>
 <p><pPr><buNone/></pPr><r><t>No bullet here</t></r></p>
+<p><pPr lvl="2"><buAutoNum type="arabicPeriod" startAt="3"/></pPr><r><t>First numbered item</t></r></p>
+<p><pPr lvl="2"/><r><t>Second numbered item</t></r></p>
 </txBody></sp></spTree></cSld></sld>`,
 		"ppt/slides/_rels/slide1.xml.rels": `<Relationships><Relationship Id="layout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/layout.xml"/></Relationships>`,
 		"ppt/slideLayouts/layout.xml": `<sldLayout><cSld><spTree><sp><nvSpPr><nvPr><ph idx="1"/></nvPr></nvSpPr>
@@ -74,6 +76,7 @@ func TestPPTXPlaceholderInheritsListStyleAndBounds(t *testing.T) {
 		"ppt/slideMasters/master.xml": `<sldMaster><txStyles><bodyStyle>
 <lvl1pPr><buChar char="•"/><defRPr sz="1200"/></lvl1pPr>
 <lvl2pPr><buChar char="○"/><defRPr sz="1000"/></lvl2pPr>
+<lvl3pPr marL="381000" indent="-254000"><buAutoNum type="arabicPeriod" startAt="3"/><defRPr sz="1000"/></lvl3pPr>
 </bodyStyle></txStyles></sldMaster>`,
 	})
 	archive, err := zip.NewReader(bytes.NewReader(input), int64(len(input)))
@@ -111,7 +114,8 @@ func TestPPTXPlaceholderInheritsListStyleAndBounds(t *testing.T) {
 	}
 	if strings.Count(text.Text, "•") != 1 || strings.Count(text.Text, "◦") != 1 ||
 		strings.ContainsAny(text.Text, "○◆") || strings.Contains(text.Text, "Layout prompt") ||
-		!strings.Contains(text.Text, "No bullet here") {
+		!strings.Contains(text.Text, "No bullet here") || !strings.Contains(text.Text, "3.") ||
+		!strings.Contains(text.Text, "4.") || !strings.Contains(text.Text, "Second numbered item") {
 		t.Fatalf("unexpected placeholder text: %q", text.Text)
 	}
 	if text.Bounds.X0 < 106 || text.Bounds.X0 > 110 {

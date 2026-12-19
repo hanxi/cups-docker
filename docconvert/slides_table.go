@@ -30,6 +30,7 @@ type pptTableCell struct {
 	LeftMerge  bool                  `xml:"hMerge,attr"`
 	AboveMerge bool                  `xml:"vMerge,attr"`
 	Body       pptTextBodyProperties `xml:"txBody>bodyPr"`
+	ListStyle  *pptListStyle         `xml:"txBody>lstStyle"`
 	Paragraphs []pptParagraph        `xml:"txBody>p"`
 	Style      pptTableCellStyle     `xml:"tcPr"`
 }
@@ -226,7 +227,15 @@ func (l *layout) measurePPTTableCell(cell pptTableCell, row, endRow int, x, widt
 			textWidth = math.Inf(1)
 		}
 	}
-	frame, err := l.measurePPTTextFrame(body, cell.Paragraphs, textWidth, theme, paint.Text)
+	paragraphs := cell.Paragraphs
+	if cell.ListStyle != nil {
+		paragraphs = append([]pptParagraph(nil), paragraphs...)
+		for i := range paragraphs {
+			style := &paragraphs[i].Style
+			style.inherit(cell.ListStyle.paragraph(style.Level))
+		}
+	}
+	frame, err := l.measurePPTTextFrame(body, paragraphs, textWidth, theme, paint.Text)
 	return pptDrawingCell{row: row, endRow: endRow, x: x, width: width, frame: frame,
 		anchor: cmp.Or(cell.Style.Anchor, body.Anchor), rotation: rotation, paint: paint}, err
 }

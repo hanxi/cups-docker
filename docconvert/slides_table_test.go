@@ -22,11 +22,11 @@ func TestPPTXTableKeepsMergedTextAndVectorCellArtwork(t *testing.T) {
   <a:tc gridSpan="2" rowSpan="2"><a:txBody><a:p><a:r><a:rPr sz="1000"/><a:t>Merged heading</a:t></a:r></a:p></a:txBody>
     <a:tcPr marT="0" marB="0" anchor="ctr"><a:lnL w="25400"><a:solidFill><a:srgbClr val="AA0000"/></a:solidFill></a:lnL><a:solidFill><a:srgbClr val="22AA22"/></a:solidFill></a:tcPr></a:tc>
   <a:tc hMerge="1" rowSpan="2"><a:txBody><a:p><a:r><a:t>Hidden continuation</a:t></a:r></a:p></a:txBody></a:tc>
-  <a:tc><a:txBody><a:p><a:r><a:rPr sz="1000"/><a:t>First right</a:t></a:r></a:p></a:txBody><a:tcPr marT="0" marB="0"/></a:tc>
+  <a:tc><a:txBody><a:lstStyle><a:lvl1pPr><a:buAutoNum type="arabicParenR" startAt="6"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:rPr sz="1000"/><a:t>First right</a:t></a:r></a:p></a:txBody><a:tcPr marT="0" marB="0"/></a:tc>
 </a:tr>
 <a:tr h="0">
   <a:tc vMerge="1" gridSpan="2"/><a:tc hMerge="1" vMerge="1"/>
-  <a:tc><a:txBody><a:p><a:r><a:rPr sz="1000"/><a:t>Second right</a:t></a:r></a:p></a:txBody><a:tcPr marT="0" marB="0"/></a:tc>
+  <a:tc><a:txBody><a:lstStyle><a:lvl1pPr><a:buAutoNum type="arabicParenR" startAt="6"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:rPr sz="1000"/><a:t>Second right</a:t></a:r></a:p></a:txBody><a:tcPr marT="0" marB="0"/></a:tc>
 </a:tr>
 <a:tr h="762000">
   <a:tc><a:txBody><a:p><a:r><a:rPr sz="1000"/><a:t>Last left</a:t></a:r></a:p></a:txBody></a:tc><a:tc/>
@@ -77,6 +77,9 @@ func TestPPTXTableKeepsMergedTextAndVectorCellArtwork(t *testing.T) {
 	}
 	if strings.Contains(text.Text, "Hidden continuation") {
 		t.Errorf("printed text from a merged continuation: %q", text.Text)
+	}
+	if strings.Count(text.Text, "6)") != 2 {
+		t.Errorf("expected numbering to start independently in each cell: %q", text.Text)
 	}
 	list, err := page.DisplayList(ctx)
 	if err != nil {

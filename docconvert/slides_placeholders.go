@@ -15,9 +15,9 @@ type pptParagraphStyle struct {
 	Bullet    *struct {
 		Char string `xml:"char,attr"`
 	} `xml:"buChar"`
-	NoBullet      *struct{} `xml:"buNone"`
-	Numbered      *struct{} `xml:"buAutoNum"`
-	PictureBullet *struct{} `xml:"buBlip"`
+	NoBullet      *struct{}          `xml:"buNone"`
+	Numbered      *pptNumberedBullet `xml:"buAutoNum"`
+	PictureBullet *struct{}          `xml:"buBlip"`
 }
 
 func (style pptParagraphStyle) hasBulletChoice() bool {

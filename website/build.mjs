@@ -33,7 +33,7 @@ const languages = {
     sections: ['快速开始', '配置说明', '使用指南', '进阶配置', '常见问题', '贡献'],
     cards: [
       ['从部署到打印', '选择飞牛 FPK、Docker 或二进制部署，连接 CUPS 并添加打印机。'],
-      ['飞牛 fnOS 安装', '按 NAS 架构选择内置 CUPS 的 AIO 包，或选择连接已有 CUPS 的 Web 包。'],
+      ['飞牛 fnOS 安装', '按 NAS 架构安装 Web 包。可以连接已有 CUPS，也可以另装 CUPS 包。'],
       ['Windows 共享打印机', '从 Linux 的 CUPS 连接 Windows 上的 SMB 打印共享。'],
       ['打印机选项', '了解纸张、介质、质量选项和无边距打印。'],
       ['开发者指南', '查阅架构、HTTP API、数据结构与项目约定。']
@@ -51,7 +51,7 @@ const languages = {
     sections: ['Quick Start', 'Configuration', 'Usage Guide', 'Advanced Configuration', 'FAQ', 'Contributing'],
     cards: [
       ['Get up and running', 'Deploy with an fnOS FPK, Docker, or a binary, connect CUPS, and add a printer.'],
-      ['Install on fnOS', 'Choose the AIO package with bundled CUPS or the Web package for an existing CUPS server.'],
+      ['Install on fnOS', 'Install the Web package for your NAS architecture. Connect to an existing CUPS server or install the separate CUPS package.'],
       ['Windows printer sharing', 'Connect Linux CUPS to an SMB printer shared from Windows.'],
       ['Printer options', 'Choose paper, media, quality, and borderless printing options.'],
       ['Developer guide', 'See the architecture, HTTP API, data model, and project conventions.']

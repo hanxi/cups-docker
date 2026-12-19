@@ -1,40 +1,58 @@
 # 飞牛 fnOS 安装
 
-在飞牛应用中心手动安装 FPK。包内包含 CUPS Web、LibreOffice、Java 和 OFD 转换器、Ghostscript 以及打印字体。NAS 不需要 Docker，也不需要联网下载安装依赖。
+在飞牛应用中心手动安装所需的 FPK。两个包独立安装、启停和升级，均可离线使用，无需 Docker。
 
-| 设备架构 | AIO 版，内置 CUPS | Web 版，连接已有 CUPS |
+| 设备架构 | Web 应用 | CUPS 打印服务 |
 | --- | --- | --- |
-| Intel / AMD 64 位 | `cups-web-fnos-aio-amd64.fpk` | `cups-web-fnos-web-amd64.fpk` |
-| ARM64 | `cups-web-fnos-aio-arm64.fpk` | `cups-web-fnos-web-arm64.fpk` |
+| Intel / AMD 64 位 | `cups-web-fnos-web-amd64.fpk` | `cups-web-fnos-cups-amd64.fpk` |
+| ARM64 | `cups-web-fnos-web-arm64.fpk` | `cups-web-fnos-cups-arm64.fpk` |
 
 ## 安装与升级
 
-1. 在 [GitHub Releases](https://github.com/hanxi/cups-web/releases) 下载对应 FPK，可用同一发布的 `cups-web-fnos-checksums.txt` 核对 SHA-256。
-2. 打开「应用中心 → 手动安装」，选择存储卷，按向导设定 `admin` 密码和 Web 端口。AIO 默认 `1180`，Web 版默认 `1181`。Web 版另需填写已有 CUPS 的主机和端口，或 NAS 上的 Unix Socket 绝对路径。应用用户需要有访问该 Socket 的权限。
-3. 从飞牛桌面打开对应应用。AIO 版可在「驱动」中检测设备、选择内置驱动、上传 PPD 并创建打印队列。自定义 PPD 使用包内可用的滤镜。
-4. 升级时安装同架构、同版本类型的更高版本 FPK。设置、数据库、上传、自定义字体和 AIO 队列保存在应用数据目录。卸载或切换 AIO/Web 前，停止应用并备份飞牛应用的 `var` 数据目录。两个版本的数据独立。
+1. 从 [GitHub Releases](https://github.com/hanxi/cups-web/releases) 下载对应架构的 FPK。使用同一发布的 `cups-web-fnos-checksums.txt` 核对 SHA-256。
+2. 已有 CUPS 时，只需安装 Web FPK，填写已有服务的 TCP 地址或 NAS 上的 Unix Socket 绝对路径。选择 Socket 时，Web 应用用户需要有访问权限。
+3. 需要在飞牛上运行 CUPS 时，先在「应用中心 → 手动安装」安装并启动 CUPS FPK，再安装 Web FPK。CUPS 默认监听 `127.0.0.1:631`，Web 的 CUPS 地址填 `localhost:631`。若 631 已被占用，可使用已有服务，或为新 CUPS 设置其他端口，并在 Web 中填写同一个端口。
+4. 安装 Web FPK 时设定 `admin` 密码和 Web 端口（默认 `1181`），从飞牛桌面打开 CUPS Web。两包分别保留各自的数据，升级时安装相同类型和架构的新包。卸载前备份应用的 `var` 目录。
 
-## 局域网 IPP 与 AirPrint
+Web FPK 提供文档处理、预览、打印和定时任务。CUPS FPK 提供打印队列、内置驱动和 USB 打印。新拆分版本的 Web 页面目前没有本机驱动管理和扫描入口。
 
-1. 安装 AIO 版时，或安装后在飞牛「应用设置」中，开启「局域网 IPP 和 AirPrint」。
-2. 在 CUPS Web 的「驱动 → 局域网 IPP 和 AirPrint」中，打开要共享的队列。新队列默认不共享。
-3. 同网段电脑可通过 `ipp://<NAS 地址>:631/printers/<队列名>` 添加打印机。iPhone 或 iPad 在系统打印菜单中选择已发布的队列。Web 版由外部 CUPS 负责共享。
+## 管理打印队列与局域网共享
 
-直接 IPP 使用 TCP 631，AirPrint 发现还需要局域网 UDP 5353 组播。若 TCP 631 已被其他打印服务使用，AIO 版仍可网页打印。若发现不可用，使用 IPP 地址直连并检查应用状态、同网段可达性和路由器的组播设置。AIO 版优先复用飞牛已运行的 Avahi。
+通过飞牛 SSH 以管理员身份打开包内 CUPS 命令行。以下路径用 CUPS FPK 在飞牛的 `tmp` 目录，替换示例中的卷号。
+
+```bash
+sudo -i
+read -r pid _ < /vol1/@apptemp/cups-web-cups/service/pid
+nsenter --target "$pid" --mount --root --wd -- /bin/bash
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin CUPS_SERVER=/run/cups/cups.sock
+lpinfo -v
+lpinfo -m
+lpstat -p
+```
+
+从 `lpinfo` 结果中选取设备 URI 和相应型号，使用 `lpadmin -p <队列名> -E -v <设备URI> -m <型号>` 建队列。支持 IPP Everywhere 的打印机可使用 `-m everywhere`。
+
+在 CUPS FPK 的应用设置中开启「局域网 IPP 和 AirPrint」，再在包内执行 `lpadmin -p <队列名> -o printer-is-shared=true` 共享指定队列。新队列默认关闭共享。其他设备可通过 `ipp://<NAS 地址>:<IPP 端口>/printers/<队列名>` 添加队列。AirPrint 还需要局域网 UDP 5353 组播，CUPS 优先复用飞牛已有的 Avahi。发现失败时可通过 IPP 地址直连。
+
+## 从旧的飞牛集成包迁移
+
+旧集成包与两个新包使用不同的应用 ID。先停止旧应用并备份其 `var` 目录。Web FPK 保留原 Web 包的应用 ID，原 Web 用户可直接升级。
+
+从集成包迁移时，初始化两个新包后停止它们。将旧包的 `database`、`uploads`、`scans` 和 `home` 恢复至 Web 包的 `var` 下，并使用新 Web 包应用账户的 UID/GID。将旧包的 `cups` 和 `ppds` 恢复至 CUPS 包的 `var` 下，保留原文件权限，不迁移待打印的队列文件。先启动 CUPS，再启动 Web，核对队列名称和历史记录。使用自定义端口时，检查定时任务和打印预置引用的队列。
 
 ## 构建与验证
 
-构建机使用 Docker Buildx 导出项目现有运行阶段的文件系统，飞牛端由应用中心直接启动包内程序，使用独立挂载命名空间和私有运行目录。使用与目标架构匹配的 Linux 构建机，或为 Buildx 配置跨架构支持。另需 Python 3、ImageMagick 和 curl。以下为 amd64 AIO 示例。
+构建机需要 Docker Buildx、Python 3、ImageMagick 和 curl。以下命令为 amd64 生成两个包，依次对应 Dockerfile 的 `cups-runtime` 和 `web-runtime`。ARM64 将 `linux/amd64`、`--arch amd64` 和文件名中的架构改为 `arm64`。打包脚本校验固定版本的 `fnpack`。安装时需预留运行目录的解包空间。
 
 ```bash
-docker buildx build --platform linux/amd64 --target runtime \
-  --build-arg VERSION=v0.2.34 --output type=tar,dest=/path/to/work/runtime.tar .
-python3 integrations/fnos/build.py --variant aio --arch amd64 --version 0.2.34 \
-  --runtime /path/to/work/runtime.tar --output bin/fnos
-python3 integrations/fnos/smoke.py bin/fnos/cups-web-fnos-aio-amd64.fpk \
-  --variant aio --arch amd64 --version 0.2.34
+for variant in cups web; do
+  docker buildx build --platform linux/amd64 --target "${variant}-runtime" \
+    --build-arg VERSION=v0.2.34 --output "type=tar,dest=/path/to/work/${variant}.tar" .
+  python3 integrations/fnos/build.py --variant "$variant" --arch amd64 --version 0.2.34 \
+    --runtime "/path/to/work/${variant}.tar" --output bin/fnos
+  python3 integrations/fnos/smoke.py "bin/fnos/cups-web-fnos-${variant}-amd64.fpk" \
+    --variant "$variant" --arch amd64 --version 0.2.34
+done
 ```
 
-Web 版使用 `--target web-runtime` 和 `--variant web`。ARM64 使用 `linux/arm64` 和 `--arch arm64`。打包会记录 Debian 包清单，默认下载并校验固定版本的 `fnpack`。FPK 内另有一份压缩运行目录，安装时需预留解包空间。
-
-发布前在两种架构的 fnOS 1.2.1200 或更高版本设备上验证离线安装、启停、升级、打印与扫描，并实际从电脑和 iPhone 测试 IPP、AirPrint 和 A4 纸型。
+真机验收适用于两种架构的 fnOS 1.2.1200 或更高版本，覆盖离线安装、应用独立启停与升级、Web 提交打印、USB 打印机、局域网 IPP、AirPrint 和 A4 纸型。

@@ -225,7 +225,7 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 
 ### 飞牛 fnOS 原生安装
 
-通过飞牛应用中心手动安装 FPK。AIO 版内置 CUPS、打印驱动、扫描和 AirPrint，Web 版连接已有 CUPS。两版均提供 amd64 和 arm64 安装包并内置文档转换依赖。参见[飞牛安装与选包指南](docs/fnos.md)。
+通过飞牛应用中心手动安装 Web FPK。已有 CUPS 时直接连接，在飞牛上运行打印服务时另装 CUPS FPK，以使用内置驱动、USB 打印及可选的 AirPrint。两个包均提供 amd64 和 arm64 版本。参见[飞牛安装与选包指南](docs/fnos.md)。
 
 选择部署方式：
 

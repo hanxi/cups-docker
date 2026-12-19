@@ -110,7 +110,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        variant: [aio, web]
+        variant: [cups, web]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -125,8 +125,6 @@ jobs:
           sudo apt-get install -y imagemagick
           export TMPDIR="$RUNNER_TEMP/fnos"
           mkdir -p "$TMPDIR" "$RUNNER_TEMP/fnos-artifacts"
-          target=runtime
-          if [[ "$VARIANT" == web ]]; then target=web-runtime; fi
           version="0.0.$GITHUB_RUN_NUMBER"
           build_version=dev
           channel=dev
@@ -135,7 +133,7 @@ jobs:
             build_version="$REF_NAME"
             channel=stable
           fi
-          docker buildx build --platform "linux/$ARCH" --target "$target" \
+          docker buildx build --platform "linux/$ARCH" --target "${VARIANT}-runtime" \
             --build-arg "VERSION=$build_version" --build-arg "BUILD_CHANNEL=$channel" \
             --build-arg "BUILD_COMMIT=$GITHUB_SHA" \
             --output "type=tar,dest=$TMPDIR/runtime.tar" .
@@ -191,12 +189,12 @@ jobs:
       - name: Verify and checksum all fnOS packages
         working-directory: artifacts
         run: |
-          for variant in aio web; do
+          for variant in cups web; do
             for arch in amd64 arm64; do
               test -s "cups-web-fnos-$variant-$arch.fpk"
             done
           done
-          sha256sum cups-web-fnos-*.fpk > cups-web-fnos-checksums.txt
+          sha256sum cups-web-fnos-{cups,web}-{amd64,arm64}.fpk > cups-web-fnos-checksums.txt
 
       - name: Delete existing development release if it exists
         if: github.ref_type == 'branch'

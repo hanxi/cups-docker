@@ -22,7 +22,7 @@
 - **独立 CUPS 镜像**使用 `cups-runtime` 目标，通过 `docker-compose.split.yml` 与 Web 镜像搭配部署。
 - **Web Lite 预览镜像**使用 `web-lite-runtime` 目标和 `docker-compose.web.lite.yml`。浏览器转换文件，服务端接收已准备好的 PDF 并提交给 CUPS。
 
-飞牛 fnOS 原生包分 AIO 和 Web 两版，各有 amd64 / arm64。运行依赖沿用 Dockerfile 阶段，飞牛端通过应用中心启动包内程序。AIO 的驱动页支持内置驱动、PPD 上传和逐队列共享，Web 版连接外部 CUPS。见[飞牛安装与构建](docs/fnos.md)。
+飞牛 fnOS 分别发布 Web FPK 和 CUPS FPK，各有 amd64 / arm64。Web 可连接已有 CUPS，或连接同机 CUPS FPK 的 TCP 端口。应用中心独立启停两个服务。见[飞牛安装与构建](docs/fnos.md)。
 
 ## 🛠️ 技术栈
 
@@ -212,8 +212,8 @@ cups-web/
 | PUT | `/api/admin/print-default` | 提交 `{presetId}`，将自己的预置设为全站默认，传 `0` 清除 |
 | POST | `/api/admin/cleanup` | 手动清理 |
 | GET | `/api/admin/drivers` | 驱动列表 + 状态 |
-| GET | `/api/admin/drivers/queues` | fnOS AIO 队列及局域网共享状态 |
-| PUT | `/api/admin/drivers/queues/{name}/sharing` | fnOS AIO 更新队列共享，提交 `{shared}` |
+| GET | `/api/admin/drivers/queues` | 旧版 fnOS 集成包的队列及局域网共享状态 |
+| PUT | `/api/admin/drivers/queues/{name}/sharing` | 旧版 fnOS 集成包更新队列共享，提交 `{shared}` |
 | POST | `/api/admin/drivers/install` | **异步**安装，`202` + `jobId` |
 | POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO 异步下载并验签，任务结果含 `version`、`license` 和 `digest` |
 | POST | `/api/admin/drivers/hplip-plugin/install` | AIO 异步安装，提交 `{acceptedLicense: true, digest}` 绑定已审阅的包 |

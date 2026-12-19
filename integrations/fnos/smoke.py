@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from build import ARCH, validate_runtime
+from build import ARCH, PORTS, validate_runtime
 
 
 def check(path, variant, arch, version):
@@ -22,9 +22,18 @@ def check(path, variant, arch, version):
             assert fpk.getmember(f"cmd/{name}").mode & 0o111
         install = json.load(fpk.extractfile("wizard/install"))
         items = {item["field"]: item for step in install for item in step["items"]}
-        assert items["wizard_password"]["type"] == "password"
-        assert not items["wizard_password"].get("initValue")
-        assert ("wizard_share" in items) == (variant == "aio")
+        assert items["wizard_port"]["initValue"] == PORTS[variant]
+        assert fields["service_port"] == "${wizard_port}"
+        if variant == "web":
+            assert items["wizard_password"]["type"] == "password"
+            assert not items["wizard_password"].get("initValue")
+            assert {"wizard_connection", "wizard_cups_host", "wizard_cups_socket"} <= items.keys()
+            assert items["wizard_cups_host"]["initValue"] == f"localhost:{PORTS['cups']}"
+            assert "wizard_share" not in items
+        else:
+            assert set(items) == {"wizard_port", "wizard_share"}
+            assert items["wizard_share"]["initValue"] == "false"
+            assert not fields.get("desktop_applaunchname")
         with tempfile.TemporaryDirectory(prefix="fnos-smoke-") as work:
             runtime = Path(work) / "runtime.tar.gz"
             with tarfile.open(fileobj=fpk.extractfile("app.tgz"), mode="r|gz") as app:
@@ -38,14 +47,23 @@ def check(path, variant, arch, version):
                     if member.name == "runtime.tar":
                         with runtime.open("wb") as out:
                             shutil.copyfileobj(app.extractfile(member), out, 1024 * 1024)
-                assert {"variant", "inside", "ui/config", "ui/images/icon_64.png", "runtime.tar"} <= found
+                    if member.name == "variant":
+                        assert app.extractfile(member).read().decode().strip() == variant
+                assert {"variant", "inside", "runtime.tar"} <= found
+                cups_files = {"usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf"}
+                if variant == "web":
+                    assert {"ui/config", "ui/images/icon_64.png"} <= found
+                    assert not cups_files & found
+                else:
+                    assert cups_files <= found
+                    assert "ui/config" not in found
             validate_runtime(runtime, variant, arch)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
-    parser.add_argument("--variant", choices=["aio", "web"], required=True)
+    parser.add_argument("--variant", choices=PORTS, required=True)
     parser.add_argument("--arch", choices=ARCH, required=True)
     parser.add_argument("--version", required=True)
     args = parser.parse_args()

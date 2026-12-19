@@ -22,7 +22,7 @@ This guide covers the project architecture, API, development workflow, and exten
 - The **standalone CUPS image** uses the `cups-runtime` target and pairs with the Web image in `docker-compose.split.yml`.
 - The **Web Lite preview image** uses the `web-lite-runtime` target and `docker-compose.web.lite.yml`. The browser converts documents, and the server submits prepared PDFs to CUPS.
 
-The native fnOS AIO and Web packages are available for amd64 and arm64. Build inputs reuse the Dockerfile runtime stages, and App Center launches the bundled programs on the NAS. AIO supports bundled drivers, PPD uploads, and per-queue sharing. Web connects to an external CUPS server. See the [fnOS deployment and build guide](docs/en/fnos.md).
+The fnOS Web and CUPS FPKs are available for amd64 and arm64. Web connects to an existing CUPS server or to the standalone CUPS FPK on the same NAS over TCP. App Center starts and stops the two services independently. See the [fnOS deployment and build guide](docs/en/fnos.md).
 
 ## 🛠️ Technology stack
 
@@ -212,8 +212,8 @@ Each item contains `name`, `uri`, `info`, `location`, and `makeAndModel`. `info`
 | PUT | `/api/admin/print-default` | Send `{presetId}` to set your own preset as the site default, or `0` to clear it. |
 | POST | `/api/admin/cleanup` | Manual cleanup |
 | GET | `/api/admin/drivers` | Driver list and status |
-| GET | `/api/admin/drivers/queues` | fnOS AIO queues and LAN sharing status |
-| PUT | `/api/admin/drivers/queues/{name}/sharing` | Update sharing for a fnOS AIO queue with `{shared}` |
+| GET | `/api/admin/drivers/queues` | Queues and LAN sharing status in the legacy integrated fnOS package |
+| PUT | `/api/admin/drivers/queues/{name}/sharing` | Update sharing for a queue in the legacy integrated fnOS package with `{shared}` |
 | POST | `/api/admin/drivers/install` | Asynchronous install. Returns `202` and `jobId`. |
 | POST | `/api/admin/drivers/hplip-plugin/prepare` | AIO asynchronous download and signature verification. The job result contains `version`, `license`, and `digest`. |
 | POST | `/api/admin/drivers/hplip-plugin/install` | AIO asynchronous install. Submit `{acceptedLicense: true, digest}` to bind the install to the reviewed package. |

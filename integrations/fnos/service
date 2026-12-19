@@ -8,7 +8,7 @@ settings="$TRIM_PKGVAR/settings"
 root="$TRIM_APPDEST/runtime"
 runtime="$TRIM_PKGTMP/service"
 port=${wizard_port:-${TRIM_SERVICE_PORT:-}}
-log="$TRIM_PKGTMP/cups-web.log"
+log="$TRIM_PKGTMP/cups-$variant.log"
 
 message() {
     printf '%s\n' "$*" >&2
@@ -18,16 +18,21 @@ message() {
 }
 
 validate() {
+    if [[ "$variant" == cups ]]; then
+        if [[ "$port" != 631 ]] &&
+            { [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); }; then
+            message 'IPP port must be 631 or between 1024 and 65535.'
+            return 1
+        fi
+        if [[ ${wizard_share:-false} != true && ${wizard_share:-false} != false ]]; then
+            message 'Select whether to enable LAN printing.'
+            return 1
+        fi
+        return 0
+    fi
     if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); then
         message 'Web port must be between 1024 and 65535.'
         return 1
-    fi
-    if [[ "$variant" == aio ]]; then
-        if [[ ${wizard_share:-false} == true && "$port" == 631 ]]; then
-            message 'Choose a Web port other than 631 when IPP sharing is enabled.'
-            return 1
-        fi
-        return
     fi
     case ${wizard_connection:-tcp} in
         tcp)
@@ -69,30 +74,16 @@ mount_runtime() {
 
 if [[ "$action" == init || "$action" == run ]]; then
     mount_runtime
-    mount --bind "$database" "$root/data"
-    if [[ "$action" == init ]]; then
-        exec chroot --userspec="$TRIM_UID:$TRIM_GID" "$root" /opt/fnos/service init
-    fi
     rm -f -- "$runtime/warning"
-    for dir in uploads scans; do
-        mount --bind "$TRIM_PKGVAR/$dir" "$root/$dir"
+    for file in hosts resolv.conf; do
+        if [[ -f "/etc/$file" ]]; then
+            cp -L "/etc/$file" "$root/etc/$file"
+        fi
     done
-    for pair in home:data/home; do
-        mkdir -p "$root/${pair#*:}"
-        mount --bind "$TRIM_PKGVAR/${pair%:*}" "$root/${pair#*:}"
-    done
-    chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$root/etc/ghostscript/cidfmap.local"
-    find "$root/usr/share/ghostscript" -path "*/Resource/Init/cidfmap" -exec chown "$TRIM_UID:$TRIM_GID" {} +
-    mkdir -p "$database/fonts"
-    chown "$TRIM_UID:$TRIM_GID" "$database/fonts"
-    if [[ -f /etc/resolv.conf ]]; then
-        cp -L /etc/resolv.conf "$root/etc/resolv.conf"
-    fi
-    connection=$(cat "$settings/connection")
-    cups_host=$(cat "$settings/host")
+    cups_host=""
     cups_socket=""
     host_bus=false
-    if [[ "$variant" == aio ]]; then
+    if [[ "$variant" == cups ]]; then
         for pair in cups:etc/cups cups-spool:var/spool/cups cups-cache:var/cache/cups \
                     ipp-usb:var/ipp-usb ppds:usr/share/cups/model/custom; do
             mkdir -p "$root/${pair#*:}"
@@ -111,13 +102,26 @@ if [[ "$action" == init || "$action" == run ]]; then
             mount --bind /run/dbus "$root/run/dbus"
             host_bus=true
         fi
-        cups_socket=/run/cups/cups.sock
-    elif [[ "$connection" == socket ]]; then
-        socket=$(cat "$settings/socket")
-        mkdir -p "$root/run/external-cups"
-        mount --bind "$(dirname "$socket")" "$root/run/external-cups"
-        mount -o remount,bind,ro "$root/run/external-cups"
-        cups_socket="/run/external-cups/${socket##*/}"
+    else
+        mount --bind "$database" "$root/data"
+        if [[ "$action" == init ]]; then
+            exec chroot --userspec="$TRIM_UID:$TRIM_GID" "$root" /opt/fnos/service init
+        fi
+        for dir in uploads scans; do
+            mount --bind "$TRIM_PKGVAR/$dir" "$root/$dir"
+        done
+        mkdir -p "$root/data/home" "$database/fonts"
+        mount --bind "$TRIM_PKGVAR/home" "$root/data/home"
+        chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$root/etc/ghostscript/cidfmap.local" "$database/fonts"
+        find "$root/usr/share/ghostscript" -path "*/Resource/Init/cidfmap" -exec chown "$TRIM_UID:$TRIM_GID" {} +
+        cups_host=$(cat "$settings/host")
+        if [[ $(cat "$settings/connection") == socket ]]; then
+            socket=$(cat "$settings/socket")
+            mkdir -p "$root/run/external-cups"
+            mount --bind "$(dirname "$socket")" "$root/run/external-cups"
+            mount -o remount,bind,ro "$root/run/external-cups"
+            cups_socket="/run/external-cups/${socket##*/}"
+        fi
     fi
     exec chroot "$root" /opt/fnos/service run "$variant" "$(cat "$settings/port")" \
         "$(cat "$settings/share")" "$host_bus" "$cups_host" "$cups_socket"
@@ -150,7 +154,7 @@ stop() {
         if ! running; then return 0; fi
         sleep .2
     done
-    message 'The CUPS Web service did not stop within 20 seconds.'
+    message "The CUPS $variant service did not stop within 20 seconds."
     return 1
 }
 
@@ -162,18 +166,16 @@ setup_runtime() {
         set -e
         tar -xzf "$TRIM_APPDEST/runtime.tar" -C "$stage" --numeric-owner
         mkdir -p "$stage"/{run,tmp,proc,sys,dev,opt/fnos,data,uploads,scans}
-        mkdir -p "$stage"/usr/share/cups/model/custom
-        mkdir -p "$stage"/usr/share/fonts/truetype/custom
-        mkdir -p "$stage"/etc/ghostscript
         cp "$TRIM_APPDEST/inside" "$stage/opt/fnos/service"
-        cp "$TRIM_APPDEST/usb-access.py" "$stage/opt/fnos/"
-        cp "$TRIM_APPDEST"/cups*.conf "$stage/opt/fnos/"
-        if [[ "$variant" == aio ]]; then
+        if [[ "$variant" == cups ]]; then
+            cp "$TRIM_APPDEST/usb-access.py" "$TRIM_APPDEST"/cups*.conf "$stage/opt/fnos/"
             sed -n '/^<Policy default>/,/^<\/Policy>/p' "$stage/etc/cups/cupsd.conf" >> "$stage/opt/fnos/cupsd.conf"
+        else
+            mkdir -p "$stage"/usr/share/fonts/truetype/custom "$stage"/etc/ghostscript
+            # Keep package UIDs in sync with fnOS without changing host accounts.
+            chroot "$stage" groupadd --non-unique --gid "$TRIM_GID" cups-web
+            chroot "$stage" useradd --non-unique --uid "$TRIM_UID" --gid cups-web --no-create-home --home-dir /data/home cups-web
         fi
-        # Keep package UIDs in sync with fnOS without changing host accounts.
-        chroot "$stage" groupadd --non-unique --gid "$TRIM_GID" cups-web
-        chroot "$stage" useradd --non-unique --uid "$TRIM_UID" --gid cups-web --no-create-home --home-dir /data/home cups-web
         chmod 0755 "$stage"
         touch "$stage/.ready"
     ); then
@@ -186,11 +188,8 @@ setup_runtime() {
 
 prepare_data() {
     local dir
-    for dir in database uploads scans ppds home; do
-        install -d -m 0750 -o "$TRIM_UID" -g "$TRIM_GID" "$TRIM_PKGVAR/$dir"
-    done
-    if [[ "$variant" == aio ]]; then
-        for dir in cups cups-spool cups-cache ipp-usb; do
+    if [[ "$variant" == cups ]]; then
+        for dir in cups cups-spool cups-cache ipp-usb ppds; do
             install -d -m 0755 -o root -g root "$TRIM_PKGVAR/$dir"
         done
         if [[ ! -f "$TRIM_PKGVAR/cups/.initialized" ]]; then
@@ -198,6 +197,10 @@ prepare_data() {
             install -d -m 0700 "$TRIM_PKGVAR/cups/ssl"
             touch "$TRIM_PKGVAR/cups/.initialized"
         fi
+    else
+        for dir in database uploads scans home; do
+            install -d -m 0750 -o "$TRIM_UID" -g "$TRIM_GID" "$TRIM_PKGVAR/$dir"
+        done
     fi
 }
 
@@ -221,7 +224,7 @@ start() {
     env -u wizard_password setsid unshare --mount --propagation private -- "$0" run         </dev/null >"$log" 2>&1 9>&- &
     local child=$! marker
     if ! marker=$(birth "$child"); then
-        message 'CUPS Web exited during startup.'
+        message "CUPS $variant exited during startup."
         return 1
     fi
     printf '%s %s\n' "$child" "$marker" > "$runtime/pid"
@@ -236,7 +239,7 @@ start() {
         sleep .2
     done
     stop
-    message "CUPS Web failed to start. See $log."
+    message "CUPS $variant failed to start. See $log."
     return 1
 }
 
@@ -246,8 +249,10 @@ case "$action" in
         validate
         setup_runtime
         prepare_data
-        # The database bind mount must also be confined to a private namespace.
-        printf %s "${wizard_password:-}" | env -u wizard_password unshare --mount --propagation private -- "$0" init
+        if [[ "$variant" == web ]]; then
+            # The database bind mount must also be confined to a private namespace.
+            printf %s "${wizard_password:-}" | env -u wizard_password unshare --mount --propagation private -- "$0" init
+        fi
         save_settings
         ;;
     start) start ;;

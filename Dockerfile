@@ -14,9 +14,10 @@ ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 #   1. frontend-build  — Node.js: npm ci + npm run build (Vite)
 #   2. builder         — Go 1.26: cups-web binary with embedded frontend
 #   3. cups-builder    — Debian: compile CUPS from OpenPrinting source
-#   4. font-runtime     — CUPS print fonts and Ghostscript filter setup
-#   5. web-runtime      — pure Go cups-web connected to external CUPS
-#   6. cups-runtime     — cupsd and printing ecosystem
+#   4. document-fonts   — small fontconfig layer for Web document rendering
+#   5. font-runtime     — CUPS-only CJK print fonts and Ghostscript filters
+#   6. web-runtime      — pure Go cups-web connected to external CUPS
+#   7. cups-runtime     — cupsd and printing ecosystem
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
@@ -163,7 +164,7 @@ RUN MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
       2>/dev/null || true
 
 # ═══════════════════════════════════════════════════════════════
-# Stage 5: font-runtime (shared fonts and PDF print filters)
+# Stage 5: document-fonts (small Web rendering and custom font layer)
 # ═══════════════════════════════════════════════════════════════
 FROM debian:trixie-slim AS document-fonts
 ENV DEBIAN_FRONTEND=noninteractive
@@ -171,17 +172,7 @@ ENV TZ=Asia/Shanghai
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
-      # ── 字体：CJK 中文 ──
-      fonts-droid-fallback \
-      fonts-noto-cjk \
-      fonts-arphic-uming \
-      fonts-arphic-ukai \
-      fonts-wqy-zenhei \
-      fonts-wqy-microhei \
-      # ── 字体：西文基础 ──
       fonts-dejavu-core \
-      fonts-liberation2 \
-      fonts-urw-base35 \
       fontconfig \
     && fc-cache -f \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -200,7 +191,12 @@ RUN --mount=type=bind,source=docker-fonts,target=/tmp/docker-fonts \
     && fc-cache -f
 
 FROM document-fonts AS font-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ghostscript gsfonts \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ghostscript gsfonts \
+      fonts-droid-fallback \
+      fonts-arphic-uming fonts-arphic-ukai \
+      fonts-wqy-zenhei fonts-wqy-microhei \
+      fonts-liberation2 fonts-urw-base35 \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # ────────────────────────────────────────────────────────────────

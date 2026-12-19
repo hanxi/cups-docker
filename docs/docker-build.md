@@ -36,7 +36,7 @@ CUPS 使用 root 访问 USB 打印机及安装驱动。Compose 将 Web 放在独
 
 ## 多架构构建
 
-前端使用 `node:22-slim` 与 `npm ci`，覆盖 amd64、arm/v7 和 arm64。后端以 `CGO_ENABLED=0` 构建，Web 文档转换依赖纯 Go 与浏览器 WASM。构建 Web 不需要 Office 软件、Java 或 Ghostscript。`cups-runtime` 单独安装打印过滤器所需的系统包，并保留必要的 Ghostscript。
+前端使用 `node:22-slim` 与 `npm ci`，覆盖 amd64、arm/v7 和 arm64。后端以 `CGO_ENABLED=0` 构建，Web 文档转换依赖纯 Go 与浏览器 WASM。Web 字体层只安装 fontconfig 与基础西文字体；CJK 打印字体和 Ghostscript 仅安装在 `cups-runtime`。
 
 Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字体，目标是可执行文件不超过 20 MiB；浏览器生成 PDF 后，Lite 服务端只负责接收、记录和提交打印。
 

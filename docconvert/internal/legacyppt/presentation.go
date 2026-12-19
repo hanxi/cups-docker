@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -219,11 +220,14 @@ func (d *deck) element(s shape, scheme []byte, styles slideTextStyles, values sl
 			}
 			item.Style.Filled = item.Style.Filled && paintFill
 			item.Style.Stroked = item.Style.Stroked && paintStroke
+			if item.Style.Filled && s.gradient.opacity != 65536 {
+				return Element{}, fmt.Errorf("%w: custom shape fill opacity", ErrUnsupportedLayout)
+			}
 			err = item.Style.resolveColors(scheme)
 		}
 	default:
 		switch s.kind {
-		case Rectangle, Ellipse, Diamond, Triangle, RightTriangle, Line, StraightConnector, shapeTextBox:
+		case Rectangle, RoundRectangle, Ellipse, Diamond, Triangle, RightTriangle, Line, StraightConnector, shapeTextBox:
 			if s.unsupportedArtwork {
 				return Element{}, fmt.Errorf("%w: shape %d styling", ErrUnsupportedLayout, s.kind)
 			}
@@ -234,14 +238,19 @@ func (d *deck) element(s shape, scheme []byte, styles slideTextStyles, values sl
 				}
 				item.FillTransparency = 1 - float64(s.gradient.opacity)/65536
 			}
+			if s.kind == RoundRectangle {
+				item.Paths = []slidegeom.Path{s.roundedRectangle()}
+				inset := s.cornerRadius() * (1 - 1/math.Sqrt2)
+				s.textBox.Left += inset
+				s.textBox.Right += inset
+				s.textBox.Top += inset
+				s.textBox.Bottom += inset
+			}
 		default:
 			if s.text == nil {
 				return Element{}, fmt.Errorf("%w: shape %d", ErrUnsupportedLayout, s.kind)
 			}
 		}
-	}
-	if item.Style.Filled && len(item.Paths) != 0 && s.gradient.opacity != 65536 {
-		return Element{}, fmt.Errorf("%w: custom shape fill opacity", ErrUnsupportedLayout)
 	}
 	if err != nil {
 		return Element{}, err

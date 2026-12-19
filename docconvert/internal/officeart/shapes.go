@@ -3,6 +3,7 @@ package officeart
 // OfficeArt shape identifiers shared by the binary Office drawing formats.
 const (
 	Rectangle         = 1
+	RoundRectangle    = 2
 	Ellipse           = 3
 	Diamond           = 4
 	Triangle          = 5

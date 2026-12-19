@@ -207,6 +207,20 @@ func TestRectangularSlideGradientPreservesFocusAndVectorFill(t *testing.T) {
 }
 
 func TestLegacyPPTSolidFillTransparencyLeavesStrokeAndTextOpaque(t *testing.T) {
+	t.Run("rectangle", func(t *testing.T) { checkLegacyPPTSolidFillTransparency(t, nil) })
+	t.Run("path", func(t *testing.T) {
+		checkLegacyPPTSolidFillTransparency(t, []slidegeom.Path{{Segments: []slidegeom.Segment{
+			{Op: slidegeom.MoveTo},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{X: 1}}},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{X: 1, Y: 1}}},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{Y: 1}}},
+			{Op: slidegeom.ClosePath},
+		}}})
+	})
+}
+
+func checkLegacyPPTSolidFillTransparency(t *testing.T, paths []slidegeom.Path) {
+	t.Helper()
 	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +234,7 @@ func TestLegacyPPTSolidFillTransparencyLeavesStrokeAndTextOpaque(t *testing.T) {
 	if err := l.drawLegacySlideElement(legacyppt.Element{
 		Kind: legacyppt.Rectangle, Width: 80, Height: 60, Transform: slidegeom.Translate(20, 20),
 		Style:            legacyppt.ShapeStyle{Filled: true, Fill: 0xff, Stroked: true, StrokeWidth: 4},
-		FillTransparency: .5, Text: "Label",
+		FillTransparency: .5, Text: "Label", Paths: paths,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}

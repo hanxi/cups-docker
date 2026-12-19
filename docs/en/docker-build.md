@@ -137,6 +137,8 @@ Legacy PPT text boxes use explicit insets and vertical alignment from the source
 
 A valid PowerPoint 97–2003 file with zero slides renders as one blank PDF page at the saved slide size.
 
+Legacy PPT preset rounded rectangles use the corner adjustment saved in the file. Corners, solid fills, and outlines remain vector PDF artwork, including translucent fills and dashed outlines. Text uses the rectangle inscribed within the rounded corners and remains searchable.
+
 Pure Go conversion follows the table nesting in legacy DOC files. It keeps the rows and columns of an inner table within their parent cell, with searchable text in the PDF.
 
 Plain-text columns in legacy DOC files support equal and unequal widths, manual column breaks, and automatic flow into the next column. Equal-width columns can balance on the final page before a continuous section break, with subsequent text below the columns. PDF text remains searchable. Tables, drawings, and footnotes within columns, as well as balancing unequal columns or around manual column breaks, still need compatibility testing.

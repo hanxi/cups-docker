@@ -578,6 +578,15 @@ func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) 
 		if box.Style.Stroked {
 			paint.stroke = legacyPathColor(box.Style.Stroke)
 		}
+		if paint.fill != nil && box.FillTransparency > 0 {
+			if box.FillTransparency < 1 {
+				fill := slidePathStyle{fill: paint.fill, transparency: box.FillTransparency}
+				if err := l.drawSlidePaths(box.Paths, fill, x, y, w, h); err != nil {
+					return err
+				}
+			}
+			paint.fill = nil
+		}
 		if err := l.drawSlidePaths(box.Paths, paint, x, y, w, h); err != nil {
 			return err
 		}

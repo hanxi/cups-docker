@@ -111,6 +111,7 @@ type slidePathStyle struct {
 	width        float64
 	join, cap    int
 	dashes       []float64
+	transparency float64
 }
 
 func legacyPathColor(value uint32) *[3]uint8 {
@@ -183,7 +184,8 @@ func (l *layout) drawSlidePaths(paths []slidegeom.Path, style slidePathStyle, x,
 		return nil
 	}
 	size := gopdf.Rect{W: right - left, H: bottom - top}
-	return l.drawImage(localImage{vector: officeart.VectorPage(size.W, size.H, &contents)}, x+left, y+top, &size)
+	page := officeart.VectorPageWithOpacity(size.W, size.H, 1-style.transparency, &contents)
+	return l.drawImage(localImage{vector: page}, x+left, y+top, &size)
 }
 
 // drawOfficePicture positions the original image under a scoped clip. This

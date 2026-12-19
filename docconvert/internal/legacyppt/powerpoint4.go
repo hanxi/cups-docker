@@ -172,7 +172,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		if structured {
 			for _, block := range blocks {
 				if block.Text != "" {
-					page.Elements = append(page.Elements, ppt4TextElement(block.Text, block.Bounds))
+					page.Elements = append(page.Elements, ppt4TextElement(block))
 				}
 			}
 		} else {
@@ -181,7 +181,9 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 				return nil, false
 			}
 			if text := strings.Join(fallback, "\n\n"); text != "" {
-				page.Elements = append(page.Elements, ppt4TextElement(text, ppt4TextBox{left: 36, top: 36, width: width - 72, height: height - 72}))
+				page.Elements = append(page.Elements, ppt4TextElement(ppt4TextBlock{
+					Text: text, Bounds: ppt4TextBox{left: 36, top: 36, width: width - 72, height: height - 72},
+				}))
 			}
 		}
 		slides = append(slides, page)
@@ -193,8 +195,21 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 // blocks are retained while decoding because they delimit records and carry
 // their own saved text rectangle even when there is no visible text.
 type ppt4TextBlock struct {
-	Text   string
-	Bounds ppt4TextBox
+	Text       string
+	Bounds     ppt4TextBox
+	Paragraphs []TextParagraph
+}
+
+type ppt4CharacterStyle struct {
+	count uint32
+	size  float64
+}
+
+type ppt4ParagraphStyle struct {
+	count       uint32
+	alignment   uint16
+	lineSpacing int16
+	after       int16
 }
 
 func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64) ([]ppt4TextBlock, bool, error) {
@@ -221,6 +236,8 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 		if next > len(zone) {
 			return nil, false, nil
 		}
+		var characterStyles []ppt4CharacterStyle
+		var paragraphStyles []ppt4ParagraphStyle
 		for list := 0; list < 2; list++ {
 			if next+12 > len(zone) {
 				return nil, false, nil
@@ -243,6 +260,22 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 			if extent > uint64(len(zone)-next-12) {
 				return nil, false, nil
 			}
+			for index := uint64(0); index < count; index++ {
+				record := zone[next+12+int(index*stride) : next+12+int((index+1)*stride)]
+				if list == 0 {
+					fontSize := binary.LittleEndian.Uint16(record[6:8])
+					style := ppt4CharacterStyle{count: binary.LittleEndian.Uint32(record), size: float64(fontSize)}
+					if fontSize > 4000 {
+						style.size = 0
+					}
+					characterStyles = append(characterStyles, style)
+					continue
+				}
+				paragraphStyles = append(paragraphStyles, ppt4ParagraphStyle{
+					count: binary.LittleEndian.Uint32(record), alignment: binary.LittleEndian.Uint16(record[18:20]),
+					lineSpacing: int16(binary.LittleEndian.Uint16(record[20:22])), after: int16(binary.LittleEndian.Uint16(record[22:24])),
+				})
+			}
 			next += 12 + int(extent)
 		}
 		decoded, err := charmap.Windows1252.NewDecoder().Bytes(zone[offset+preambleSize : textEnd])
@@ -258,9 +291,10 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 		if boxWidth <= 0 || boxHeight <= 0 || boxWidth > 3000 || boxHeight > 3000 {
 			return nil, false, nil
 		}
+		paragraphs := ppt4TextParagraphs(zone[offset+preambleSize:textEnd], text, characterStyles, paragraphStyles)
 		blocks = append(blocks, ppt4TextBlock{
-			Text:   text,
-			Bounds: ppt4TextBox{left: originX + math.Min(left, right), top: originY + math.Min(top, bottom), width: boxWidth, height: boxHeight},
+			Text: text, Bounds: ppt4TextBox{left: originX + math.Min(left, right), top: originY + math.Min(top, bottom), width: boxWidth, height: boxHeight},
+			Paragraphs: paragraphs,
 		})
 		if len(blocks) > maxBlocks {
 			return nil, false, fmt.Errorf("%w: PowerPoint 4.0 text block budget exceeded", ErrUnsupportedLayout)
@@ -280,16 +314,98 @@ type ppt4TextBox struct {
 	left, top, width, height float64
 }
 
-func ppt4TextElement(text string, bounds ppt4TextBox) Element {
+func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle, styles []ppt4ParagraphStyle) []TextParagraph {
+	var characterCount uint64
+	for _, character := range characters {
+		characterCount += uint64(character.count)
+	}
+	if characterCount != uint64(len(raw)) {
+		characters = nil
+	}
+	if len(styles) > 0 {
+		var total uint64
+		for _, style := range styles {
+			total += uint64(style.count)
+		}
+		if total == uint64(len(raw)) {
+			paragraphs := make([]TextParagraph, 0, len(styles))
+			charStart := uint64(0)
+			for _, style := range styles {
+				charEnd := charStart + uint64(style.count)
+				if charEnd > uint64(len(raw)) {
+					return nil
+				}
+				paragraphRaw := bytes.TrimRight(raw[charStart:charEnd], "\r\n\v")
+				decoded, err := charmap.Windows1252.NewDecoder().Bytes(paragraphRaw)
+				if err != nil {
+					return nil
+				}
+				paragraphText := string(decoded)
+				paragraph := TextParagraph{Text: paragraphText, FontSize: 18}
+				if style.alignment <= AlignJustify {
+					paragraph.Alignment = style.alignment
+				}
+				paragraph.LineSpacing, paragraph.After = style.lineSpacing, style.after
+				charCursor := charStart
+				runCursor := 0
+				for _, character := range characters {
+					runEnd := charCursor + uint64(character.count)
+					if charCursor < charEnd && runEnd > charStart {
+						start := max(charCursor, charStart) - charStart
+						end := min(runEnd, charEnd) - charStart
+						end = min(end, uint64(len(paragraphRaw)))
+						if end > start {
+							utf8End, decodeErr := charmap.Windows1252.NewDecoder().Bytes(paragraphRaw[:end])
+							if decodeErr != nil {
+								return nil
+							}
+							paragraph.Runs = append(paragraph.Runs, TextRun{End: len(utf8End), Size: character.size})
+							if runCursor == 0 && character.size > 0 {
+								paragraph.FontSize = character.size
+							}
+							runCursor++
+						}
+					}
+					charCursor = runEnd
+				}
+				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) {
+					paragraph.Runs = nil
+				}
+				paragraphs = append(paragraphs, paragraph)
+				charStart = charEnd
+			}
+			joined := strings.Join(func() []string {
+				lines := make([]string, len(paragraphs))
+				for i := range paragraphs {
+					lines[i] = paragraphs[i].Text
+				}
+				return lines
+			}(), "\n")
+			if strings.TrimSpace(joined) == text {
+				return paragraphs
+			}
+		}
+	}
 	paragraphs := make([]TextParagraph, 0, strings.Count(text, "\n")+1)
+	fontSize := float64(18)
+	if len(characters) == 1 && characters[0].count == uint32(len(raw)) && characters[0].size > 0 {
+		fontSize = characters[0].size
+	}
 	for _, paragraph := range strings.Split(text, "\n") {
-		paragraphs = append(paragraphs, TextParagraph{Text: paragraph, FontSize: 18})
+		paragraphs = append(paragraphs, TextParagraph{Text: paragraph, FontSize: fontSize})
+	}
+	return paragraphs
+}
+
+func ppt4TextElement(block ppt4TextBlock) Element {
+	paragraphs := block.Paragraphs
+	if len(paragraphs) == 0 {
+		paragraphs = ppt4TextParagraphs(nil, block.Text, nil, nil)
 	}
 	return Element{
-		Text:    text,
-		TextBox: &TextBox{AllowOverflow: true, Paragraphs: paragraphs},
-		Kind:    shapeTextBox, Width: bounds.width, Height: bounds.height,
-		Transform: slidegeom.Translate(bounds.left, bounds.top),
+		Text: block.Text, TextBox: &TextBox{AllowOverflow: true, Paragraphs: paragraphs},
+		Kind: shapeTextBox, Width: block.Bounds.width, Height: block.Bounds.height,
+		Transform: slidegeom.Translate(block.Bounds.left, block.Bounds.top),
 	}
 }
 

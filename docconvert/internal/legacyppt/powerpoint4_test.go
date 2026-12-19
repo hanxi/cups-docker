@@ -155,9 +155,20 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 		{Text: "", Bounds: ppt4TextBox{left: 245, top: 327, width: 320, height: 80}},
 	}
 	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("block %d = %+v, want %+v", i, got[i], want[i])
+		if got[i].Text != want[i].Text || got[i].Bounds != want[i].Bounds {
+			t.Errorf("block %d = %+v, want text and bounds %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
+	paragraphs := ppt4TextParagraphs(
+		[]byte("whole text"), "whole text",
+		[]ppt4CharacterStyle{{count: 5, size: 28}},
+		[]ppt4ParagraphStyle{{count: 10}},
+	)
+	if len(paragraphs) != 1 || paragraphs[0].Text != "whole text" || len(paragraphs[0].Runs) != 0 || paragraphs[0].FontSize != 18 {
+		t.Fatalf("incomplete character-style coverage changed the text: %+v", paragraphs)
 	}
 }
 
@@ -183,5 +194,16 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	}
 	if !positionedText {
 		t.Fatal("the PP40 corpus did not exercise recorded text-block geometry")
+	}
+	paragraphStyles := false
+	for _, element := range slides[0].Elements {
+		if len(element.TextBox.Paragraphs) == 2 && element.TextBox.Paragraphs[0].FontSize == 28 &&
+			element.TextBox.Paragraphs[0].Alignment == AlignRight && element.TextBox.Paragraphs[0].LineSpacing == 100 &&
+			element.TextBox.Paragraphs[0].After == 20 {
+			paragraphStyles = true
+		}
+	}
+	if !paragraphStyles {
+		t.Fatal("the PP40 corpus did not exercise recorded character and paragraph styles")
 	}
 }

@@ -267,28 +267,34 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 		return ErrInvalidOfficeDocument
 	}
 	centerHorizontally := margins.Horizontally != nil && *margins.Horizontally
-	panes, scale, err := l.sheetPanes(book, name, metadata, area, titleCols, centerHorizontally, budget)
-	if err != nil || len(panes) == 0 {
-		return err
-	}
-	sheet := sheetPagination{l: l, book: book, name: name, label: label, filename: filename, metadata: metadata, rows: rows, panes: panes, scale: scale, drawings: drawings}
-	sheet.clipDrawingColumns = metadata.printScale > 0 && titleCols.first == 0
+	sheet := sheetPagination{l: l, book: book, name: name, label: label, filename: filename, metadata: metadata, rows: rows, drawings: drawings}
 	sheet.centerVertically = margins.Vertically != nil && *margins.Vertically
 	sheet.furniture, err = book.GetHeaderFooter(name)
 	if err != nil {
 		return err
 	}
 	sheet.headerOffset, sheet.footerOffset = *margins.Header*72, *margins.Footer*72
-	if err := sheet.reserveFurniture(); err != nil {
-		return err
-	}
 	sheet.firstPageNumber = 1
 	if print.FirstPageNumber != nil && *print.FirstPageNumber > 0 {
 		sheet.firstPageNumber = int(*print.FirstPageNumber)
 	}
-	sheet.size = 10 * scale
-	sheet.lineHeight = sheet.size * 1.35
-	pages, err := sheet.plan(area, titleRows, budget)
+	props, err := book.GetSheetProps(name)
+	if err != nil {
+		return err
+	}
+	var pages []sheetPage
+	if props.FitToPage != nil && *props.FitToPage {
+		fit := sheetFitPages{width: 1, height: 1}
+		if print.FitToWidth != nil {
+			fit.width = *print.FitToWidth
+		}
+		if print.FitToHeight != nil {
+			fit.height = *print.FitToHeight
+		}
+		pages, err = sheet.fitPages(area, titleRows, titleCols, centerHorizontally, fit, budget)
+	} else {
+		pages, err = sheet.preparePages(area, titleRows, titleCols, centerHorizontally, 0, budget)
+	}
 	if err != nil {
 		return err
 	}

@@ -34,6 +34,7 @@ func (s *sink) readSheetGeometry(offset int) error {
 	var printNotes bool
 	var fitToPage bool
 	var printScale int
+	fitWidth, fitHeight := 1, 1
 	var columns ColumnWidths
 	var furniture excelize.HeaderFooterOptions
 	hasFurniture := false
@@ -65,7 +66,17 @@ func (s *sink) readSheetGeometry(offset int) error {
 			if columns.Default != nil || len(columns.Explicit) != 0 {
 				s.columnWidths[s.sheet] = columns
 			}
-			if !fitToPage && printScale >= 10 && printScale <= 400 {
+			if fitToPage {
+				if fitWidth > 32767 || fitHeight > 32767 {
+					return errors.New("invalid worksheet fit-to-page limits")
+				}
+				if err := s.book.SetSheetProps(s.sheet, &excelize.SheetPropsOptions{FitToPage: &fitToPage}); err != nil {
+					return err
+				}
+				if err := s.book.SetPageLayout(s.sheet, &excelize.PageLayoutOptions{FitToWidth: &fitWidth, FitToHeight: &fitHeight}); err != nil {
+					return err
+				}
+			} else if printScale >= 10 && printScale <= 400 {
 				s.printScales[s.sheet] = printScale
 			}
 			if err := s.attachDrawings(drawings, objects, printNotes); err != nil {
@@ -174,6 +185,7 @@ func (s *sink) readSheetGeometry(offset int) error {
 				return errors.New("invalid page setup")
 			}
 			options := le.Uint16(r.data[10:])
+			fitWidth, fitHeight = int(le.Uint16(r.data[6:])), int(le.Uint16(r.data[8:]))
 			printNotes = options&0x0020 != 0
 			order := "downThenOver"
 			if options&1 != 0 {

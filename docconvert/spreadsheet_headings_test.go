@@ -10,7 +10,7 @@ import (
 )
 
 func TestLegacyXLSPrintsHeadingsOnEveryVerticalAndHorizontalPage(t *testing.T) {
-	input := biffPrintTitlesFixture("overThenDown", false, true)
+	input := biffPrintTitlesFixture("overThenDown", false, true, false)
 	var output bytes.Buffer
 	ctx := t.Context()
 	if _, err := NewOfficeConverter(goregular.TTF, "").Convert(ctx, bytes.NewReader(input), int64(len(input)), &output, "xls"); err != nil {

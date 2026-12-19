@@ -195,6 +195,7 @@ type sheetPagination struct {
 	firstPageNumber            int
 	centerVertically           bool
 	clipDrawingColumns         bool
+	fixedRowGeometry           bool
 }
 
 type sheetRegion struct {
@@ -305,7 +306,7 @@ func (sheet *sheetPagination) measure(row, blockEnd int, regions []sheetRegion) 
 			return block, err
 		}
 		heights[y-row+1] = height * sheet.scale
-		if sheet.metadata.printScale == 0 {
+		if !sheet.fixedRowGeometry {
 			heights[y-row+1] = max(sheet.lineHeight+4*sheet.scale, heights[y-row+1])
 		}
 	}
@@ -384,7 +385,7 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				placement.alignment = biff.AlignRight
 			}
 			if len(placement.richLines) == 0 {
-				if (known || sheet.metadata.printScale > 0) && !format.Wrap {
+				if (known || sheet.fixedRowGeometry) && !format.Wrap {
 					if value != "" {
 						placement.lines = strings.Split(sheet.l.printableOfficeText(value), "\n")
 					}
@@ -397,11 +398,11 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				}
 				textHeight = float64(len(placement.lines)) * sheet.lineHeight
 			}
-			if sheet.metadata.printScale == 0 {
+			if !sheet.fixedRowGeometry {
 				delta := max(0, textHeight+4*sheet.scale-heights[displayRow-row+1])
 				heights[displayRow-row+1] += delta
 			}
-			if len(placement.lines)+len(placement.richLines) > 0 && (sheet.metadata.printScale > 0 || sheet.metadata.xlsx && !format.Wrap) {
+			if len(placement.lines)+len(placement.richLines) > 0 && (sheet.fixedRowGeometry || sheet.metadata.xlsx && !format.Wrap) {
 				placement.clipRight = cell.right
 				if !format.Wrap && !format.Numeric &&
 					(placement.alignment == biff.AlignGeneral || placement.alignment == biff.AlignLeft) &&

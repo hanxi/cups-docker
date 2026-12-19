@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"github.com/hanxi/cups-web/docconvert/internal/officeart"
 	"github.com/signintech/gopdf"
 	_ "golang.org/x/image/bmp"
@@ -44,6 +45,7 @@ type layout struct {
 	fontSize                 float64
 	fontFamily               string
 	wordFonts                map[string]bool
+	glyphFallbacks           map[rune]cachedGlyphFallback
 	widths                   map[rune]float64
 	warnings                 map[OfficeWarning]bool
 	beforePage               func() error
@@ -54,6 +56,11 @@ type layout struct {
 	vectorTemplates          map[[32]byte]vectorTemplate
 	vectorBytes              int
 	pptPictures              *pptPictureCache
+}
+
+type cachedGlyphFallback struct {
+	font      legacydoc.FontFace
+	supported bool
 }
 
 func (c *OfficeConverter) newLayout(ctx context.Context, warnings map[OfficeWarning]bool) (*layout, error) {
@@ -182,8 +189,10 @@ func (l *layout) printableOfficeTextWithTabs(text string, keepTabs bool) string 
 		}
 		ok, _ := l.pdf.IsCurrFontContainGlyph(r)
 		if !ok {
-			missing = true
-			return '□'
+			if _, supported := l.officeGlyphFallback(r); !supported {
+				missing = true
+				return '□'
+			}
 		}
 		return r
 	}, text)
@@ -191,6 +200,45 @@ func (l *layout) printableOfficeTextWithTabs(text string, keepTabs bool) string 
 		l.warnings[OfficeMissingGlyphs] = true
 	}
 	return text
+}
+
+// officeGlyphFallback reports a bundled font that can draw a rune missing
+// from the document's primary font. Keep the PDF text searchable instead of
+// replacing a supported symbol with a square.
+func (l *layout) officeGlyphFallback(r rune) (legacydoc.FontFace, bool) {
+	if unicode.IsControl(r) {
+		return legacydoc.DefaultFont, false
+	}
+	if fallback, ok := l.glyphFallbacks[r]; ok {
+		return fallback.font, fallback.supported
+	}
+	previousFamily, previousSize := l.fontFamily, l.fontSize
+	if previousFamily == "" {
+		if err := l.setFont(max(1, previousSize)); err != nil {
+			return legacydoc.DefaultFont, false
+		}
+		previousFamily, previousSize = l.fontFamily, l.fontSize
+	}
+	for _, face := range []legacydoc.FontFace{legacydoc.DejaVuSans, legacydoc.NotoSansGothic} {
+		if err := l.setWordFont(face, max(1, previousSize)); err != nil {
+			continue
+		}
+		ok, _ := l.pdf.IsCurrFontContainGlyph(r)
+		if ok {
+			_ = l.setTextFont(previousFamily, previousSize)
+			if l.glyphFallbacks == nil {
+				l.glyphFallbacks = make(map[rune]cachedGlyphFallback)
+			}
+			l.glyphFallbacks[r] = cachedGlyphFallback{font: face, supported: true}
+			return face, true
+		}
+	}
+	_ = l.setTextFont(previousFamily, previousSize)
+	if l.glyphFallbacks == nil {
+		l.glyphFallbacks = make(map[rune]cachedGlyphFallback)
+	}
+	l.glyphFallbacks[r] = cachedGlyphFallback{}
+	return legacydoc.DefaultFont, false
 }
 
 type officeLine struct{ start, end int }

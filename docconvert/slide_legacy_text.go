@@ -6,12 +6,14 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 )
 
 type legacySlideTextLine struct {
 	text               string
+	font               legacydoc.FontFace
 	x, y, size, height float64
 	useBaseline        bool
 	color              legacyppt.TextColor
@@ -81,7 +83,13 @@ func (l *layout) drawLegacyTextLines(lines []legacySlideTextLine, color uint32, 
 			rgb = line.color.RGB
 		}
 		l.pdf.SetTextColor(uint8(rgb), uint8(rgb>>8), uint8(rgb>>16))
-		if err := l.setFont(line.size); err != nil {
+		var err error
+		if line.font == legacydoc.DefaultFont {
+			err = l.setFont(line.size)
+		} else {
+			err = l.setWordFont(line.font, line.size)
+		}
+		if err != nil {
 			return err
 		}
 		if line.useBaseline {
@@ -363,12 +371,39 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 			return nil, 0, 0, err
 		}
 		fragment := body[start:end]
-		advance, err := l.pdf.MeasureTextWidth(fragment)
-		if err != nil {
-			return nil, 0, 0, err
+		var segments []legacySlideTextLine
+		for _, r := range fragment {
+			if err := l.setFont(size); err != nil {
+				return nil, 0, 0, err
+			}
+			face := legacydoc.DefaultFont
+			if exists, _ := l.pdf.IsCurrFontContainGlyph(r); !exists {
+				if fallback, supported := l.officeGlyphFallback(r); supported {
+					face = fallback
+				}
+			}
+			if len(segments) != 0 && segments[len(segments)-1].font == face {
+				segments[len(segments)-1].text += string(r)
+			} else {
+				segments = append(segments, legacySlideTextLine{text: string(r), font: face})
+			}
 		}
-		parts = append(parts, legacySlideTextLine{text: fragment, x: width, size: size, color: run.Color})
-		width += advance
+		for _, segment := range segments {
+			if segment.font == legacydoc.DefaultFont {
+				if err := l.setFont(size); err != nil {
+					return nil, 0, 0, err
+				}
+			} else if err := l.setWordFont(segment.font, size); err != nil {
+				return nil, 0, 0, err
+			}
+			advance, err := l.pdf.MeasureTextWidth(segment.text)
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			segment.x, segment.size, segment.color = width, size, run.Color
+			parts = append(parts, segment)
+			width += advance
+		}
 		largest = max(largest, size)
 		start = end
 	}

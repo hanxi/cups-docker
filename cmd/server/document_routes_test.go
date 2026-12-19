@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,13 +10,89 @@ import (
 	"strings"
 	"testing"
 
+	"cups-web/internal/auth"
 	"cups-web/internal/store"
+	goipp "github.com/OpenPrinting/goipp"
 )
 
 func requireNativeDocumentPreparation(t *testing.T) {
 	t.Helper()
 	if webLite {
 		t.Skip("requires server document preparation")
+	}
+}
+
+func TestWebLiteSubmitsOnlyPreparedPDF(t *testing.T) {
+	if !webLite {
+		t.Skip("requires Web Lite")
+	}
+	t.Setenv("CUPS_SOCKET_PATH", "")
+	s, user := scheduledTestStore(t)
+	previousStore, previousDir := appStore, uploadDir
+	appStore, uploadDir = s, t.TempDir()
+	t.Cleanup(func() { appStore, uploadDir = previousStore, previousDir })
+	session := auth.Session{UserID: user.ID, Username: user.Username, Role: user.Role}
+	pdfData := twoPagePDF(t)
+	submissions := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request goipp.Message
+		if err := request.Decode(r.Body); err != nil {
+			t.Error(err)
+			return
+		}
+		if request.Code == goipp.Code(goipp.OpPrintJob) {
+			var scaling string
+			for _, attr := range request.Job {
+				if attr.Name == "print-scaling" {
+					scaling = attr.Values[0].V.String()
+				}
+			}
+			if data, err := io.ReadAll(r.Body); err != nil || !bytes.Equal(data, pdfData) {
+				t.Errorf("print submission should contain the exact uploaded PDF, read error %v", err)
+			}
+			submissions <- scaling
+		}
+		response := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, request.RequestID)
+		response.Job.Add(goipp.MakeAttribute("job-id", goipp.TagInteger, goipp.Integer(17)))
+		data, err := response.EncodeBytes()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name, filename, scaling string
+		data                    []byte
+		status                  int
+	}{
+		{name: "prepared PDF", filename: "prepared.pdf", scaling: "100", data: pdfData, status: http.StatusOK},
+		{name: "custom scaling", filename: "prepared.pdf", scaling: "65", data: pdfData, status: http.StatusUnprocessableEntity},
+		{name: "original DOC", filename: "source.doc", data: []byte("original DOC"), status: http.StatusUnsupportedMediaType},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := photoUploadRequest(t, "/api/print", "file", tc.data, 1, map[string]string{
+				"printer": server.URL + "/printers/test", "print_scaling": tc.scaling, "allow_font_fallback": "true",
+			})
+			if err := req.ParseMultipartForm(1 << 20); err != nil {
+				t.Fatal(err)
+			}
+			req.MultipartForm.File["file"][0].Filename = tc.filename
+			req = req.WithContext(auth.WithSession(req.Context(), session))
+			res := httptest.NewRecorder()
+			printHandler(res, req)
+			if res.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", res.Code, tc.status, res.Body)
+			}
+		})
+	}
+	if len(submissions) != 1 {
+		t.Fatalf("submitted %d jobs, expected only the prepared PDF", len(submissions))
+	}
+	if scaling := <-submissions; scaling != "none" {
+		t.Fatalf("the IPP print-scaling keyword = %q, want none", scaling)
 	}
 }
 

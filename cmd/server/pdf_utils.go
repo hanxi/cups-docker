@@ -232,21 +232,21 @@ func paperSizeToGofpdf(size string) (string, gofpdf.SizeType) {
 	if w, h, ok := ipp.ParsePaperDimensions(size); ok {
 		return "", gofpdf.SizeType{Wd: w, Ht: h}
 	}
+	// Match gofpdf's standard page boxes, expressed in millimeters.
+	const pointInMM = 25.4 / 72
 	switch size {
 	case "A5":
-		return "A5", gofpdf.SizeType{}
-	case "A4":
-		return "A4", gofpdf.SizeType{}
+		return "A5", gofpdf.SizeType{Wd: 420.94 * pointInMM, Ht: 595.28 * pointInMM}
 	case "A3":
-		return "A3", gofpdf.SizeType{}
+		return "A3", gofpdf.SizeType{Wd: 841.89 * pointInMM, Ht: 1190.55 * pointInMM}
 	case "A2":
-		return "A2", gofpdf.SizeType{}
+		return "A2", gofpdf.SizeType{Wd: 1190.55 * pointInMM, Ht: 1683.78 * pointInMM}
 	case "A1":
-		return "A1", gofpdf.SizeType{}
+		return "A1", gofpdf.SizeType{Wd: 1683.78 * pointInMM, Ht: 2383.94 * pointInMM}
 	case "Letter":
-		return "Letter", gofpdf.SizeType{}
+		return "Letter", gofpdf.SizeType{Wd: 612 * pointInMM, Ht: 792 * pointInMM}
 	case "Legal":
-		return "Legal", gofpdf.SizeType{}
+		return "Legal", gofpdf.SizeType{Wd: 612 * pointInMM, Ht: 1008 * pointInMM}
 	case "5inch":
 		// 89×127 mm
 		return "", gofpdf.SizeType{Wd: 89, Ht: 127}
@@ -264,7 +264,7 @@ func paperSizeToGofpdf(size string) (string, gofpdf.SizeType) {
 		return "", gofpdf.SizeType{Wd: 203, Ht: 254}
 	default:
 		// 默认使用 A4
-		return "A4", gofpdf.SizeType{}
+		return "A4", gofpdf.SizeType{Wd: 595.28 * pointInMM, Ht: 841.89 * pointInMM}
 	}
 }
 

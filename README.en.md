@@ -8,7 +8,7 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
-[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
 [![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
@@ -66,21 +66,20 @@ The print screen, reprint dialog, and scheduled jobs load driver options from th
 
 ### Scanning ([Issue #111](https://github.com/hanxi/cups-web/issues/111))
 
-The all-in-one (AIO) image includes `scanimage` and `libsane-hpaio`. All signed-in users can open **Scan**.
+Scanning requires a local installation with `scanimage` and the appropriate SANE backend. The standalone fnOS Web FPK does not expose **Scan**.
 
 - **Single-page flatbed scanning** supports one capture per job. ADF batch scanning and duplex scanning are pending.
-- **Output formats** include lossless PNG, smaller JPEG, and PDF. The PDF pipeline scans to PNG first and uses Ghostscript to handle SANE backends that differ in `--format=pdf` support.
+- **Output formats** include lossless PNG, smaller JPEG, and PDF. The Go PDF writer embeds the captured PNG losslessly.
 - **Options** include Color, Gray, or Lineart mode, a resolution of 75–600 dpi, and Flatbed or ADF sources where the device reports support.
-- **Background jobs and live logs**. Submission immediately returns a `jobId`. The page polls every 1.5 seconds and displays output from `scanimage` and `gs`. The hard timeout is five minutes.
-- **Persistent history**. Scan files go to `SCAN_DIR`, mapped to `./.scans:/scans` in `docker-compose.yml`. Metadata goes to `scan_records`. Each regular user sees their own records. Administrators see all records.
+- **Background jobs and live logs**. Submission immediately returns a `jobId`. The page polls every 1.5 seconds and displays output from `scanimage`. The hard timeout is five minutes.
+- **Persistent history**. Scan files go to `SCAN_DIR`. Metadata goes to `scan_records`. Each regular user sees their own records. Administrators see all records.
 - **Availability check**. `scanimage -L` may report multiple backends such as `hpaio:`, `hpljm1005:`, and `escl:` for one device. Some HP multifunction printers, including the M1005, return SANE's input/output error when opened through `hpaio:`. The UI checks each newly selected device once through `/api/scan/devices/probe`. If it cannot open the device, try `hpljm1005:` or `escl:`.
 - **Discovery cache**. `scanimage -L` can take around 17 seconds as the SANE backends run in sequence. `SCAN_DEVICES_CACHE_TTL` defaults to `60s`. Use a longer value such as `24h` for fixed hardware. After connecting a different scanner, click **Refresh** to re-enumerate with `?force=1`.
 
-The HP LaserJet Professional M1136 MFP and some other models require the HP HPLIP plug-in to scan over HPAIO. In the AIO container, sign in as an administrator and choose **Driver Management → HP HPLIP plug-in → Install**. Read the HP license, then choose **Accept and install**. The first installation downloads and verifies the plug-in that matches the container's HPLIP version. Keep the `./.drivers` Compose mount so a recreated container with the same version and architecture can restore the plug-in offline. If an image upgrade changes the HPLIP version, install the matching plug-in from Driver Management. [Issue #136](https://github.com/hanxi/cups-web/issues/136)
+The HP LaserJet Professional M1136 MFP and some other models require the HP HPLIP plug-in to scan over HPAIO. On a deployment that provides local driver management, sign in as an administrator and choose **Driver Management → HP HPLIP plug-in → Install**. Read the HP license, then choose **Accept and install**. The first installation downloads and verifies the plug-in that matches the container's HPLIP version. If an upgrade changes the HPLIP version, install the matching plug-in from Driver Management. [Issue #136](https://github.com/hanxi/cups-web/issues/136)
 
 > The container uses SANE's `scanimage`. HPLIP's `hp-scan` returned SANE I/O error code 9 even after starting D-Bus with `dbus-daemon --system --fork`. The `scanimage` path was verified on the same host and hardware, including an HP LaserJet M1005 MFP.
 >
-> During the original rollout, scan discovery was available in `hanxi/cups-web:dev` and from source via `make all` before the `master` and release image tags were refreshed.
 
 ### Native Chinese Printing and Font Management
 
@@ -92,7 +91,7 @@ Missing fonts can change the line breaks and layout of Chinese government docume
 
 ### Printer Drivers
 
-The AIO image includes Debian's `printer-driver-all` and other common packages. You can install model-specific drivers on demand through the web UI or command line.
+The CUPS image includes Debian's `printer-driver-all` and other common packages. You can install model-specific drivers on demand through the web UI or command line.
 
 **Bundled drivers**
 
@@ -166,16 +165,16 @@ CLI driver operations run synchronously:
 
 ```bash
 # List available drivers
-docker exec cups driver-list
+docker compose exec cups driver-list
 
 # Install a driver
-docker exec cups driver-install canon-ufr2
+docker compose exec cups driver-install canon-ufr2
 
 # List installed drivers
-docker exec cups driver-list --installed
+docker compose exec cups driver-list --installed
 
 # Uninstall a driver
-docker exec cups driver-remove canon-ufr2
+docker compose exec cups driver-remove canon-ufr2
 ```
 
 ### Users and Permissions
@@ -223,18 +222,16 @@ Automation scripts can upload a file to `POST /api/print` with `preset_name` to 
 
 ## 🚀 Quick Start
 
+| Installation | When to use it |
+| --- | --- |
+| [Docker Compose with CUPS and Web](#docker-deployment) | Deploy both services on a Linux host. The default file includes USB and AirPrint settings. Use the Web Lite override for browser-only document preparation. |
+| [Web or Web Lite with an existing CUPS server](#web-only-image-external-cups) | Deploy the web app and connect to an existing CUPS server via TCP or a Unix socket. |
+| [Standalone binary](#standalone-binary) | Run the full Web app directly on a host with access to CUPS. |
+| [Native fnOS FPK](#native-fnos-installation) | Install the Web FPK in App Center. Connect to an existing CUPS server or install the separate CUPS FPK. |
+
 ### Native fnOS installation
 
 Install the Web FPK manually in fnOS App Center and connect it to an existing CUPS server. To run CUPS on fnOS, also install the CUPS FPK for bundled drivers, USB printing, and optional AirPrint. Both packages are available for amd64 and arm64. See the [fnOS installation guide](docs/en/fnos.md).
-
-Choose a deployment:
-
-- [Native fnOS installation](docs/en/fnos.md) installs an FPK through App Center.
-- [Docker Deployment](#docker-deployment) runs CUPS and the web app together.
-- [Web-Only Image](#web-only-image-external-cups) connects to an existing CUPS server or a separate CUPS image.
-- [Standalone CUPS Image](#standalone-cups-image) runs independently or alongside the Web image.
-- [Web Lite Preview](#web-lite-preview) converts OFD in the browser and submits PDF.
-- [Standalone Binary](#standalone-binary) runs the web app on a host with CUPS already configured.
 
 ### Install with AI
 
@@ -253,51 +250,17 @@ Using the official CUPS Web quick start (https://github.com/hanxi/cups-web/blob/
 - Docker and Docker Compose
 - A USB printer if you are connecting a printer directly
 
-### 1. Create `docker-compose.yml`
-
-```yaml
-services:
-  cups:
-    image: hanxi/cups-web:latest
-    container_name: cups
-    user: root
-    hostname: CUPS
-    # Host networking allows LAN multicast for mDNS/DNS-SD discovery and
-    # AirPrint advertisements (issue #107).
-    network_mode: host
-    security_opt:
-      - apparmor:unconfined
-    environment:
-      - CUPSADMIN=${CUPSADMIN:-print}
-      - CUPSPASSWORD=${CUPSPASSWORD:-print}
-      - TZ=${TZ:-Asia/Shanghai}
-      # With host networking, the web app listens directly on host port 1180.
-      - LISTEN_ADDR=${LISTEN_ADDR:-:1180}
-      # Scans go to the ./.scans:/scans volume below.
-      - SCAN_DIR=${SCAN_DIR:-/scans}
-    volumes:
-      - ./.etc:/etc/cups
-      - ./.data:/data
-      - ./.uploads:/uploads
-      - ./.drivers:/opt/cups-drivers/data
-      - ./.scans:/scans
-      - /dev/bus/usb:/dev/bus/usb
-      - /run/udev:/run/udev:ro
-    device_cgroup_rules:
-      - 'c 189:* rmw'
-    # libusb may need full sysfs access to enumerate USB printers on ARM and
-    # embedded platforms (issue #110). Omit this on x86 if it is unnecessary.
-    privileged: true
-    restart: unless-stopped
-```
-
-You can also download the repository's Compose file:
+### 1. Use the repository Compose file
 
 ```bash
 wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 ```
 
-> `latest` is the latest tagged release. `dev` is built on pushes to `master`. To try it, change `image: hanxi/cups-web:latest` to `image: hanxi/cups-web:dev`.
+Compose runs two services. CUPS uses host networking for AirPrint and LAN discovery. Web connects over a shared Unix socket and publishes port `1180` by default. Set `WEB_PORT` to use a different host port. Use `CUPS_IMAGE` and `WEB_IMAGE` to select image tags.
+
+#### Migrating from the combined Docker image
+
+Stop the old Compose deployment before replacing its Compose file. Back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads`, then run the new file from the same directory to keep the queues, drivers, users, and print history. Retain `./.scans` separately if it contains scans. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
 
 ### 2. Set Environment Variables (Optional)
 
@@ -317,24 +280,15 @@ docker compose up -d
 
 ### 4. Install a Printer Driver (If Needed)
 
-Most printers work with the bundled drivers. Install a model-specific driver when needed.
-
-1. Open <http://localhost:1180> and sign in with `admin/admin`.
-2. Open **Drivers** as an administrator.
-3. Click **Scan printers** to detect connected printers.
-4. Select **Install and add** for the detected printer.
-
-> The installation job runs in the background and streams its log. A source build can take several minutes or longer. Keep the page open while it runs. The service accepts one driver job at a time. [Driver management in the web UI](#driver-management-in-the-web-ui)
-
-You can also install the driver from the command line:
+The CUPS image includes common drivers. For a model-specific driver, run its installer in the CUPS service.
 
 ```bash
-docker exec cups driver-install canon-ufr2
+docker compose exec cups driver-install canon-ufr2
 ```
 
 ### 5. Configure the Printer
 
-If the detection tool did not add the printer, open <http://localhost:631>, sign in with the CUPS administrator account, and add it manually.
+To add a printer, open <http://localhost:631>, sign in with the CUPS administrator account, and add it manually.
 
 For a printer connected to a Windows computer, add its SMB share in CUPS. The guide covers a dedicated account, driver setup, and publishing only the web port. [Add a Windows shared printer](docs/en/windows-shared-printer.md)
 
@@ -357,27 +311,26 @@ docker compose -f docker-compose.split.yml up -d
 docker compose -f docker-compose.split.yml exec cups lpstat -p
 ```
 
-The bridge example is suitable for printers configured by address. The AIO host-network and device-mount setup supports LAN AirPrint discovery and USB hotplug.
+The bridge example is suitable for printers configured by address. The default `docker-compose.yml` supports LAN AirPrint discovery and USB hotplug.
 
 ## Web Lite Preview
 
 Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The preview prints PDFs, converts OFD, DOCX, XLSX, and PPTX, and assembles invoice and ID card print sheets in the browser. WASM and the frontend are served as separate static files, keeping them and the embedded fonts outside the Go executable.
 
 ```bash
-docker compose -f docker-compose.split.yml -f docker-compose.web.lite.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.split.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Use the full edition for legacy Office files, image preparation, or scheduled printing.
+For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Use the full edition for legacy Office files, image preparation, or scheduled printing.
 
 ## Web-Only Image (External CUPS)
 
 Use the web-only image when you already run CUPS. It provides the web interface, multiple users, print records, and Office, OFD, and PDF conversion. It connects to CUPS over TCP via `CUPS_HOST` or over a Unix socket via `CUPS_SOCKET_PATH`.
 
-Web and AIO prepare Office, OFD, and PDF files in the browser by default. If server conversion is needed, the app asks before uploading the original. Preview and printing use the same generated PDF.
+Web prepares Office, OFD, and PDF files in the browser by default. If server conversion is needed, the app asks before uploading the original. Preview and printing use the same generated PDF.
 
 | Tags | Contents |
 | --- | --- |
-| `hanxi/cups-web:latest` / `dev` / `vX.Y.Z` | Combined CUPS and web app |
 | `hanxi/cups-web:latest-web` / `dev-web` / `vX.Y.Z-web` | Web app for an external CUPS server |
 
 Install drivers and share the printers in external CUPS first. Verify that the web container can reach its IPP service. External CUPS handles printer configuration, driver installation, and AirPrint. The web-only image omits local USB scanning and driver-management tools and runs without a USB mount or privileged mode.
@@ -455,7 +408,7 @@ make docker-build-web
 
 Use the binary when you already operate a CUPS server. Install and configure CUPS and your printer drivers separately.
 
-- **Driver installation**. The AIO image supplies `driver-install` and the persistence directory `/opt/cups-drivers`. Without those files, the **Drivers** page displays drivers as uninstalled and disables installation. Direct API calls to install them fail with `no such file or directory`. Use the host package manager, such as `apt install printer-driver-*`, or the CUPS administration UI.
+- **Driver installation**. The CUPS image supplies `driver-install` and the persistence directory `/opt/cups-drivers`. Without those files, the **Drivers** page displays drivers as uninstalled and disables installation. Direct API calls to install them fail with `no such file or directory`. Use the host package manager, such as `apt install printer-driver-*`, or the CUPS administration UI.
 - **Printer discovery** needs `lpinfo` from the `cups-client` package. The scan action reports `failed to detect printers` when it is missing.
 - **Office, OFD, and PDF normalization** require system installations of LibreOffice, Java, and Ghostscript as applicable.
 
@@ -531,11 +484,10 @@ Open <http://localhost:8080> and sign in with `admin/admin`.
 | `SCAN_DEVICES_CACHE_TTL` | Scanner discovery cache lifetime as a Go duration, such as `60s` or `24h`. `scanimage -L` can take around 17 seconds. A longer lifetime keeps page transitions fast, and **Refresh** sends `?force=1` to rediscover connected devices. Values of zero or less disable caching | `60s` |
 | `FONTS_DIR` | Custom font directory. The container uses `/data/fonts`, backed by `./.data/fonts` | `/data/fonts` in the container or `data/fonts` on the host |
 
-> `.env.example` lists `CUPSADMIN`, `CUPSPASSWORD`, and `TZ` for AIO and commented examples for `CUPS_HOST` and `CUPS_SOCKET_PATH` for web-only deployments. AIO can start with the built-in defaults. A web-only deployment needs the external CUPS address or socket.
+> `.env.example` lists `CUPSADMIN`, `CUPSPASSWORD`, and `TZ` for the standalone CUPS service and examples for `CUPS_HOST` and `CUPS_SOCKET_PATH` for web-only deployments. The CUPS service has defaults for these settings. A web-only deployment needs the external CUPS address or socket.
 >
 > `DB_PATH` and `UPLOAD_DIR` default to relative paths. The image's working directory is `/`, so they resolve to `/data/cups-web.db` and `/uploads/`, as configured in the volume mappings.
 >
-> AIO runs CUPS and the web app in one container, so `CUPS_HOST` defaults to `localhost`. For TCP in a web-only deployment, use the external host or `host:port`. The default CUPS port is `631`. See [Connect Through a Unix Socket](#connect-through-a-unix-socket) for the socket setup.
 >
 > `COOKIE_SECURE=auto` sets `Secure` for direct HTTPS (`r.TLS`) and when the reverse proxy sends `X-Forwarded-Proto: https`. Plain HTTP on the LAN continues to work. If the proxy reports HTTPS while the client uses HTTP, the browser can lose the session immediately after login. Set `COOKIE_SECURE=false` for that HTTP deployment.
 >
@@ -563,7 +515,7 @@ If your deployment used `0.0.0.0:1180` to accept IPv6 connections, switch to `:1
 ### Default Ports
 
 - CUPS uses `631` for IPP and administration. With host networking in Docker, CUPS listens on port `631` of the host. [Issue #107](https://github.com/hanxi/cups-web/issues/107)
-- The standalone web binary listens on `8080`. For AIO, `LISTEN_ADDR` in `docker-compose.yml` defaults to `:1180`, matching the earlier bridge deployment.
+- The standalone web binary listens on `8080`. Compose publishes Web on the host port set by `WEB_PORT`, which defaults to `1180`.
 
 ### Persistent Data
 
@@ -575,7 +527,6 @@ The default Compose mounts are listed below.
 | `./.data` | `/data` | SQLite database and custom fonts in `./.data/fonts` |
 | `./.uploads` | `/uploads` | Original files and converted PDFs |
 | `./.drivers` | `/opt/cups-drivers/data` | Manually installed driver snapshots. Removing this volume loses those drivers on rebuild |
-| `./.scans` | `/scans` | Scan files. `SCAN_DIR` chooses the directory. Metadata lives in `scan_records` in `.data/cups-web.db` |
 
 The following mounts support USB printer discovery and hot-plugging.
 
@@ -590,11 +541,11 @@ The following mounts support USB printer discovery and hot-plugging.
 
 | Option | Purpose |
 | --- | --- |
-| `network_mode: host` | Carries mDNS/DNS-SD multicast on UDP `5353` for LAN discovery and AirPrint. CUPS binds directly to host port `631`, and `LISTEN_ADDR` sets the web port. Host Avahi can compete for `5353` and cannot publish for CUPS in the container because the instances use separate D-Bus buses. Stop host Avahi if it conflicts. [Issue #107](https://github.com/hanxi/cups-web/issues/107) |
+| `network_mode: host` | Carries mDNS/DNS-SD multicast on UDP `5353` for LAN discovery and AirPrint. CUPS binds directly to host port `631`. Host Avahi can compete for `5353` and cannot publish for CUPS in the container because the instances use separate D-Bus buses. Stop host Avahi if it conflicts. [Issue #107](https://github.com/hanxi/cups-web/issues/107) |
 | `hostname: CUPS` | Avahi announces AirPrint and IPP Everywhere as `CUPS.local` |
-| `LISTEN_ADDR=:1180` | In host mode, binds the web app to port `1180`, preserving bookmarks and reverse proxy configurations |
+| `WEB_PORT=1180` | Host port for the Web app |
 | `user: root` | Lets the container run cupsd, `lpadmin`, and `dpkg` and modify driver directories such as `/usr/lib/cups` and `/usr/share/ppd` |
-| `security_opt: [apparmor:unconfined]` | Avoids AppArmor denials affecting printing and LibreOffice or OFD converter processes in environments such as Proxmox VE LXC. [Issue #91](https://github.com/hanxi/cups-web/issues/91) |
+| `security_opt: [apparmor:unconfined]` | Avoids AppArmor denials affecting the CUPS service in environments such as Proxmox VE LXC. [Issue #91](https://github.com/hanxi/cups-web/issues/91) |
 | `device_cgroup_rules: ['c 189:* rmw']` | Gives the container access to USB character devices (major 189). [Issue #81](https://github.com/hanxi/cups-web/issues/81) |
 | `privileged: true` | Enables full sysfs access for libusb on ARM or embedded platforms, such as Raspberry Pi or Amlogic devices with Armbian. On x86, the device cgroup rule usually suffices. [Issue #110](https://github.com/hanxi/cups-web/issues/110) |
 
@@ -723,7 +674,7 @@ The current `docker-compose.yml` supports hot-plugging by mounting `/dev/bus/usb
 AirPrint advertisements and CUPS discovery of `dnssd://xxx._ipp._tcp.local` use mDNS multicast on UDP `5353`. Docker bridge networking does not pass this LAN multicast between the host and container by default. The default Compose configuration uses `network_mode: host` so Avahi in the container can advertise and discover printers on the LAN. [Issue #107](https://github.com/hanxi/cups-web/issues/107)
 
 1. Use the current Compose setup with `network_mode: host`, without `ports:` or a `/run/dbus/system_bus_socket` mount. The old D-Bus bind mount could prevent the container's D-Bus or Avahi from starting on hosts without Avahi. [Issue #94](https://github.com/hanxi/cups-web/issues/94)
-2. Inspect startup warnings with `docker logs cups | grep -i 'dbus\|avahi'`.
+2. Inspect startup warnings with `docker compose logs cups | grep -i 'dbus\|avahi'`.
 3. If the host runs Avahi, check for a conflict on UDP `5353`. Its separate D-Bus bus prevents it from advertising for the instance in the container. In case of a conflict, stop host Avahi with `sudo systemctl disable --now avahi-daemon` and restart the container.
 4. Check your router or access point for multicast filtering. Retest using the same access point.
 
@@ -731,9 +682,9 @@ Check Avahi inside the container:
 
 ```bash
 # List LAN services such as _ipp._tcp or _pdl-datastream._tcp.
-docker exec cups avahi-browse -art
+docker compose exec cups avahi-browse -art
 # Resolve the .local name through libnss-mdns.
-docker exec cups getent hosts CUPS.local
+docker compose exec cups getent hosts CUPS.local
 ```
 
 ### Installed Drivers Disappear

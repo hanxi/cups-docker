@@ -8,7 +8,7 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
-[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
 [![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
@@ -66,21 +66,20 @@
 
 ### 扫描能力（[Issue #111](https://github.com/hanxi/cups-web/issues/111)）
 
-AIO 镜像内置 `scanimage` + `libsane-hpaio`，Web 界面「扫描」入口对所有登录用户开放：
+以下扫描功能需要本机部署并配置 `scanimage` 和对应的 SANE 后端。飞牛的独立 Web FPK 不提供「扫描」入口。
 
 - **单页平板扫描**：MVP 支持单张扫描；ADF / 双面暂未接入
-- **输出格式**：PNG（无损）/ JPEG（较小）/ PDF（先扫成 PNG，再用 Ghostscript 合成，规避不同 SANE 后端对 `--format=pdf` 支持不一致的问题）
+- **输出格式**：PNG（无损）/ JPEG（较小）/ PDF（Go 将扫描得到的 PNG 无损嵌入）
 - **可选参数**：模式（Color / Gray / Lineart）、分辨率（75–600 dpi）、来源（Flatbed / ADF，按设备实际能力显示）
-- **异步任务 + 实时日志**：提交后立即返回 `jobId`，页面每 1.5 秒轮询进度并展示 `scanimage` / `gs` 的实时输出；硬超时 5 分钟
-- **历史记录持久化**：扫描件默认存到 `SCAN_DIR`（`docker-compose.yml` 里挂到 `./.scans:/scans`），元数据落 `scan_records` 表，普通用户只看得到自己的记录，管理员可看全站
+- **异步任务 + 实时日志**：提交后立即返回 `jobId`，页面每 1.5 秒轮询进度并展示 `scanimage` 的实时输出；硬超时 5 分钟
+- **历史记录持久化**：扫描件默认存到 `SCAN_DIR`，元数据落 `scan_records` 表，普通用户只看得到自己的记录，管理员可看全站
 - **设备可用性探测**：`scanimage -L` 会同时列出 `hpaio:` 与 `hpljm1005:` / `escl:` 等多个后端，但 `hpaio:` 在部分 HP 一体机（如 M1005）上打开就报 SANE `Error during device I/O`。选中设备后前端会异步调 `/api/scan/devices/probe` 探测一次；打不开时给出红字提示，请换 `hpljm1005:` / `escl:` 等零配置后端再试
 - **设备发现缓存**：`scanimage -L` 需约 17 秒（多个 SANE 后端串行发现累加），结果按 `SCAN_DEVICES_CACHE_TTL`（默认 `60s`）缓存，避免频繁切页重复等待。设备固定时可调大（如 `24h`）；插拔或更换扫描仪后点页面上的「刷新」，前端会带 `?force=1` 强制重新枚举。
 
-HP LaserJet Professional M1136 MFP 等机型通过 HPAIO 扫描时需要 HP HPLIP 插件。在 AIO 容器中，以管理员身份打开「驱动管理 → HP HPLIP 插件 → 安装」，阅读 HP 许可后选择「接受并安装」。首次安装会联网下载并校验与容器内 HPLIP 版本匹配的插件。请保留 Compose 的 `./.drivers` 挂载，同版本、同架构的容器重建后会离线恢复插件。升级镜像导致 HPLIP 版本变化时，在驱动管理中安装匹配的新版本。 [Issue #136](https://github.com/hanxi/cups-web/issues/136)
+HP LaserJet Professional M1136 MFP 等机型通过 HPAIO 扫描时需要 HP HPLIP 插件。在提供本机驱动管理的部署中，以管理员身份打开「驱动管理 → HP HPLIP 插件 → 安装」，阅读 HP 许可后选择「接受并安装」。首次安装会联网下载并校验与容器内 HPLIP 版本匹配的插件。安装程序保留与当前版本及架构匹配的插件。升级导致 HPLIP 版本变化时，在驱动管理中安装匹配的新版本。 [Issue #136](https://github.com/hanxi/cups-web/issues/136)
 
 > ⚠️ **不用 hplip 自带的 `hp-scan`**：容器里 HPLIP daemon 与 dbus 依赖不稳定，即便补启 `dbus-daemon --system --fork` 仍报 `SANE: Error during device I/O (code=9)`。改走标准 SANE 栈的 `scanimage` 子进程，同宿主同硬件（如 HP LaserJet M1005 MFP）已验证可用。
 >
-> 📌 **当前镜像标签**：扫描功能与设备探测已合并到 master 分支，但 Docker Hub 上的 `hanxi/cups-web:master` 尚未重建。当前请拉 `hanxi/cups-web:dev`（每次 master push 自动更新）体验，或从源码 `make all` 自行构建；等 `master`/正式版镜像更新后再切回 `latest`。
 
 ### 原生中文打印与字体管理
 
@@ -92,7 +91,7 @@ HP LaserJet Professional M1136 MFP 等机型通过 HPAIO 扫描时需要 HP HPLI
 
 ### 打印机驱动
 
-AIO 镜像内预装了 Debian `printer-driver-all` 等通用驱动包，覆盖大部分常见打印机。对于特定品牌打印机，提供**按需手动安装**的驱动脚本和 Web 管理界面：
+独立 CUPS 镜像预装了 Debian `printer-driver-all` 等通用驱动包，覆盖大部分常见打印机。对于特定品牌打印机，提供**按需手动安装**的驱动脚本和 Web 管理界面：
 
 **预装通用驱动**（开箱即用）：
 
@@ -166,16 +165,16 @@ apt / dpkg 本身持有全局锁，并发安装只会互相失败。因此后端
 
 ```bash
 # 查看可用驱动
-docker exec cups driver-list
+docker compose exec cups driver-list
 
 # 安装驱动
-docker exec cups driver-install canon-ufr2
+docker compose exec cups driver-install canon-ufr2
 
 # 查看已安装驱动
-docker exec cups driver-list --installed
+docker compose exec cups driver-list --installed
 
 # 卸载驱动
-docker exec cups driver-remove canon-ufr2
+docker compose exec cups driver-remove canon-ufr2
 ```
 
 ### 用户与权限
@@ -223,18 +222,16 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 
 ## 🚀 快速开始
 
+| 安装方式 | 适用场景 |
+| --- | --- |
+| [Docker Compose 同时部署 CUPS 和 Web](#docker-部署) | 在 Linux 部署两项服务。默认配置支持 USB 和 AirPrint；可用 Lite 覆盖文件切换为浏览器转换。 |
+| [已有 CUPS，仅部署 Web 或 Web Lite](#仅-web-镜像外部-cups) | 通过 TCP 或 Unix Socket 连接已有 CUPS。 |
+| [独立二进制](#二进制部署) | 直接运行完整版 Web 程序，并连接 CUPS。 |
+| [飞牛原生 FPK](#飞牛-fnos-原生安装) | 在应用中心安装 Web FPK。连接已有 CUPS，或另装 CUPS FPK。 |
+
 ### 飞牛 fnOS 原生安装
 
 通过飞牛应用中心手动安装 Web FPK。已有 CUPS 时直接连接，在飞牛上运行打印服务时另装 CUPS FPK，以使用内置驱动、USB 打印及可选的 AirPrint。两个包均提供 amd64 和 arm64 版本。参见[飞牛安装与选包指南](docs/fnos.md)。
-
-选择部署方式：
-
-- [飞牛 fnOS 原生安装](docs/fnos.md)（飞牛应用中心手动安装 FPK）
-- [Docker 部署](#docker-部署)（一键拉起 CUPS + Web）
-- [仅 Web 镜像](#仅-web-镜像外部-cups)（已有 CUPS 服务，或搭配其他 CUPS 镜像）
-- [独立 CUPS 镜像](#独立-cups-镜像)可单独运行，也可与 Web 镜像组合。
-- [Web Lite 预览版](#web-lite-预览版)在浏览器转换 OFD 并提交 PDF。
-- [二进制部署](#二进制部署)（适合已有 CUPS 服务的场景）
 
 ### 用 AI 安装
 
@@ -253,51 +250,17 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - Docker 与 Docker Compose
 - USB 打印机（若使用本地打印机）
 
-### 1. 创建 `docker-compose.yml`
-
-```yaml
-services:
-  cups:
-    image: hanxi/cups-web:latest
-    container_name: cups
-    user: root
-    hostname: CUPS
-    # mDNS/DNS-SD 依赖局域网组播，桥接模式下发现不了网络打印机、
-    # AirPrint 也广播不出去，必须用 host 网络（issue #107）
-    network_mode: host
-    security_opt:
-      - apparmor:unconfined
-    environment:
-      - CUPSADMIN=${CUPSADMIN:-print}
-      - CUPSPASSWORD=${CUPSPASSWORD:-print}
-      - TZ=${TZ:-Asia/Shanghai}
-      # host 网络下 Web 直接监听宿主端口，默认 1180（与旧版端口映射一致）
-      - LISTEN_ADDR=${LISTEN_ADDR:-:1180}
-      # 扫描件输出目录，落在下面 ./.scans:/scans 卷里
-      - SCAN_DIR=${SCAN_DIR:-/scans}
-    volumes:
-      - ./.etc:/etc/cups
-      - ./.data:/data
-      - ./.uploads:/uploads
-      - ./.drivers:/opt/cups-drivers/data
-      - ./.scans:/scans
-      - /dev/bus/usb:/dev/bus/usb
-      - /run/udev:/run/udev:ro
-    device_cgroup_rules:
-      - 'c 189:* rmw'
-    # 特权模式：ARM / 嵌入式平台上 libusb 需要完整 sysfs 访问才能枚举 USB
-    # 打印机（issue #110）。如果你确认 x86 平台不需要，可注释掉这行。
-    privileged: true
-    restart: unless-stopped
-```
-
-也可直接下载仓库内的 `docker-compose.yml`：
+### 1. 使用仓库的 Compose 文件
 
 ```bash
 wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 ```
 
-> 💡 镜像标签：`latest` = 最新正式发行版（v* tag）；`dev` = master 分支最新构建（每次 push 更新，尝鲜用）。`docker-compose.yml` 默认用 `latest`，想试 dev 版本时把 `image: hanxi/cups-web:latest` 改成 `image: hanxi/cups-web:dev` 即可。
+Compose 启动两个服务。CUPS 使用宿主网络支持 AirPrint 和局域网发现。Web 通过共享 Unix Socket 连接 CUPS，默认发布宿主端口 `1180`。可用 `WEB_PORT` 调整端口，通过 `CUPS_IMAGE` 和 `WEB_IMAGE` 选择镜像标签。
+
+#### 从旧版一体化 Docker 镜像迁移
+
+替换 Compose 文件前先停止旧部署，并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。如有扫描件，请单独保留 `./.scans`。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
 
 ### 2. 配置环境变量（可选）
 
@@ -317,24 +280,13 @@ docker compose up -d
 
 ### 4. 安装打印机驱动（按需）
 
-大部分打印机靠镜像预装的通用驱动即可直接使用，只有特定品牌机型才需要这一步。
+CUPS 镜像自带通用驱动。需要专用驱动时，在 CUPS 服务中运行对应的安装脚本。
 
-通过 Web 界面安装（推荐）：
-1. 访问 <http://localhost:1180>，使用 `admin/admin` 登录
-2. 点击导航栏「驱动」进入驱动管理页面（仅管理员可见）
-3. 点击「扫描打印机」自动检测已连接的打印机
-4. 对检测到的打印机点击「一键安装并添加」
-
-> ⏳ 安装是**后台异步**执行的，页面上会实时滚动安装日志。需要编译的驱动可能要十几分钟，请不要刷新页面或重复点击；同一时刻只能有一个驱动任务在跑。详见 [驱动管理（Web 界面）](#驱动管理web-界面)。
-
-或通过命令行安装：
 ```bash
-docker exec cups driver-install canon-ufr2
+docker compose exec cups driver-install canon-ufr2
 ```
 
 ### 5. 配置打印机
-
-如果没有通过上面的自动检测添加打印机，也可以手动配置：
 
 访问 CUPS 管理界面：<http://localhost:631>，使用 CUPS 管理员账号登录并添加打印机。
 
@@ -364,27 +316,26 @@ docker compose -f docker-compose.split.yml up -d
 docker compose -f docker-compose.split.yml exec cups lpstat -p
 ```
 
-桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，可继续使用 AIO 的 host 网络和设备挂载配置。
+桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，使用默认的 `docker-compose.yml`。
 
 ## Web Lite 预览版
 
 Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。当前预览版可直接打印 PDF，也可在浏览器转换 OFD 和 DOCX、XLSX、PPTX，并完成发票与证件拼版。Lite 的 WASM 和网页作为独立静态文件提供，Go 可执行文件不包含这些资源或嵌入字体。
 
 ```bash
-docker compose -f docker-compose.split.yml -f docker-compose.web.lite.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.split.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。需要旧版 Office 格式、图片处理或定时打印时请使用完整版。
+已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。需要旧版 Office 格式、图片处理或定时打印时请使用完整版。
 
 ## 仅 Web 镜像（外部 CUPS）
 
 如果已有 CUPS 服务，可以使用仅包含 cups-web 服务的镜像。它保留 Web 界面、多用户、打印记录和 Office / OFD / PDF 文档转换能力，通过 `CUPS_HOST`（TCP）或 `CUPS_SOCKET_PATH`（Unix Socket）连接外部 CUPS。
 
-Web 和 AIO 默认在浏览器准备 Office、OFD 和 PDF。需要服务端转换时，界面会先询问是否上传原文件。预览和打印共用生成的 PDF。
+Web 默认在浏览器准备 Office、OFD 和 PDF。需要服务端转换时，界面会先询问是否上传原文件。预览和打印共用生成的 PDF。
 
 | 标签 | 内容 |
 | --- | --- |
-| `hanxi/cups-web:latest` / `dev` / `vX.Y.Z` | CUPS + Web 一体化镜像 |
 | `hanxi/cups-web:latest-web` / `dev-web` / `vX.Y.Z-web` | 仅 Web 镜像，连接外部 CUPS |
 
 先在外部 CUPS 中安装驱动、添加并共享打印机，确保 Web 容器能够访问其 IPP 服务。打印机配置、驱动安装和 AirPrint 广播由外部 CUPS 负责；仅 Web 镜像不提供本地 USB 扫描和驱动管理工具，无需 USB 挂载或特权模式。
@@ -540,11 +491,10 @@ export LISTEN_ADDR=:8080
 | `SCAN_DEVICES_CACHE_TTL` | 扫描设备发现缓存有效期（Go duration 格式，如 `60s` / `24h`）。`scanimage -L` 需约 17s（多个 SANE 后端串行发现累加），调大可减少切页等待；插拔设备后前端「刷新」会带 `?force=1` 打穿缓存。`<=0` 禁用缓存 | `60s` |
 | `FONTS_DIR` | 自定义字体存储目录，Docker 镜像内通常落在 `/data/fonts`，对应挂载卷 `./.data/fonts` | `/data/fonts`（容器）/ `data/fonts`（宿主） |
 
-> 💡 `.env.example` 列了 AIO 部署常用的 `CUPSADMIN` / `CUPSPASSWORD` / `TZ`，以及仅 Web 镜像使用的 `CUPS_HOST` / `CUPS_SOCKET_PATH` 注释示例。AIO 的前三项都有内置默认值（`print` / `print` / `Asia/Shanghai`），不写 `.env` 也能启动；仅 Web 部署需配置外部 CUPS 的 TCP 地址或 socket。
+> 💡 `.env.example` 列了独立 CUPS 服务使用的 `CUPSADMIN` / `CUPSPASSWORD` / `TZ`，以及仅 Web 镜像使用的 `CUPS_HOST` / `CUPS_SOCKET_PATH` 注释示例。CUPS 服务的前三项都有默认值（`print` / `print` / `Asia/Shanghai`），不写 `.env` 也能启动；仅 Web 部署需配置外部 CUPS 的 TCP 地址或 socket。
 >
 > 💡 `DB_PATH` / `UPLOAD_DIR` 的默认值是**相对路径**，镜像内工作目录是 `/`，所以容器里实际落在 `/data/cups-web.db` 与 `/uploads/`，正好对应下面的卷映射，通常不需要显式设置。
 >
-> 💡 AIO 镜像的 `CUPS_HOST` 默认就是 `localhost`（cupsd 与 Web 同容器），一般无需设置；仅 Web 镜像在 TCP 模式下需要设置外部 CUPS 地址，可写 `host` 或 `host:port`（省略端口时自动补 `631`）。Unix Socket 模式见上面的部署示例。
 >
 > 💡 `COOKIE_SECURE` 缺省的 `auto` 会在直连 HTTPS（`r.TLS`）或反代上报 `X-Forwarded-Proto: https` 时自动给 cookie 加 `Secure`，HTTP 内网部署行为不变。若代理错误地上报了 `https` 而浏览器实际走 HTTP，会出现「登录后立刻掉线」，此时显式设 `COOKIE_SECURE=false`。
 >
@@ -572,7 +522,7 @@ export LISTEN_ADDR=:8080
 ### 默认端口
 
 - CUPS：`631`（管理界面 + IPP 协议）。Docker 部署使用 host 网络模式（[Issue #107](https://github.com/hanxi/cups-web/issues/107)），cupsd 直接占用宿主机 `631`
-- Web：二进制部署默认监听 `8080`；Docker 部署由 `LISTEN_ADDR` 环境变量决定，`docker-compose.yml` 默认 `:1180`（与旧版桥接时代的端口映射保持一致）
+- Web：二进制部署默认监听 `8080`；`docker-compose.yml` 通过 `WEB_PORT` 发布 Web 宿主端口，默认 `1180`
 
 ### 数据持久化目录
 
@@ -584,7 +534,6 @@ Docker 默认卷映射：
 | `./.data` | `/data` | cups-web 数据库及自定义字体目录（`./.data/fonts` 映射至 `/data/fonts`） |
 | `./.uploads` | `/uploads` | 上传的原始文件与转换后 PDF |
 | `./.drivers` | `/opt/cups-drivers/data` | 手动安装的打印机驱动快照（⚠️ 删除即丢失全部手动装的驱动） |
-| `./.scans` | `/scans` | 扫描件存储目录，路径由 `SCAN_DIR` 决定；元数据落 `.data/cups-web.db` 的 `scan_records` 表 |
 
 此外还有两个**非数据类**的挂载，用于 USB 打印机识别与热插拔：
 
@@ -599,11 +548,11 @@ Docker 默认卷映射：
 
 | 选项 | 为什么需要 |
 | --- | --- |
-| `network_mode: host` | mDNS/DNS-SD 依赖局域网组播（5353/udp），桥接模式下组播出不去也进不来：容器发现不了局域网网络打印机，手机也搜不到 AirPrint（[Issue #107](https://github.com/hanxi/cups-web/issues/107)）。代价是无法自定义端口映射，CUPS 固定占用宿主 `631`、Web 由 `LISTEN_ADDR` 决定；宿主若自装 avahi-daemon 会与容器内 avahi 抢 5353 端口，且宿主 avahi 无法替容器广播（两条独立 D-Bus 总线），需停掉宿主侧 |
+| `network_mode: host` | mDNS/DNS-SD 依赖局域网组播（5353/udp），桥接模式下组播出不去也进不来：容器发现不了局域网网络打印机，手机也搜不到 AirPrint（[Issue #107](https://github.com/hanxi/cups-web/issues/107)）。代价是无法自定义端口映射，CUPS 固定占用宿主 `631`；宿主若自装 avahi-daemon 会与容器内 avahi 抢 5353 端口，且宿主 avahi 无法替容器广播（两条独立 D-Bus 总线），需停掉宿主侧 |
 | `hostname: CUPS` | avahi 以 `CUPS.local` 在局域网广播 AirPrint / IPP Everywhere 服务 |
-| `LISTEN_ADDR=:1180` | host 网络下没有端口映射，让 Web 直接监听宿主 `1180`，与旧桥接时代一致，书签 / 反代配置无需改动 |
+| `WEB_PORT=1180` | 宿主机访问 Web 的端口 |
 | `user: root` | 容器内要运行 cupsd、`lpadmin`、`dpkg`（驱动安装），还要往 `/usr/lib/cups`、`/usr/share/ppd` 等系统路径写驱动文件 |
-| `security_opt: [apparmor:unconfined]` | 解除 AppArmor 限制（[Issue #91](https://github.com/hanxi/cups-web/issues/91)）。PVE (Proxmox VE) LXC 等环境下会出现 `apparmor="DENIED"` 导致打印失败；单容器化后它同时也保护 LibreOffice / OFD 转换子进程不被拦截 |
+| `security_opt: [apparmor:unconfined]` | 解除 AppArmor 限制（[Issue #91](https://github.com/hanxi/cups-web/issues/91)）。PVE (Proxmox VE) LXC 等环境下会出现 `apparmor="DENIED"` 导致打印失败 |
 | `device_cgroup_rules: ['c 189:* rmw']` | 放开 USB 字符设备（major 189）的 cgroup 权限（[Issue #81](https://github.com/hanxi/cups-web/issues/81)） |
 | `privileged: true` | 特权模式。ARM / 嵌入式平台（树莓派、Amlogic、各类 TV Box 跑 Armbian）上 libusb 需要完整 sysfs 才能枚举 USB 打印机（[Issue #110](https://github.com/hanxi/cups-web/issues/110)）。x86 平台若介意安全隔离可注释掉，仅靠上方 `device_cgroup_rules` 通常已足够 |
 
@@ -732,7 +681,7 @@ docker compose up -d
 
 1. **确认使用新版 compose**：必须有 `network_mode: host`、且**没有** `ports:` 和 `/run/dbus/system_bus_socket` 挂载。
    > ⚠️ 旧版为借用宿主机 avahi 广播而挂载了宿主机 D-Bus socket（[Issue #94](https://github.com/hanxi/cups-web/issues/94)）。宿主机没装 avahi-daemon 时，该挂载反而让容器内自己的 dbus/avahi 起不来，发现与广播全部失效——升级时务必删掉这一行。
-2. **看容器日志**：`docker logs cups | grep -i 'dbus\|avahi'`。新版 entrypoint 在 dbus/avahi 启动失败时会打 `WARN`，按提示排查。
+2. **看容器日志**：`docker compose logs cups | grep -i 'dbus\|avahi'`。新版 entrypoint 在 dbus/avahi 启动失败时会打 `WARN`，按提示排查。
 3. **宿主机自装了 avahi-daemon？** 容器内 avahi 会与它抢 5353 端口而起不来。注意宿主机 avahi **无法**替容器内的 CUPS 广播或发现（容器与宿主机是两条独立的 D-Bus 总线），必须停掉宿主机侧：`sudo systemctl disable --now avahi-daemon`，然后重启容器。
 4. **路由器/交换机屏蔽组播**：部分 AP 开了「组播增强/IGMP 隔离」会丢 mDNS 包，尝试关闭或在同一 AP 下复测。
 
@@ -740,9 +689,9 @@ docker compose up -d
 
 ```bash
 # 应能列出局域网打印机的 _ipp._tcp / _pdl-datastream._tcp 等服务
-docker exec cups avahi-browse -art
+docker compose exec cups avahi-browse -art
 # 应能解析出 .local 域名（依赖镜像内的 libnss-mdns）
-docker exec cups getent hosts CUPS.local
+docker compose exec cups getent hosts CUPS.local
 ```
 
 ### 安装的驱动丢失了？

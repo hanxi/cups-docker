@@ -4,7 +4,7 @@ set -eu
 apt-get update
 apt-get install -y --no-install-recommends \
     libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress \
-    openjdk-21-jre
+    openjdk-21-jre ghostscript
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 

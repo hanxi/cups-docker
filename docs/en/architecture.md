@@ -24,7 +24,7 @@
 | UI library | `@nuxt/ui` v4 with its Tailwind theme |
 | Styling | Tailwind CSS v4 |
 | Icons | `@iconify-json/lucide` |
-| PDF handling | `pdfjs-dist` renders previews. The backend creates PDFs through `/api/convert`. |
+| PDF handling | `pdfjs-dist` displays previews. The WASM build of `docconvert` creates print PDFs in the browser. |
 | HEIC support | `heic2any` |
 | Package management | Bun is recommended for local development (`bun install`, `bun run dev`). CI and Docker use `npm ci` and `npm run build` to support `linux/arm/v7`, since Bun has no 32-bit ARM build. [Docker build](docker-build.md) |
 
@@ -32,11 +32,11 @@
 
 ### CUPS
 
-CUPS provides the print service over IPP. In the AIO image, `scripts/build/install-cups.sh` builds the OpenPrinting source (`CUPS_VERSION=2.4.19`) and overlays the apt-installed version.
+Web communicates with a separate print service over IPP. In the CUPS image, `scripts/build/install-cups.sh` builds CUPS from OpenPrinting source and overlays the binaries and shared libraries installed by apt. The default Compose file connects the services over a shared Unix socket.
 
 ### LibreOffice (Headless)
 
-LibreOffice converts Office documents to PDF and serves as the fallback for PDF normalization.
+The compatibility Web image uses LibreOffice to convert Office documents to PDF and as a fallback for PDF normalization. The pure Go full Web image for compatibility testing and Web Lite each have a dedicated build target. [Docker build](docker-build.md)
 
 **Writable `HOME` is required.** The Dockerfile sets `ENV HOME=/root` and creates `~/.config/libreoffice`. With an unwritable home directory, `--convert-to pdf` can exit successfully without producing a PDF.
 

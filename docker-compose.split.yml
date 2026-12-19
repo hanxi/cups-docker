@@ -1,6 +1,6 @@
 services:
   cups:
-    image: hanxi/cups-web:latest-cups
+    image: ${CUPS_IMAGE:-hanxi/cups-web:latest-cups}
     environment:
       CUPSADMIN: ${CUPSADMIN:-print}
       CUPSPASSWORD: ${CUPSPASSWORD:-print}
@@ -17,7 +17,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: hanxi/cups-web:latest-web
+    image: ${WEB_IMAGE:-hanxi/cups-web:latest-web}
     environment:
       CUPS_HOST: cups:631
       TZ: ${TZ:-Asia/Shanghai}

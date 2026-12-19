@@ -10,20 +10,19 @@ import (
 
 const photoFillLayoutKeyword = "cups-web:photo-layout:fill:v1"
 
-// Use the conversion's page setup when checking the requested output size too.
 func newPhotoPDF(orientation, paperSize string) *gofpdf.Fpdf {
-	name, size := paperSizeToGofpdf(paperSize)
-	if name != "" {
-		return gofpdf.New(getOrientationCode(orientation), "mm", name, "")
-	}
-	// Driver dimensions can be reported wide edge first. Apply the selected
-	// direction to a portrait base in every photo path, including reprints.
+	return gofpdf.NewCustom(&gofpdf.InitType{
+		UnitStr: "mm", Size: portraitPhotoPaperSize(paperSize), OrientationStr: getOrientationCode(orientation),
+	})
+}
+
+func portraitPhotoPaperSize(paperSize string) gofpdf.SizeType {
+	_, size := paperSizeToGofpdf(paperSize)
+	// Driver dimensions can be reported with the wide edge first.
 	if size.Wd > size.Ht {
 		size.Wd, size.Ht = size.Ht, size.Wd
 	}
-	return gofpdf.NewCustom(&gofpdf.InitType{
-		UnitStr: "mm", Size: size, OrientationStr: getOrientationCode(orientation),
-	})
+	return size
 }
 
 // photoPrintScaling keeps a completed photo layout from being filled/cropped a
@@ -54,8 +53,11 @@ func photoPrintScaling(path, scaling, mime, orientation, paperSize string) (effe
 	if err != nil || doc.Trailer().Key("Info").Key("Keywords").Text() != photoFillLayoutKeyword {
 		return
 	}
-	width, height := newPhotoPDF(orientation, paperSize).GetPageSize()
-	width, height = width*72/25.4, height*72/25.4
+	size := portraitPhotoPaperSize(paperSize)
+	width, height := size.Wd*72/25.4, size.Ht*72/25.4
+	if orientation == "landscape" {
+		width, height = height, width
+	}
 	pages := doc.Trailer().Key("Root").Key("Pages").Key("Kids")
 	if doc.NumPage() < 1 || pages.Len() != doc.NumPage() {
 		return

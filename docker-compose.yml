@@ -1,46 +1,43 @@
 services:
-  # 单容器（AIO）形态：cupsd 与 cups-web 跑在同一个容器里，
-  # entrypoint.sh 后台拉起 cupsd（带 watchdog），前台 exec /cups-web 作为 PID 1。
   cups:
-    image: hanxi/cups-web:latest
-    container_name: cups
-    # 必须 root：容器内要跑 cupsd、lpadmin、dpkg（驱动安装），
-    # 还要往 /usr/lib/cups、/usr/share/ppd 等系统路径写驱动文件。
-    #
-    # ⚠️ 还有一条容易忽略的理由：**USB 打印机能不能用取决于这一行**。
-    # CUPS 把 usb backend 归为 RBACKENDS 并装成 0744，cupsd 据此（检测到
-    # 无 group/other 写执行位、且自身 uid 为 0）以 **root** 运行它。
-    # 一旦改成非 root（k8s runAsUser、docker run -u），cupsd 的 RunUser != 0
-    # 会让 backend 降权运行，此时宿主 udev 给 USB 打印机设的 root:lp 0660
-    # 与容器内 lp 的 gid 是否一致就变成决定性因素——不一致就会表现为
-    # 队列永久停在 "Waiting for printer to become available"。
+    image: ${CUPS_IMAGE:-hanxi/cups-web:latest-cups}
     user: root
-    # avahi 以 CUPS.local 在局域网广播 AirPrint / IPP Everywhere 服务（issue #107）。
     hostname: CUPS
-    # host 网络模式（issue #107）：mDNS/DNS-SD 依赖局域网组播（5353/udp），
-    # 桥接模式下组播报文出不去也进不来，容器内 avahi 既发现不了局域网里的
-    # 网络打印机（dnssd://…._ipp._tcp.local），手机也搜不到 AirPrint 广播。
-    # 代价：无法自定义端口映射，CUPS 固定占用宿主 631，Web 端口由下方
-    # LISTEN_ADDR 决定（默认 :1180）；宿主若自装 avahi-daemon 会与容器内
-    # avahi 抢 5353 端口，且宿主 avahi 无法替容器内 CUPS 广播/发现
-    # （两条独立 D-Bus 总线），部署本项目应停掉宿主侧 avahi。
+    # AirPrint and printer discovery use LAN multicast.
     network_mode: host
-    # 解除 AppArmor 限制（issue #91）：
-    # 防止在 PVE (Proxmox VE) LXC 或部分 Linux 系统中出现
-    # apparmor="DENIED" operation="create" comm="jobs.cgi" family="unix" 导致打印失败。
-    # 合并成单容器后它同时也保护 LibreOffice / OFD 转换子进程不被 AppArmor 拦截
-    # （原来这两条注释分别写在 cups 与 web 两个服务上）。
     security_opt:
       - apparmor:unconfined
     environment:
       - CUPSADMIN=${CUPSADMIN:-print}
       - CUPSPASSWORD=${CUPSPASSWORD:-print}
       - TZ=${TZ:-Asia/Shanghai}
-      # host 网络下没有端口映射可言，用 LISTEN_ADDR 让 Web 直接监听 1180，
-      # 与旧桥接时代的宿主端口保持一致，老用户的书签 / 反向代理配置不用改。
-      - LISTEN_ADDR=${LISTEN_ADDR:-:1180}
-      # 扫描产物落盘目录(issue #111);见下方 ./.scans:/scans 卷的说明。
-      - SCAN_DIR=${SCAN_DIR:-/scans}
+    volumes:
+      - ./.etc:/etc/cups
+      - ./.drivers:/opt/cups-drivers/data
+      - ./.data/fonts:/data/fonts:ro
+      - cups-spool:/var/spool/cups
+      - cups-run:/run/cups
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+    tmpfs:
+      - /run/dbus
+      - /run/avahi-daemon
+    device_cgroup_rules:
+      - 'c 189:* rmw'
+    # ARM hosts may require full sysfs access to enumerate USB devices.
+    privileged: true
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/cups/cups.sock && LC_ALL=C lpstat -h /run/cups/cups.sock -r | grep -Fxq 'scheduler is running'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:-hanxi/cups-web:latest-web}
+    environment:
+      - CUPS_SOCKET_PATH=/run/cups/cups.sock
+      - TZ=${TZ:-Asia/Shanghai}
       # Passkey 登录（需要 HTTPS + 域名），详见 docs/passkey.md。
       - PASSKEY_ENABLED=${PASSKEY_ENABLED:-false}
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-}
@@ -62,63 +59,17 @@ services:
       - OIDC_LOCAL_LOGIN=${OIDC_LOCAL_LOGIN:-true}
       - OIDC_BUTTON_TEXT=${OIDC_BUTTON_TEXT:-}
       - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-}
-    # ⚠️ 不要挂载宿主的 /run/dbus/system_bus_socket（issue #107）：
-    # 旧版为借用宿主 avahi 广播 AirPrint（issue #94）挂了这个 socket，
-    # 但宿主没装 avahi-daemon 时反而害了容器——socket 路径被宿主文件占用，
-    # entrypoint 里容器自己的 dbus-daemon 起不来，avahi 跟着失效，
-    # CUPS 既发现不了网络打印机也解析不了 dnssd:// URI。
-    # host 网络模式下容器内自启的 dbus + avahi（见 entrypoint.sh）已经
-    # 能直接在局域网发现和广播，无需依赖宿主任何服务。
-    #
-    # USB 打印机热插拔支持（issue #81）：
-    # 不能用 devices:——它是容器启动时的一次性设备绑定，打印机「后开机」时
-    # 宿主机 udev 新建的 /dev/bus/usb/<bus>/<dev> 节点不会传播进容器，导致
-    # CUPS 枚举不到，必须重启容器。改为 bind-mount 整个 /dev/bus/usb 目录
-    # （目录挂载实时反映新建节点），配合 device_cgroup_rules 放开 USB 字符
-    # 设备（major 189）的 cgroup 权限，让 CUPS 的 usb backend 在运行时能
-    # 枚举到后接入的打印机。/run/udev 只读挂载让 libusb 读到设备属性，
-    # 改善识别（宿主机无 /run/udev 时该挂载可删除）。
+    ports:
+      - "${WEB_PORT:-1180}:8080"
     volumes:
-      - ./.etc:/etc/cups
       - ./.data:/data
-      # 自定义字体挂载（解决中文公文、商用文档缺少字体导致的排版错乱）：
-      # 也可直接放入 ./.data/fonts/ 目录；支持 .ttf / .ttc / .otf，容器启动时自动加载并刷新缓存。
-      # - ./.fonts:/data/fonts:ro
       - ./.uploads:/uploads
-      # 扫描产物持久化（issue #111）：/scans 是 SCAN_DIR 默认值,cups-web 把每次
-      # 扫描的 PNG/JPEG/PDF 写到这里,并在 scan_records 表里留元数据。不挂载
-      # 这个卷则容器重启后历史扫描件全丢,DB 里的记录会指向不存在的文件。
-      - ./.scans:/scans
-      # 驱动持久化快照目录：driver-install 把每个手动安装驱动的产物文件
-      # （PPD / filter / backend / firmware / 闭源 .so）按 manifest.txt 拷进
-      # /opt/cups-drivers/data/<driver>/，容器重启时 entrypoint 的
-      # restore-drivers 再逐文件恢复回系统路径。
-      # ⚠️ 删掉这个目录（或不挂这个卷）= 丢失所有手动安装的第三方驱动，
-      # 重启后需要在 Web「驱动」页面重新安装一遍。
-      - ./.drivers:/opt/cups-drivers/data
-      - /dev/bus/usb:/dev/bus/usb
-      - /run/udev:/run/udev:ro
-    tmpfs:
-      # D-Bus 和 Avahi 的运行时状态不应持久化。
-      # 使用 tmpfs 可避免 /run/dbus/pid、system_bus_socket 等
-      # 残留文件在容器重启后导致 dbus-daemon/avahi-daemon 无法启动。
-      - /run/dbus
-      - /run/avahi-daemon
-    device_cgroup_rules:
-      - 'c 189:* rmw'
-    # ── 特权模式：USB 打印机发现（issue #110） ────────────────────────────
-    # 上面 device_cgroup_rules + /dev/bus/usb 挂载在 x86 平台通常足够让
-    # libusb 枚举 USB 打印机，但在部分 ARM / 嵌入式平台（Amlogic S905L、
-    # 树莓派、各类 TV Box 跑 Armbian 等）上，非特权容器中 /sys 是过滤视图，
-    # libusb 拿不到 sysfs 里的设备列表 → lpinfo -v 返回空 → CUPS 不知道
-    # 打印机存在，打印任务报 "Unable to open the initial device"。
-    #
-    # privileged: true 卸掉所有 cgroup 限制，让 libusb 能完整访问 sysfs，
-    # 在所有平台上可靠工作。代价是安全隔离减弱，但本项目本身就以 root 运行
-    # cupsd + dpkg + 驱动安装脚本，安全边界本来就不在容器层，而在"谁有
-    # admin 密码"——管理员密码 = 容器 root 权限（见 README 驱动上传安全说明）。
-    #
-    # 如果你非常确定自己的平台靠 device_cgroup_rules 就够用（绝大多数 x86），
-    # 可以注释掉这行来收紧一层；如果 USB 打印机 lpinfo -v 看不到，请启用它。
-    privileged: true
+      - cups-run:/run/cups:ro
+    depends_on:
+      cups:
+        condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  cups-spool:
+  cups-run:

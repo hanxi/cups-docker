@@ -4,21 +4,21 @@
 
 ## Docker 多阶段构建
 
-根目录的 `Dockerfile` 为 `linux/amd64`、`linux/arm64` 和 `linux/arm/v7` 构建三个运行目标。默认目标 `runtime` 运行 AIO，`cups-runtime` 运行独立 CUPS，`web-runtime` 运行 Web 并连接外部 CUPS。
-1. `frontend-build`（`node:22-slim` + `npm`）：`npm ci` + `npm run build` 出 Vite dist
-2. `java-builder`（`--platform=$BUILDPLATFORM debian:trixie-slim` + apt `openjdk-21-jdk-headless` + Apache Maven tarball）：构建 `ofd-converter.jar`
-3. `builder`（`golang:1.26`）：`go build` 输出二进制（`CGO_ENABLED=0`，`-ldflags -X main.Version=$VERSION`）
-4. `cups-builder`（`debian:trixie-slim`）：跑 `scripts/build/install-cups.sh` 从 OpenPrinting/cups 源码编译（`CUPS_VERSION=2.4.19`，`--prefix=/usr` + `--libdir=/usr/lib/<multiarch>`），再把编译产物 `tar` 打包成 `/tmp/cups-compiled.tar`
-5. `font-runtime` 提供共享字体和 Ghostscript 配置。
-6. `web-runtime` 安装 LibreOffice 和 JRE，复制 Go 二进制和 OFD 转换器，直接启动 Web。
-7. `cups-runtime` 安装打印驱动和 CUPS 过滤器并覆盖源码编译的 CUPS。入口以前台方式运行 `cupsd`。
-8. 默认 `runtime` 在 `cups-runtime` 上加入文档转换工具和 SANE 扫描支持，启动 CUPS 与 Web。
+公开镜像目标为 `web-runtime`、`cups-runtime` 和 `web-lite-runtime`，默认目标 `runtime` 构建 Web。飞牛的 Web FPK 和 CUPS FPK 分别从 `web-runtime` 和 `cups-runtime` 导出运行目录。
 
-**AIO 运行身份是 root，不是 `nonroot`**：容器内要跑 `cupsd`、`lpadmin`、`dpkg`（运行时安装驱动），还要往 `/usr/lib/cups`、`/usr/share/ppd`、`/lib/firmware` 等系统路径写驱动文件。`docker-compose.yml` 里显式写了 `user: root`。
+CUPS 使用 root 访问 USB 打印机及安装驱动。Compose 将 Web 放在独立容器中运行。
+
+### 纯 Go 完整版镜像验收
+
+使用 `docker build --target web-go-runtime -t cups-web:web-go .` 构建完整版，再用 `WEB_IMAGE=cups-web:web-go docker compose up -d` 启动分离部署。该目标预设 `DOCUMENT_ENGINE=go-only`，镜像内没有 LibreOffice、Java、OFD 转换 JAR 和 Ghostscript。API 与定时任务继续由 Go 处理。独立 CUPS 服务保留驱动和滤镜使用的 Ghostscript。
+
+默认发布的 Web 镜像保留兼容引擎，等旧格式覆盖验收完成后切换。
 
 ### Web Lite
 
 `web-lite-runtime` 用 `web_lite` 标签编译服务端，省去原生转换模块和嵌入字体。Vite 的 Lite 构建将浏览器 WASM 单独放在静态目录，镜像通过 `FRONTEND_DIR` 读取，构建时限制 Go 可执行文件不超过 20 MiB。开发工作流使用 `dev-web-lite` 标签，浏览器格式覆盖通过验收后再纳入正式发行。
+
+即时打印的 Office、OFD、图片和文本转换分支以及服务端自定义缩放不会链接到 Lite 可执行文件。Lite 接收浏览器生成的 PDF，并保留成品照片 PDF 的防重复裁切检查。
 
 ### 仅 Web 镜像
 
@@ -26,7 +26,7 @@
 
 `docker-compose.web.yml` 使用普通 bridge 网络，将宿主 1180 映射到容器 8080，持久化 `/data` 和 `/uploads`。TCP 模式需配置外部 `CUPS_HOST`；Unix Socket 模式设置 `CUPS_SOCKET_PATH` 并共享 CUPS 运行目录，非空 socket 配置优先于 TCP 地址且连接失败不回退。与 `docker-compose.web.socket.yml` 合用时，默认将宿主 `/var/run/cups` 只读挂载到 Web 容器，宿主目录可用 `CUPS_SOCKET_DIR` 覆盖。跨容器共享卷示例见 [README](../README.md#通过-unix-socket-连接)。外部 CUPS 负责队列、驱动、USB 接入和 AirPrint 广播，Web 容器没有相关管理命令与本地扫描工具。
 
-仅 Web 目标通过 `SCAN_DEVICES_CACHE_TTL=0` 跳过不适用的扫描启动预热。OFD converter 的 Maven Shade 配置会排除依赖 JAR 的签名文件（`META-INF/*.SF` / `*.DSA` / `*.RSA` / `*.EC`）：合并 JAR 和重写 Manifest 后，原签名不再有效，保留它们会导致 Java 报 `Invalid signature file digest for Manifest main attributes` 并拒绝启动。两种镜像共用这份修正后的 converter。
+仅 Web 目标通过 `SCAN_DEVICES_CACHE_TTL=0` 跳过不适用的扫描启动预热。OFD converter 的 Maven Shade 配置会排除依赖 JAR 的签名文件（`META-INF/*.SF` / `*.DSA` / `*.RSA` / `*.EC`）：合并 JAR 和重写 Manifest 后，原签名不再有效，保留它们会导致 Java 报 `Invalid signature file digest for Manifest main attributes` 并拒绝启动。兼容版 Web 镜像和由其打包的 Web FPK 共用这份 converter。
 
 ### 为什么 `cups-builder` 要「apt 装一遍 cups 再用源码编译版覆盖」
 
@@ -71,27 +71,16 @@ Eclipse Temurin 对 "Linux ARM 32-bit Hard-Float" 仅 JDK 8/11 有二进制，JD
 
 ## docker-compose 配置理由
 
-`docker-compose.yml` 现在只有**一个** `cups` 服务（原来是 `cups` + `web` 两个），`image: hanxi/cups-web:latest`，`network_mode: host`——CUPS 直接占用宿主 `631`，Web 监听地址由 `LISTEN_ADDR` 环境变量决定（compose 默认 `:1180`，与旧桥接时代 `1180:8080` 映射保持一致）。关键配置及其理由：
+默认的 `docker-compose.yml` 让 `cups` 使用宿主网络，支持 USB 和 AirPrint。CUPS 从 `./.etc` 和 `./.drivers` 挂载配置及驱动快照。Web 只读挂载共享的 `cups-run` 卷，通过 `/run/cups/cups.sock` 连接。CUPS 健康检查同时等待 Socket 和调度器。Web 的宿主端口由 `WEB_PORT` 设置，默认为 `1180`。
 
-| 配置 | 为什么 |
-| --- | --- |
-| `network_mode: host` + `hostname: CUPS` | issue #107：mDNS/DNS-SD 依赖局域网组播（5353/udp），桥接模式下组播出不去也进不来——容器发现不了局域网网络打印机（`dnssd://…._ipp._tcp.local`），手机也搜不到 AirPrint。host 网络下容器内自启的 avahi 直接在局域网工作。代价：无端口映射、宿主自装 avahi 会抢 5353 |
-| `LISTEN_ADDR=:1180` | Web 直接监听宿主机端口 1180。仅监听 IPv4 时，设置 `LISTEN_ADDR=0.0.0.0:1180`。 [Web 监听地址](../README.md#web-监听地址) |
-| `user: root` | 要跑 cupsd / lpadmin / dpkg，还要往系统路径写驱动文件 |
-| `security_opt: [apparmor:unconfined]` | issue #91：PVE LXC 等环境下 `apparmor="DENIED" … comm="jobs.cgi"` 会导致打印失败；合并单容器后它同时也保护 LibreOffice / OFD 转换子进程 |
-| `./.etc:/etc/cups`、`./.data:/data`、`./.uploads:/uploads` | CUPS 配置 / 数据库 / 上传文件持久化 |
-| **`./.drivers:/opt/cups-drivers/data`** | **驱动快照持久化**。删掉这个卷 = 重启后丢失所有手动安装的第三方驱动，需要在 Web「驱动」页面重装一遍（见 [driver-management.md](driver-management.md)） |
-| `/dev/bus/usb:/dev/bus/usb` + `device_cgroup_rules: ['c 189:* rmw']` | issue #81：USB 打印机热插拔。`devices:` 是启动时一次性绑定，打印机"后开机"时宿主 udev 新建的节点不会传播进容器；改成目录 bind-mount 才能实时反映新节点 |
-| `/run/udev:/run/udev:ro` | 让 libusb 读到设备属性，改善识别（宿主无 `/run/udev` 时该挂载可删） |
-
-> ⚠️ **`/run/dbus/system_bus_socket` 挂载已删除**（issue #107，取代 issue #94 的"借宿主 avahi"方案）：宿主没装 avahi-daemon 时，挂进来的 socket 文件会占住路径，entrypoint 里容器自己的 `dbus-daemon --system --fork` 起不来（老代码被 `|| true` 静默吞掉），avahi 跟着失效。host 网络下容器内自启的 dbus + avahi 已能直接发现和广播，不需要宿主任何服务。
+桥接部署使用 `docker-compose.split.yml`，已有 CUPS 时使用 `docker-compose.web.yml`。给所选 Compose 命令增加 `docker-compose.web.lite.yml` 可切换到 Web Lite。
 
 ## CI/CD
 
 两条 workflow：
 
 - **`build-release.yml`**：push 到任何分支和 tag 时交叉编译 7 平台二进制（`linux/amd64`、`linux/arm64`、`linux/armv7`、`linux/loong64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`）。v* tag 推送时创建正式 Release；master 分支推送时创建滚动更新 `dev` prerelease（git 标签 `dev`，避免用分支名现 git 标签引来重名冲突）。CI 使用的 Go 版本（`setup-go` 的 `go-version`）与 `go.mod` 保持一致（当前 `1.26`），升级 `go.mod` 时请同步 CI。
-- **`docker-publish.yml`** 在同一个 job 中构建三个目标的三架构镜像。AIO 沿用原标签，Web 与独立 CUPS 分别使用 `-web` 和 `-cups` 后缀，构建缓存独立保存。
+- **`docker-publish.yml`** 发布 amd64、arm64 和 arm/v7 的 Web 和 CUPS 镜像。开发版同时发布 Web Lite 预览。
 
 补充说明：
 

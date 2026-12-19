@@ -188,8 +188,8 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	switch kind {
-	case fileKindPDF:
+	switch {
+	case kind == fileKindPDF:
 		// 默认不再对上传 PDF 走 gs 规范化，直接打印原始字节。
 		// 如客户端有需要（例如 CJK 字体乱码），可先调用 /api/convert?normalize=true
 		// 拿到规范化后的字节再回传到本接口。
@@ -209,7 +209,11 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		if cerr != nil {
 			printMime = "application/octet-stream"
 		}
-	case fileKindOffice:
+	case webLite:
+		// Keep the native conversion cases out of the Web Lite executable.
+		writeJSONError(w, http.StatusUnsupportedMediaType, "Web Lite requires a prepared PDF")
+		return
+	case kind == fileKindOffice:
 		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs, fh.Filename)
 		if err != nil {
 			_ = os.Remove(storedAbs)
@@ -233,7 +237,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		printPath = convertedAbs
 		printCleanup = cleanup
 		printMime = "application/pdf"
-	case fileKindOFD:
+	case kind == fileKindOFD:
 		outPath, cleanup, err := convertOFDToPDF(countCtx, storedAbs)
 		if err != nil {
 			_ = os.Remove(storedAbs)
@@ -257,7 +261,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		printPath = convertedAbs
 		printCleanup = cleanup
 		printMime = "application/pdf"
-	case fileKindImage:
+	case kind == fileKindImage:
 		photoLayout, err = photoLayoutFromForm(r, headers)
 		if err != nil {
 			writeJSONError(w, 400, err.Error())
@@ -310,7 +314,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 				displayFilename += ".pdf"
 			}
 		}
-	case fileKindText:
+	case kind == fileKindText:
 		var err error
 		pages, err = estimateTextPages(storedAbs)
 		if err != nil {
@@ -359,7 +363,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	printScaling = photoPrintScaling(printPath, printScaling, printMime, orientation, paperSize)
-	if watermarkText != "" && printMime == "application/pdf" {
+	if !webLite && watermarkText != "" && printMime == "application/pdf" {
 		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermarkText)
 		if wmErr != nil {
 			log.Printf("[print] watermark failed: %v", wmErr)
@@ -370,20 +374,27 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 自定义百分比先缩放 PDF，再生成合法的 IPP print-scaling 值。
-	scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "print")
-	if scaleErr != nil {
-		writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
-		return
-	}
-	printPath = scaledPath
-	printScaling = effectiveScaling
-	if scaleCleanup != nil {
-		defer scaleCleanup()
+	if webLite {
+		if _, custom := parseScalePercent(printScaling); custom {
+			// 100% is the only numeric scaling accepted for a prepared PDF.
+			printScaling = "none"
+		}
+	} else {
+		scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime, "print")
+		if scaleErr != nil {
+			writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
+			return
+		}
+		printPath = scaledPath
+		printScaling = effectiveScaling
+		if scaleCleanup != nil {
+			defer scaleCleanup()
+		}
 	}
 
 	// Handle even-reverse: reorder PDF pages for manual duplex (even pages
 	// in reverse order, with a blank page prepended when total is odd).
-	if pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
+	if !webLite && pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
 		reorderedPath, reorderCleanup, err := reorderPDFForManualDuplex(printPath, pages, paperSize)
 		if err != nil {
 			log.Printf("[print] even-reverse reorder failed: %v, falling back to normal even", err)

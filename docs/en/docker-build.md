@@ -4,21 +4,21 @@
 
 ## Multi-Stage Docker Build
 
-The root `Dockerfile` builds three runtime targets for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The default `runtime` is AIO, `cups-runtime` runs standalone CUPS, and `web-runtime` connects the Web service to external CUPS.
-1. **`frontend-build`** uses `node:22-slim` with `npm ci` and `npm run build` to produce the Vite distribution.
-2. **`java-builder`** uses `--platform=$BUILDPLATFORM debian:trixie-slim`, apt's `openjdk-21-jdk-headless`, and an Apache Maven tarball to build `ofd-converter.jar`.
-3. **`builder`** uses `golang:1.26` to run `go build` with `CGO_ENABLED=0` and `-ldflags -X main.Version=$VERSION`.
-4. **`cups-builder`** runs `scripts/build/install-cups.sh` on `debian:trixie-slim` to build OpenPrinting CUPS from source (`CUPS_VERSION=2.4.19`, `--prefix=/usr`, and `--libdir=/usr/lib/<multiarch>`). It packs the results at `/tmp/cups-compiled.tar`.
-5. **`font-runtime`** supplies shared fonts and Ghostscript configuration.
-6. **`web-runtime`** installs LibreOffice and a JRE, copies the Go binary and OFD converter, and starts the Web service.
-7. **`cups-runtime`** provides printer drivers and CUPS filters with the source-built CUPS overlay. Its entrypoint runs `cupsd` in the foreground.
-8. **`runtime`** extends `cups-runtime` with the document conversion tools and SANE support, then starts both CUPS and Web.
+The public image targets are `web-runtime`, `cups-runtime`, and `web-lite-runtime`. The default `runtime` target produces Web. The Web and CUPS FPKs export their filesystems from `web-runtime` and `cups-runtime`, respectively.
 
-The AIO image runs as root. Its container runs `cupsd`, `lpadmin`, and `dpkg` to install drivers at runtime and writes driver files under `/usr/lib/cups`, `/usr/share/ppd`, and `/lib/firmware`. `docker-compose.yml` explicitly sets `user: root`.
+CUPS runs as root for USB printer access and driver installation. Compose runs the Web server in its own container.
+
+### Testing the Full Web Image with the Go Engine
+
+Build the full image with `docker build --target web-go-runtime -t cups-web:web-go .`. Start the split deployment with `WEB_IMAGE=cups-web:web-go docker compose up -d`. The image sets `DOCUMENT_ENGINE=go-only` and ships without LibreOffice, Java, the OFD converter JAR, or Ghostscript. API requests and scheduled jobs use Go. The separate CUPS service retains Ghostscript for its drivers and filters.
+
+The default tagged Web image retains the compatibility engines until legacy-format coverage has been verified.
 
 ### Web Lite
 
 `web-lite-runtime` builds the server with the `web_lite` tag, omitting native document converters and embedded fonts. Vite places the browser WASM in a separate static distribution served from `FRONTEND_DIR`. The image build caps the Go executable at 20 MiB. The development workflow publishes `dev-web-lite`. Stable releases follow once browser format coverage passes acceptance testing.
+
+The Lite executable omits the print-upload conversion paths for Office, OFD, images, and text, along with server-side custom scaling. It accepts browser-prepared PDFs and keeps the check that prevents cropping an already laid-out photo PDF twice.
 
 ### Web-Only Image
 
@@ -69,25 +69,14 @@ The current `FROM --platform=$BUILDPLATFORM debian:trixie-slim AS java-builder` 
 
 ## Compose Configuration
 
-`docker-compose.yml` now has a single `cups` service using `hanxi/cups-web:latest`. It replaced the two-service `cups` and `web` configuration. In `network_mode: host`, CUPS uses host port 631 directly and `LISTEN_ADDR` controls the Web port. Compose defaults to `:1180`, matching the host side of the earlier bridge mapping `1180:8080`.
+The default `docker-compose.yml` runs `cups` on the host network for USB and AirPrint. It mounts CUPS configuration and driver snapshots from `./.etc` and `./.drivers`. Web mounts the shared `cups-run` volume read-only and connects to `/run/cups/cups.sock`. The CUPS health check waits for the socket and scheduler. Web publishes `WEB_PORT` on the host, which defaults to `1180`.
 
-| Configuration | Purpose |
-| --- | --- |
-| `network_mode: host` and `hostname: CUPS` | mDNS/DNS-SD needs LAN multicast on UDP 5353. A bridge network prevents discovery of LAN printers via `dnssd://…._ipp._tcp.local` and AirPrint discovery by phones. The container's own Avahi can use the LAN with host networking. Port mappings are unavailable in this mode, and a host Avahi can contend for 5353 (issue #107). |
-| `LISTEN_ADDR=:1180` | Listen directly on host port 1180. Set `LISTEN_ADDR=0.0.0.0:1180` for IPv4 only. [Web Listen Address](../../README.en.md#web-listen-address) |
-| `user: root` | Run cupsd, lpadmin, and dpkg and write drivers to system paths. |
-| `security_opt: [apparmor:unconfined]` | Avoids printing failures in environments such as PVE LXC where AppArmor logs `apparmor="DENIED" … comm="jobs.cgi"` (issue #91). The setting also covers LibreOffice and OFD conversion subprocesses in the combined container. |
-| `./.etc:/etc/cups`, `./.data:/data`, `./.uploads:/uploads` | Persist CUPS configuration, the database, and uploaded files. |
-| `./.drivers:/opt/cups-drivers/data` | Persist driver snapshots. Removing the volume loses manually installed third-party drivers on restart. Reinstall them in the Web **Drivers** page. [Driver management](driver-management.md) |
-| `/dev/bus/usb:/dev/bus/usb` and `device_cgroup_rules: ['c 189:* rmw']` | Enable USB printer hotplug (issue #81). `devices:` binds existing nodes only at startup. A directory bind mount also exposes new nodes that host udev creates for a printer powered on later. |
-| `/run/udev:/run/udev:ro` | Lets libusb read device attributes to improve recognition. The mount is optional when the host lacks `/run/udev`. |
-
-> The `/run/dbus/system_bus_socket` mount was removed in issue #107, replacing the host Avahi approach from issue #94. On a host without Avahi, the mount could occupy the container socket path and prevent the container's `dbus-daemon --system --fork` from starting. Earlier code silenced the failure with `|| true`, and Avahi stopped working. With host networking, the container's D-Bus and Avahi handle discovery and advertising directly.
+Use `docker-compose.split.yml` for bridge networking or `docker-compose.web.yml` with an existing CUPS server. Add `docker-compose.web.lite.yml` to the chosen Compose invocation to replace Web with Web Lite.
 
 ## CI/CD
 
 - **`build-release.yml`** cross-compiles binaries for seven platforms when any branch or tag receives a push (`linux/amd64`, `linux/arm64`, `linux/armv7`, `linux/loong64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`). A `v*` tag creates a stable release. A push to `master` updates the rolling prerelease under the `dev` tag, avoiding a branch/tag name collision. Keep the `setup-go` version in sync with `go.mod`, currently `1.26`.
-- **`docker-publish.yml`** builds all three targets for three architectures in one job. AIO keeps its original tags. Web and standalone CUPS use the `-web` and `-cups` suffixes and save to separate build caches.
+- **`docker-publish.yml`** publishes Web and CUPS for amd64, arm64, and arm/v7. The development workflow also publishes the Web Lite preview.
 
 `linux/armv7` uses `GOARCH=arm` and `GOARM=7` for 32-bit hard-float systems such as Raspberry Pi 2/3 and other ARM SBCs. The matrix's `goarm` field is passed through the build environment and stays empty on non-ARM targets. `linux/loong64` needs `modernc.org/sqlite` v1.34 or newer. v1.29.0 predates loong64 support. With `CGO_ENABLED=0` across the repository, architectures already supported by modernc, such as `riscv64`, `s390x`, and `ppc64le`, only need another `goos/goarch/suffix` entry in the release matrix.
 
@@ -109,7 +98,7 @@ Set `OFD_CONVERTER=go` on the server to use the Go library for preview, printing
 
 Set `DOCUMENT_ENGINE=go-only` on the full server to test native Office and OFD conversion, PDF preview, repair, and scaling together. The setting takes precedence over the individual engine settings and applies to API requests and scheduled prints. Conversion failures return the native processing error. Print, reprint, and scheduled jobs stop if custom percentage scaling fails. CUPS drivers and filters follow the deployment configuration.
 
-Web and AIO prepare Office, OFD, and PDF files in the browser by default. In standard printing, when browser conversion fails or is disabled, the app asks before uploading the original. If approved, the server prepares one PDF for preview and printing. Set the relevant `VITE_EXPERIMENTAL_GO_*` build argument to `false` to disable that browser converter.
+Web prepares Office, OFD, and PDF files in the browser by default. In standard printing, when browser conversion fails or is disabled, the app asks before uploading the original. If approved, the server prepares one PDF for preview and printing. Set the relevant `VITE_EXPERIMENTAL_GO_*` build argument to `false` to disable that browser converter.
 
 If PDF.js cannot display a PDF, the browser tries Go WASM. When both browser renderers fail, the full edition asks before sending the current PDF to `/api/preview-page`. Switching PDFs requires new approval. Web Lite renders previews locally.
 

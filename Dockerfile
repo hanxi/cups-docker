@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 #
-# Dockerfile: AIO, standalone CUPS, and Web connecting to external CUPS
+# Dockerfile: standalone CUPS, Web, and Web Lite
 #
-# Default target "runtime" starts cupsd and cups-web in one container.
+# Default target "runtime" serves Web and connects to external CUPS.
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
-# Target "cups-runtime" starts only cupsd. AIO shares its printing stack.
+# Target "cups-runtime" runs the standalone printer service.
+# Target "web-go-runtime" ships the full Web app with the Go document engine.
 # Target "web-lite-runtime" serves browser conversion assets beside a small Go binary.
 #
 ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
@@ -17,7 +18,6 @@ ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 #   5. font-runtime     — shared print fonts and Ghostscript setup
 #   6. web-runtime      — cups-web with document conversion tools
 #   7. cups-runtime     — cupsd and printing ecosystem
-#   8. runtime          — cups-runtime plus cups-web and scanning
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
@@ -211,14 +211,12 @@ RUN MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
 # ═══════════════════════════════════════════════════════════════
 # Stage 5: font-runtime (shared fonts and PDF print filters)
 # ═══════════════════════════════════════════════════════════════
-FROM debian:trixie-slim AS font-runtime
+FROM debian:trixie-slim AS document-fonts
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
-      # ── Ghostscript（PDF 处理） ──
-      ghostscript \
       # ── 字体：CJK 中文 ──
       fonts-droid-fallback \
       fonts-noto-cjk \
@@ -241,17 +239,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 自定义字体：用户可将 SimSun/SimHei 等 Windows 字体放入 docker-fonts/ 目录，
 # 构建时自动安装到镜像中，以获得更接近原始 PDF 的字体渲染效果。
 # 如果 docker-fonts/ 目录为空（只有 README.md），此步骤不会报错。
-COPY docker-fonts/ /tmp/docker-fonts/
-RUN mkdir -p /usr/share/fonts/truetype/custom && \
+RUN --mount=type=bind,source=docker-fonts,target=/tmp/docker-fonts \
+    mkdir -p /usr/share/fonts/truetype/custom && \
     find /tmp/docker-fonts -type f \( -iname '*.ttf' -o -iname '*.ttc' -o -iname '*.otf' \) \
-      -exec cp {} /usr/share/fonts/truetype/custom/ \; && \
-    fc-cache -f /usr/share/fonts/truetype/custom 2>/dev/null || true
+      -exec cp {} /usr/share/fonts/truetype/custom/ \; \
+    && cp /tmp/docker-fonts/fontconfig-chinese.conf /etc/fonts/conf.d/05-custom-chinese-fonts.conf \
+    && fc-cache -f
 
-# 安装 fontconfig 中文字体别名配置（从 docker-fonts/fontconfig-chinese.conf 复制）
-# 原因：LibreOffice fallback 渲染路径依赖 fontconfig 查找"宋体""黑体"等中文字体名
-# simsun.ttf 用于宋体映射（已从 TTC 替换为 TTF 单体格式，解决 gs 10.x 和 fontconfig 兼容性问题）
-RUN cp /tmp/docker-fonts/fontconfig-chinese.conf /etc/fonts/conf.d/05-custom-chinese-fonts.conf 2>/dev/null || true
-RUN fc-cache -f 2>/dev/null || true
+FROM document-fonts AS font-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ghostscript \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # ────────────────────────────────────────────────────────────────
 # Ghostscript cidfmap.local: GBK 字体名映射
@@ -260,9 +257,7 @@ RUN fc-cache -f 2>/dev/null || true
 # （/BaseFont /#ba#da#cc#e5 即"黑体"的 GBK 字节，准考证/国标表格最常见），由我们
 # 手动写入 /etc/ghostscript/cidfmap.local，把 8 个 GBK 字节名显式映射到本镜像自带
 # 的真实 TrueType 字体。
-RUN mkdir -p /etc/ghostscript && \
-    cp /tmp/docker-fonts/cidfmap.local /etc/ghostscript/cidfmap.local && \
-    rm -rf /tmp/docker-fonts
+COPY docker-fonts/cidfmap.local /etc/ghostscript/cidfmap.local
 # 构建期自检：确保文件写入成功、条目数对得上。
 RUN test -s /etc/ghostscript/cidfmap.local \
   && echo "[dockerfile] cidfmap.local size: $(wc -c < /etc/ghostscript/cidfmap.local) bytes" \
@@ -302,9 +297,9 @@ RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | 
 # ═══════════════════════════════════════════════════════════════
 # Stage 6: web-runtime (cups-web only, connects to external CUPS)
 # ═══════════════════════════════════════════════════════════════
-FROM font-runtime AS web-runtime
-RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
-    bash /install-document-runtime.sh
+FROM document-fonts AS web-go-runtime
+ENV DOCUMENT_ENGINE=go-only
+ENV CUPS_WEB_DEPLOYMENT=docker-web
 ENV HOME=/root
 ENV XDG_CACHE_HOME=/root/.cache
 ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
@@ -316,9 +311,17 @@ ENV SCAN_DIR=/scans
 ENV SCAN_DEVICES_CACHE_TTL=0
 RUN mkdir -p /data /uploads /scans && test ! -e /usr/sbin/cupsd
 COPY --from=builder /out/cups-web /cups-web
-COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
 EXPOSE 8080
 ENTRYPOINT ["/cups-web"]
+
+FROM web-go-runtime AS web-runtime
+ENV DOCUMENT_ENGINE=""
+RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
+    bash /install-document-runtime.sh
+COPY --from=font-runtime /etc/ghostscript/cidfmap.local /etc/ghostscript/cidfmap.local
+RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | head -1) && \
+    if [ -n "$GS_INIT_DIR" ]; then cp /etc/ghostscript/cidfmap.local "$GS_INIT_DIR/cidfmap"; fi
+COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 7: cups-runtime (standalone printer service)
@@ -486,20 +489,4 @@ EXPOSE 631
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["--cups-only"]
 
-# ═══════════════════════════════════════════════════════════════
-# Stage 8: runtime (all-in-one, default build target)
-# ═══════════════════════════════════════════════════════════════
-FROM cups-runtime AS runtime
-RUN --mount=type=bind,source=scripts/build/install-document-runtime.sh,target=/install-document-runtime.sh \
-    bash /install-document-runtime.sh \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends sane-utils libsane-hpaio \
-    && apt-get clean && rm -rf /var/lib/apt/lists/* \
-    && dpkg-query -W -f '${Package}\n' | sort -u > /opt/cups-drivers/baseline-packages.txt
-ENV HOME=/root
-ENV XDG_CACHE_HOME=/root/.cache
-ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
-COPY --from=builder /out/cups-web /cups-web
-COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
-EXPOSE 8080
-CMD []
+FROM web-runtime AS runtime

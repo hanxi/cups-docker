@@ -16,7 +16,7 @@ This guide covers the project architecture, API, development workflow, and exten
 
 - **Purpose**: A web print management tool built on CUPS, with a separate frontend and backend.
 - **Stack**: Go 1.26 backend, Vue 3 frontend, SQLite storage, and IPP printing.
-- **Deployment**: A single binary embeds the frontend via `go:embed` and connects to external CUPS. The **all-in-one (AIO) Docker image** runs `cupsd` and `cups-web` together with LibreOffice, Java 21, the OFD converter, Ghostscript, and printing drivers.
+- **Deployment** uses a standalone binary with an existing CUPS server or separate CUPS and Web services in Docker Compose.
 - **Web-only image**: The `web-runtime` target in the same `Dockerfile` retains document conversion dependencies and connects to external CUPS via `CUPS_HOST` or `CUPS_SOCKET_PATH`. These tags end in `-web` and use `docker-compose.web.yml`. This target ships without cupsd, printer drivers, or scanning utilities.
 
 - The **standalone CUPS image** uses the `cups-runtime` target and pairs with the Web image in `docker-compose.split.yml`.
@@ -103,9 +103,9 @@ cups-web/
 │   ├── build/install-cups.sh       # Build CUPS from source
 │   └── driver/                    # Driver commands, installers, and capture-debs.sh apt hook
 ├── docker-fonts/                  # Build-time fonts and Ghostscript/fontconfig configuration
-├── entrypoint.sh                  # AIO container startup
-├── Dockerfile                     # AIO, CUPS, Web, and Web Lite
-├── docker-compose.yml             # Single AIO service
+├── entrypoint.sh                  # Standalone CUPS container startup
+├── Dockerfile                     # CUPS, Web, and Web Lite
+├── docker-compose.yml             # Separate CUPS and Web services
 ├── docker-compose.web.yml         # Web-only service with external CUPS
 └── Makefile                       # Build targets
 ```
@@ -179,7 +179,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 - The hard timeout is five minutes (`scanJobTimeout`). Derive the context from `context.Background()` so the HTTP server's `WriteTimeout=120s` cannot terminate the subprocess.
 - For PDF output, the Go library embeds the temporary PNG losslessly at the scan resolution and cleans up the PNG. This works with backends that lack direct PDF output.
 - The in-memory job table retains entries for an hour. Expiry removes the memory entry only. User-visible data lives in `scan_records` and the stored file.
-- `SCAN_DIR` controls storage and defaults to `scans/`. The AIO Compose file maps `./.scans` to `/scans`. Downloads and deletions use `os.OpenInRoot(scanDir, ...)` to guard against path traversal.
+- `SCAN_DIR` controls storage and defaults to `scans/`. Deployments with scanning enabled can set a persistent directory. Downloads and deletions use `os.OpenInRoot(scanDir, ...)` to guard against path traversal.
 - Validate device names against `scanimage -L`, round-trip resolution via `strconv.Atoi`, and allowlist mode and format (Color/Gray/Lineart and png/jpeg/pdf). Pass separate arguments to `exec.CommandContext` without invoking a shell.
 - **The eSCL/AirScan backend needs an explicit scan region** (issue #112). Without `--tl-x/--tl-y/--br-x/--br-y`, br-x/br-y round to zero and `sane_start` returns `Invalid argument`. `runScanimage` first probes with `scanimage -A`. When br-x/br-y ranges exist, pass a top-left of 0 and a bottom-right at the reported maxima. Older backends such as hpaio without these ranges keep their existing behavior. `isNumericScanValue` screens values parsed from `-A` before argument construction.
 - **Device discovery cache and preload** (issue #111). `scanimage -L` takes about 17 seconds because it queries multiple SANE backends. `scanDeviceCacheGet` caches results in process for 60 seconds by default. Override via `SCAN_DEVICES_CACHE_TTL` (`<=0` disables the cache). `GET /api/scan/devices?force=1`, used by Refresh Devices, bypasses the cache. Probe, options, and jobs validate existence from the cache. `startScanPrewarm` starts a background discovery during startup. Failed refreshes retain the previous entry. A `sync.Mutex` and `chan struct{}` coalesce concurrent requests into one subprocess.
@@ -198,7 +198,7 @@ Each item contains `name`, `uri`, `info`, `location`, and `makeAndModel`. `info`
 - A nonempty `CUPS_SOCKET_PATH` takes precedence over `CUPS_HOST`. Set an absolute path, which the application checks at startup. External cupsd can create the socket later. A failed socket connection stays in socket mode.
 - `internal/ipp/connection.go` provides centralized URI handling. Socket mode keeps queue paths and normalizes HTTP addresses to `http://localhost:631`, using `ipp://` for IPP attributes. It also normalizes job-list `job-printer-uri` values for cancellation. Historical records and scheduled jobs with TCP URIs use the same connection layer.
 - The socket path comes from the deployment environment only. Socket mode allows only the root, printer list, and printer/class queue paths, and rejects credentials, queries, fragments, and path traversal. `newSafeClient` dials the Unix socket directly and keeps timeouts, redirect restrictions, and response size limits. TCP mode uses the host/IP SSRF policy.
-- `docker-compose.web.socket.yml` demonstrates mounting the host socket directory. Containers can share a runtime directory volume. Mount the whole directory so cupsd can recreate the socket. The deployer manages directory and socket permissions. AIO keeps its default TCP mode and local driver commands.
+- `docker-compose.web.socket.yml` demonstrates mounting the host socket directory. Containers can share a runtime directory volume. Mount the whole directory so cupsd can recreate the socket. The deployer manages directory and socket permissions. The default Compose deployment connects over the CUPS Unix socket on a shared volume.
 
 ### Administrator endpoints (`/api/admin/*`)
 
@@ -233,7 +233,7 @@ Each item contains `name`, `uri`, `info`, `location`, and `makeAndModel`. `info`
 - `install`, `remove`, and `setup` must run asynchronously. Compiling drivers can take more than ten minutes, which exceeds the global `WriteTimeout=120s`. Return `202` and `jobId` immediately, and run the command in a `context.Background()` goroutine with a 30-minute hard timeout. The frontend polls `jobs/{id}`.
 - Allow one driver job at a time because apt/dpkg use a global lock. Return `409` with the active `jobId` if a job is already running.
 - Jobs are stored in memory for one hour and cleared when the process restarts.
-- After installing the HPLIP plug-in, the server saves the original installer and signature as `hplip-plugin/<arch>/<version>.zip` on the driver volume. At startup, the AIO container verifies and restores the matching version and architecture offline. It logs restore failures and continues starting. `GET /api/admin/drivers` includes the `hplipPlugin` status.
+- After installing the HPLIP plug-in, the server saves the original installer and signature as `hplip-plugin/<arch>/<version>.zip` on the driver volume. At startup, the CUPS container verifies and restores the matching version and architecture offline. It logs restore failures and continues starting. `GET /api/admin/drivers` includes the `hplipPlugin` status.
 
 > See [driver management](docs/en/driver-management.md) for the asynchronous job design and request/response shapes.
 
@@ -244,7 +244,7 @@ Each `customDebs[]` item is an informational `CustomDebPackage` with `filename`,
 #### Font management and preflight
 
 - **Storage and system synchronization**
-  - `FONTS_DIR` controls storage. The default is `/data/fonts` and the fallback is `data/fonts`. Both AIO and Web-only images mount `./.data:/data`.
+  - `FONTS_DIR` controls storage. The default is `/data/fonts` and the fallback is `data/fonts`. The Web service mounts `./.data:/data`.
   - Startup (`entrypoint.sh` step 1b) and the upload, delete, and refresh endpoints call `syncAndRefreshFonts`.
     - Symlink or copy fonts into `/usr/share/fonts/truetype/custom` and clean up orphaned symlinks for files deleted from storage.
     - Run `fc-cache -f /usr/share/fonts/truetype/custom` with a 30-second timeout.
@@ -615,7 +615,7 @@ go build -o bin/cups-web ./cmd/server && ./bin/cups-web    # :8080
 make all              # Frontend dist followed by the Go binary
 make frontend         # Frontend only
 make build            # Backend only, preferred over a bare go build ./cmd/server
-make docker-build     # AIO image
+make docker-build     # Web image
 make docker-build-web # Web-only image (cups-web:web)
 ```
 
@@ -631,25 +631,11 @@ make docker-build-web # Web-only image (cups-web:web)
 
 ### Docker Compose
 
-The AIO Compose service is `cups`, with `image: hanxi/cups-web:latest` and `network_mode: host` for mDNS multicast. CUPS uses port `631` on the host and the web server uses `LISTEN_ADDR`, default `:1180` (issue #107).
-
-| Setting | Reason |
-| --- | --- |
-| `network_mode: host` and `hostname: CUPS` | mDNS/DNS-SD multicast (5353/UDP) requires host networking to discover LAN printers and advertise AirPrint (issue #107). avahi advertises `CUPS.local`. |
-| `LISTEN_ADDR=:1180` | With host networking, the web server listens directly on host port 1180, matching the former bridge setup. |
-| `user: root` | cupsd, lpadmin, dpkg, and writes to system paths |
-| `security_opt: [apparmor:unconfined]` | Works around AppArmor denials on PVE LXC (issue #91) |
-| `./.etc:/etc/cups`, `./.data:/data`, and `./.uploads:/uploads` | Persist configuration, data, and uploads |
-| `./.drivers:/opt/cups-drivers/data` | Persist driver snapshots across restarts |
-| `./.scans:/scans` with `SCAN_DIR=/scans` | Persist scans (issue #111). Without the mount, scan records can outlive the files they reference. |
-| `/dev/bus/usb:/dev/bus/usb` with `device_cgroup_rules` | USB hot-plugging (issue #81) |
-| `/run/udev:/run/udev:ro` | Optional libusb device attributes |
-
-> Avoid mounting the host's `/run/dbus/system_bus_socket`. The old AirPrint setup borrowed host avahi (issue #94), but if avahi was unavailable on the host, the mounted socket path prevented the container's own dbus-daemon and avahi from starting (issue #107). The container starts its own dbus and avahi on the host network.
+Compose runs CUPS and Web in separate containers. CUPS uses host networking for USB and AirPrint. Web uses the shared `cups-run` volume to connect to the Unix socket and publishes `WEB_PORT` (default `1180`). Queue configuration and drivers remain on the CUPS side, and the database and uploads remain on Web. See [Docker builds](docs/en/docker-build.md#compose-configuration).
 
 ### Docker build
 
-The seven stages are `frontend-build` (node:20-slim), `java-builder` (amd64 via BUILDPLATFORM), `builder` (golang:1.26), `cups-builder` (CUPS from source), `document-runtime` (shared conversion dependencies and fonts), `web-runtime` (Web-only), and `runtime` (default AIO). Build platforms are `linux/amd64`, `arm64`, and `arm/v7`. The Web-only stage skips `cups-builder` and avoids compiling CUPS.
+The Docker targets are `cups-runtime`, `web-runtime`, and `web-lite-runtime` for amd64, arm64, and arm/v7. `web-go-runtime` prepares a full Web image for Go-only verification. The `web-runtime` and `cups-runtime` targets export the filesystems for the corresponding FPKs.
 
 > Keep `ca-certificates` in `cups-builder` for wget TLS verification in CI.
 >
@@ -662,7 +648,7 @@ The seven stages are `frontend-build` (node:20-slim), `java-builder` (amd64 via 
 ### CI/CD
 
 - `build-release.yml` cross-compiles for seven platforms. Tags matching `v*` generate formal releases. Commits on `master` update the rolling prerelease tagged `dev`, which avoids a tag/branch naming conflict.
-- `docker-publish.yml` publishes both targets for three architectures on `master` or tags matching `v*`. AIO uses `vX.Y.Z`, `latest`, and `dev`. Web-only uses `vX.Y.Z-web`, `latest-web`, and `dev-web`. Both have the same `VERSION`. The workflow begins with a Free disk space step.
+- `docker-publish.yml` publishes Web and CUPS for three architectures. Development builds also publish the Web Lite preview.
 
 ### Versioning
 

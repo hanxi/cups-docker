@@ -29,8 +29,7 @@ build:
 clean:
 	rm -f $(BINARY)
 
-docker-build:
-	docker build --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:latest .
+docker-build: docker-build-web
 
 docker-build-web:
 	docker build --target web-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web .

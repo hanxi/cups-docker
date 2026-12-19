@@ -81,7 +81,7 @@ func AuthConfigHandler(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"passkeyEnabled": passkeyCfg.Enabled,
 		"oidcEnabled":    oidcCfg.Enabled,
-		"localDevices":   !webLite && deploymentMode() != "fnos-web",
+		"localDevices":   localDevicesAvailable(),
 	}
 	if oidcCfg.Enabled {
 		resp["localLogin"] = oidcCfg.LocalLogin

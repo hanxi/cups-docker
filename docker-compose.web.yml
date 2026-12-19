@@ -1,6 +1,6 @@
 services:
   web:
-    image: hanxi/cups-web:latest-web
+    image: ${WEB_IMAGE:-hanxi/cups-web:latest-web}
     container_name: cups-web
     ports:
       - "1180:8080"

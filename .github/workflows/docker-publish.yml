@@ -30,6 +30,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify PDF submission in Web Lite
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/index.html
+          go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -74,27 +87,10 @@ jobs:
             printf '%s' "$tags"
           }
 
-          echo "aio_tags=$(tags_for '')" >> "$GITHUB_OUTPUT"
           echo "web_tags=$(tags_for -web)" >> "$GITHUB_OUTPUT"
           echo "web_lite_tags=$(tags_for -web-lite)" >> "$GITHUB_OUTPUT"
           echo "cups_tags=$(tags_for -cups)" >> "$GITHUB_OUTPUT"
           echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push cups-web (multi-arch)
-        uses: docker/build-push-action@v6
-        with:
-          context: ./
-          file: ./Dockerfile
-          target: runtime
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.tags.outputs.aio_tags }}
-          cache-from: type=gha,scope=cups-web
-          cache-to: type=gha,scope=cups-web,mode=max
 
       - name: Build and push cups-web (Web only, multi-arch)
         uses: docker/build-push-action@v6
@@ -110,7 +106,6 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           tags: ${{ steps.tags.outputs.web_tags }}
           cache-from: |
-            type=gha,scope=cups-web
             type=gha,scope=cups-web-web
           cache-to: type=gha,scope=cups-web-web,mode=max
 
@@ -124,7 +119,6 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.cups_tags }}
           cache-from: |
-            type=gha,scope=cups-web
             type=gha,scope=cups-web-cups
           cache-to: type=gha,scope=cups-web-cups,mode=max
 
@@ -143,7 +137,6 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           tags: ${{ steps.tags.outputs.web_lite_tags }}
           cache-from: |
-            type=gha,scope=cups-web
             type=gha,scope=cups-web-web-lite
           cache-to: type=gha,scope=cups-web-web-lite,mode=max
 

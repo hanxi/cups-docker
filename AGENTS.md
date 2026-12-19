@@ -16,7 +16,7 @@
 
 - **项目定位**：基于 CUPS 的 Web 打印管理工具，前后端分离
 - **技术栈**：Go 1.26（后端）+ Vue 3（前端）+ SQLite（存储）+ IPP（打印协议）
-- **部署形态**：单二进制（前端 `go:embed`）连接外部 CUPS；**单容器（AIO）Docker 镜像**（`cupsd` + `cups-web` 同容器，内置 LibreOffice + Java 21 + OFD 转换器 + Ghostscript + 打印驱动生态）
+- **部署形态**使用连接已有 CUPS 的单二进制，或由 Docker Compose 分别部署 CUPS 和 Web。
 - **仅 Web 镜像**：同一 `Dockerfile` 的 `web-runtime` 目标，保留文档转换依赖，通过 `CUPS_HOST` 或 `CUPS_SOCKET_PATH` 连接外部 CUPS；标签带 `-web` 后缀，使用 `docker-compose.web.yml`，不运行 cupsd 或安装驱动/扫描工具。
 
 - **独立 CUPS 镜像**使用 `cups-runtime` 目标，通过 `docker-compose.split.yml` 与 Web 镜像搭配部署。
@@ -103,9 +103,9 @@ cups-web/
 │   ├── build/install-cups.sh      # 源码编译 CUPS
 │   └── driver/                    # 驱动管理命令 + 安装脚本 + capture-debs.sh（apt 钩子）
 ├── docker-fonts/                  # 构建期字体与 gs/fontconfig 配置
-├── entrypoint.sh                  # AIO 容器启动脚本
-├── Dockerfile                     # AIO、CUPS、Web 和 Web Lite
-├── docker-compose.yml             # 单服务 AIO
+├── entrypoint.sh                  # 独立 CUPS 容器启动脚本
+├── Dockerfile                     # CUPS、Web 和 Web Lite
+├── docker-compose.yml             # CUPS 与 Web 分离部署
 ├── docker-compose.web.yml         # 仅 Web，连接外部 CUPS
 └── Makefile                       # 构建脚本
 ```
@@ -179,7 +179,7 @@ cups-web/
 - 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程。
 - PDF 由 Go 库按扫描分辨率无损嵌入临时 PNG，结束后清理 PNG。此路径同样适用于不支持直接输出 PDF 的扫描后端。
 - 内存态任务表保留 1 小时,过期只删内存条目,不动 `scan_records` 表与磁盘文件——那属于用户可见资产。
-- 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`;AIO 镜像里 `docker-compose.yml` 设为 `/scans` 并挂 `./.scans` 持久卷)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
+- 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`，启用扫描的部署可配置持久化目录)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
 - 命令行注入面:device 名先经 `scanimage -L` 白名单校验,resolution 走 `strconv.Atoi` 环回,mode/format 白名单(Color/Gray/Lineart × png/jpeg/pdf),全部走变参 `exec.CommandContext` 无 shell。
 - 🚫 **escl (eSCL/AirScan) 后端必须显式传扫描区域**(issue #112):不指定 `--tl-x/--tl-y/--br-x/--br-y` 时 br-x/br-y 会被 rounded 到 0,`sane_start` 报 `Invalid argument`。`runScanimage` 会先跑 `scanimage -A` 探测,存在 `br-x/br-y` range 时补一对左上 0 / 右下 max;老 backend(hpaio 无 br-x/br-y)不追加,行为保持既有。`-A` 输出被污染时通过 `isNumericScanValue` 正则守卫拒绝拼进命令行。
 - **设备发现 TTL 缓存 + 启动预热**(issue #111 复测反馈):`scanimage -L` 因为要遍历多种 SANE 后端,单次 ~17s,每次切进扫描页都等这段时间太慢。`scanDeviceCacheGet` 给结果加一层进程内 TTL 缓存(默认 60s,`SCAN_DEVICES_CACHE_TTL` 覆盖,`<=0` 禁用回退旧行为)。`GET /api/scan/devices?force=1`(前端【刷新设备】使用)绕过缓存;probe/options/jobs 的设备存在性校验命中缓存,不承担"发现设备"职责。启动后 `startScanPrewarm` 后台跑一次真调,让首访直接拿热数据。失败不覆盖已有 entry,避免"刷新失败反而丢热数据";单飞用 `sync.Mutex` + `chan struct{}`,并发请求只发一次子进程。
@@ -198,7 +198,7 @@ cups-web/
 - `CUPS_SOCKET_PATH` 非空时优先于 `CUPS_HOST`，必须是绝对路径，启动时检查语法；socket 可以由外部 cupsd 稍后创建。连接失败不回退 TCP。
 - `internal/ipp/connection.go` 统一处理请求 URI，Socket 模式保留队列路径并归一化为 `http://localhost:631`，IPP 属性使用 `ipp://`；任务列表的 `job-printer-uri` 也归一化，供取消操作使用。历史记录和定时任务的旧 TCP URI 复用该连接层。
 - socket 路径只读部署环境变量，禁止用户请求指定路径。Socket 模式仅允许根、打印机列表、打印机/类队列路径；禁止凭据、查询参数、fragment 和路径穿越。`newSafeClient` 固定 dial Unix Socket，保留超时、禁止重定向和响应大小限制；主机/IP SSRF 策略仅适用于 TCP。
-- `docker-compose.web.socket.yml` 为宿主机 socket 目录挂载示例，跨容器可共享运行目录卷。必须挂载整个目录，以适应 cupsd 重建 socket；目录/socket 权限仍由部署方管理。AIO 默认 TCP 启动及本地驱动命令不变。
+- `docker-compose.web.socket.yml` 为宿主机 socket 目录挂载示例，跨容器可共享运行目录卷。必须挂载整个目录，以适应 cupsd 重建 socket；目录/socket 权限仍由部署方管理。默认 Compose 部署通过共享卷连接 CUPS Unix Socket。
 
 ### 管理员接口（`/api/admin/*`）
 
@@ -233,7 +233,7 @@ cups-web/
 - `install` / `remove` / `setup` **必须异步**（编译型驱动耗时可达十几分钟，全局 `WriteTimeout=120s` 会 kill 同步进程）。handler 立刻 `202` + `jobId`，命令跑在 `context.Background()` goroutine（硬超时 30min），前端轮询 `jobs/{id}`。
 - **单飞**：同一时刻只允许一个驱动任务（apt/dpkg 全局锁），已有任务时返回 `409` + 正在跑的 `jobId`。
 - 任务只存内存，保留 1 小时，进程重启即丢。
-- HPLIP 插件安装成功后将原始安装包和签名保存在驱动卷的 `hplip-plugin/<arch>/<version>.zip`。AIO 启动时验签并离线恢复版本和架构匹配的插件。恢复失败仅记录日志，容器继续启动。`GET /api/admin/drivers` 返回 `hplipPlugin` 状态。
+- HPLIP 插件安装成功后将原始安装包和签名保存在驱动卷的 `hplip-plugin/<arch>/<version>.zip`。CUPS 容器启动时验签并离线恢复版本和架构匹配的插件。恢复失败仅记录日志，容器继续启动。`GET /api/admin/drivers` 返回 `hplipPlugin` 状态。
 
 > 异步模型的完整设计理由与请求/响应形状见 [docs/driver-management.md](docs/driver-management.md#异步任务模型driver_handlersgo)。
 
@@ -244,7 +244,7 @@ cups-web/
 #### 字体管理与预检要点
 
 - **物理存储与系统同步**：
-  - 落盘目录由 `FONTS_DIR` 决定（默认 `/data/fonts`，回退 `data/fonts`；AIO 与仅 Web 容器内挂载 `./.data:/data` 对应 `/data/fonts`）。
+  - 落盘目录由 `FONTS_DIR` 决定（默认 `/data/fonts`，回退 `data/fonts`；Web 容器内挂载 `./.data:/data` 对应 `/data/fonts`）。
   - 启动阶段（`entrypoint.sh` 步骤 1b）或接口触发（上传 / 删除 / 刷新）时调用 `syncAndRefreshFonts`：
     - 将字体软链接（或拷贝）到系统字体目录 `/usr/share/fonts/truetype/custom`，并清理已被物理删除的孤儿软链；
     - 执行 `fc-cache -f /usr/share/fonts/truetype/custom` 刷新 fontconfig 缓存（带 30s 超时保护）；
@@ -632,7 +632,7 @@ go build -o bin/cups-web ./cmd/server && ./bin/cups-web    # :8080
 make all            # 前端 dist + Go 二进制（必须先前端再后端）
 make frontend       # 仅前端
 make build          # 仅后端（禁止裸 go build ./cmd/server）
-make docker-build   # AIO 镜像
+make docker-build   # Web 镜像
 make docker-build-web # 仅 Web 镜像（cups-web:web）
 ```
 
@@ -648,25 +648,11 @@ make docker-build-web # 仅 Web 镜像（cups-web:web）
 
 ### docker-compose
 
-单服务 `cups`（AIO），`image: hanxi/cups-web:latest`，`network_mode: host`（mDNS 组播需要，CUPS 直接占用宿主 `631`，Web 由 `LISTEN_ADDR` 决定、默认 `:1180`，issue #107）。
-
-| 配置 | 为什么 |
-| --- | --- |
-| `network_mode: host` + `hostname: CUPS` | mDNS/DNS-SD 组播（5353/udp）桥接下出不去进不来：发现不了局域网网络打印机、AirPrint 广播不出去（issue #107）。avahi 以 `CUPS.local` 广播 |
-| `LISTEN_ADDR=:1180` | host 网络无端口映射，Web 直接监听宿主 1180，与旧桥接时代一致 |
-| `user: root` | cupsd / lpadmin / dpkg / 写系统路径 |
-| `security_opt: [apparmor:unconfined]` | PVE LXC AppArmor DENIED（issue #91） |
-| `./.etc:/etc/cups`、`./.data:/data`、`./.uploads:/uploads` | 持久化 |
-| **`./.drivers:/opt/cups-drivers/data`** | **驱动快照持久化**（删 = 重启丢驱动） |
-| **`./.scans:/scans`** + `SCAN_DIR=/scans` | **扫描产物持久化**（issue #111）；不挂则容器重启后历史扫描件全丢，DB 里的记录会指向不存在的文件 |
-| `/dev/bus/usb:/dev/bus/usb` + `device_cgroup_rules` | USB 热插拔（issue #81） |
-| `/run/udev:/run/udev:ro` | libusb 设备属性（可选） |
-
-> ⚠️ **不要挂载宿主 `/run/dbus/system_bus_socket`**：旧版为借宿主 avahi 广播 AirPrint 挂过它（issue #94），但宿主没装 avahi 时容器内自己的 dbus-daemon 会因 socket 路径被占而起不来，avahi 跟着失效（issue #107）。现已移除，host 网络下容器内自启 dbus + avahi 即可。
+Compose 将 CUPS 和 Web 部署在不同容器中。CUPS 使用宿主网络提供 USB 和 AirPrint 支持。Web 通过共享 `cups-run` 卷连接 Unix Socket，并发布 `WEB_PORT`（默认 `1180`）。队列配置及驱动位于 CUPS 端，数据库和上传目录位于 Web 端。见 [Docker 构建](docs/docker-build.md#docker-compose-配置理由)。
 
 ### Docker 构建
 
-七个阶段：`frontend-build`（node:20-slim）、`java-builder`（BUILDPLATFORM 锁 amd64）、`builder`（golang:1.26）、`cups-builder`（源码编译 CUPS）、`document-runtime`（共享转换依赖/字体）、`web-runtime`（仅 Web）和 `runtime`（默认 AIO）。覆盖 `linux/amd64` + `arm64` + `arm/v7`。`web-runtime` 不依赖 `cups-builder`，构建仅 Web 镜像时不会编译 CUPS。
+Docker 目标为 `cups-runtime`、`web-runtime` 和 `web-lite-runtime`，覆盖 amd64、arm64 和 arm/v7。`web-go-runtime` 用于纯 Go 完整版验收，飞牛使用 `web-runtime` 和 `cups-runtime` 分别导出 FPK 运行目录。
 
 > 🚨 `cups-builder` 的 `ca-certificates` 请勿删除（wget TLS 校验，删了 CI 直接崩）。
 >
@@ -679,7 +665,7 @@ make docker-build-web # 仅 Web 镜像（cups-web:web）
 ### CI/CD
 
 - **`build-release.yml`**：7 平台交叉编译。v* tag → 正式 Release；master 分支 → 滚动 `dev` prerelease（git 标签 `dev`，不用分支名，避免重名冲突）
-- **`docker-publish.yml`**：`master` / `v*` tag → 两种目标的三架构镜像。AIO 使用 `vX.Y.Z` + `latest` / `dev`，仅 Web 使用 `vX.Y.Z-web` + `latest-web` / `dev-web`；两者 `VERSION` 一致。开头有 `Free disk space` 步骤。
+- **`docker-publish.yml`** 发布三架构的 Web 和 CUPS 镜像。开发版同时发布 Web Lite 预览。
 
 ### 版本管理
 

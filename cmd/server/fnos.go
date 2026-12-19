@@ -23,10 +23,14 @@ func deploymentMode() string {
 	return os.Getenv("CUPS_WEB_DEPLOYMENT")
 }
 
+func localDevicesAvailable() bool {
+	mode := deploymentMode()
+	return !webLite && mode != "fnos-web" && mode != "docker-web"
+}
+
 func deploymentFeature(handler http.HandlerFunc, feature string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		mode := deploymentMode()
-		if webLite || mode == "fnos-web" || (mode == "fnos-aio" && feature == "install") {
+		if !localDevicesAvailable() || (deploymentMode() == "fnos-aio" && feature == "install") {
 			writeJSONError(w, http.StatusNotImplemented, "feature unavailable in this deployment")
 			return
 		}

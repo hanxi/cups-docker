@@ -24,7 +24,7 @@
 | UI 库 | `@nuxt/ui` v4（含自带的 Tailwind 主题） |
 | 样式 | Tailwind CSS v4 |
 | 图标 | `@iconify-json/lucide` |
-| PDF 处理 | `pdfjs-dist`（预览，PDF 生成统一交由后端 `/api/convert`） |
+| PDF 处理 | `pdfjs-dist` 显示预览，`docconvert` 的 WASM 版本在浏览器生成打印 PDF |
 | HEIC 兼容 | `heic2any` |
 | 包管理 | 本地开发推荐 Bun（`bun install` / `bun run dev`）；CI 与 Docker 镜像统一用 npm（`npm ci` + `npm run build`），以同时覆盖 `linux/arm/v7` 架构——Bun 官方不支持 32-bit ARM（见 [docker-build.md](docker-build.md)） |
 
@@ -32,11 +32,11 @@
 
 ### CUPS
 
-打印服务，通过 IPP 通信。AIO 镜像里由 `scripts/build/install-cups.sh` 从 OpenPrinting 源码编译（当前 `CUPS_VERSION=2.4.19`）后 overlay 覆盖 apt 版。
+Web 通过 IPP 与独立的打印服务通信。CUPS 镜像用 `scripts/build/install-cups.sh` 从 OpenPrinting 源码编译 CUPS，覆盖 apt 安装的二进制和共享库。默认 Compose 通过共享 Unix Socket 连接这两个服务。
 
 ### LibreOffice（headless）
 
-Office 文档 → PDF；同时作为 PDF 标准化的兜底链路。
+兼容版 Web 用 LibreOffice 将 Office 文档转为 PDF，并为 PDF 标准化提供兜底。纯 Go 完整版的验收镜像与 Web Lite 使用独立的构建目标。见 [Docker 构建](docker-build.md)。
 
 **⚠️ 依赖可写 `HOME`**：Dockerfile 显式 `ENV HOME=/root` + 预建 `~/.config/libreoffice`，拿不到可写 HOME 时 `--convert-to pdf` 会返回 0 但不产出 PDF（静默失败，极难排查）。
 

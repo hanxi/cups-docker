@@ -11,6 +11,7 @@ import (
 
 	"github.com/LaPingvino/inquire/canvas"
 	"github.com/LaPingvino/inquire/metafile"
+	"github.com/hanxi/cups-web/docconvert/internal/officeart/winmetafile"
 )
 
 var ErrUnsupportedImage = errors.New("unsupported OfficeArt image")
@@ -179,6 +180,12 @@ func metafilePDF(data []byte) ([]byte, error) {
 }
 
 func renderMetafilePDF(data []byte) ([]byte, error) {
+	if kind := metafile.KindOf(data); kind == metafile.EMF || kind == metafile.WMF {
+		var shared bytes.Buffer
+		if err := winmetafile.RenderPDF(data, &shared); err == nil {
+			return shared.Bytes(), nil
+		}
+	}
 	picture, err := metafile.Decode(data)
 	if err != nil {
 		return nil, err

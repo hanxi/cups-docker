@@ -1,12 +1,17 @@
 package legacyppt
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"strings"
 
+	"github.com/hanxi/cups-web/docconvert/internal/officeart"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -243,12 +248,7 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 		style.Filled = paintFlags&0x01 != 0 || paintFlags&0x08 != 0
 		style.Stroked = paintFlags&0x02 != 0
 		style.Fill = ppt2Color(record[13])
-		if record[17] > 1 && paintFlags&0x01 != 0 {
-			// PowerPoint 2.0 patterns are 8×8 monochrome masks. Keep their
-			// vector fill visible by using the mask's neutral tone until the
-			// bitmap pattern painter is available.
-			style.Fill = ppt2AverageColor(ppt2Color(record[13]), ppt2Color(record[15]))
-		}
+		patterned := record[17] > 1 && paintFlags&0x01 != 0
 		if paintFlags&0x08 != 0 && paintFlags&0x01 == 0 {
 			style.Fill = ppt2Color(record[15])
 		}
@@ -260,6 +260,15 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 			style.StrokeWidth = []float64{0, 1, 2, 4, 8, 12, 16, 3, 4, 4, 6}[record[16]]
 		}
 		item := Element{Width: box.W, Height: box.H, Transform: slidegeom.Shape(box, 0, right < left, bottom < top), Style: style}
+		if patterned {
+			mask, err := ppt2Pattern(record[17])
+			if err != nil {
+				return nil, err
+			}
+			item.Image = mask
+			item.Tile = &TileFill{Pattern: true, Foreground: ppt2Color(record[13]), Back: ppt2Color(record[15])}
+			item.Style.Filled = false
+		}
 		switch kind {
 		case 0:
 			item.Kind = Line
@@ -313,11 +322,53 @@ func ppt2Color(index byte) uint32 {
 	return 0
 }
 
-func ppt2AverageColor(a, b uint32) uint32 {
-	red := (((a >> 16) & 0xff) + ((b >> 16) & 0xff)) / 2
-	green := (((a >> 8) & 0xff) + ((b >> 8) & 0xff)) / 2
-	blue := ((a & 0xff) + (b & 0xff)) / 2
-	return red<<16 | green<<8 | blue
+// ppt2Patterns is the 8×8 monochrome pattern table used by Windows
+// PowerPoint 2.0. Each entry stores four words in display byte order.
+var ppt2Patterns = [][4]uint16{
+	{0xffff, 0xffff, 0xffff, 0xffff}, {0x0000, 0x0000, 0x0000, 0x0000},
+	{0xddff, 0x77ff, 0xddff, 0x77ff}, {0x8000, 0x0800, 0x8000, 0x0800},
+	{0xdd77, 0xdd77, 0xdd77, 0xdd77}, {0x8800, 0x2200, 0x8800, 0x2200},
+	{0xaa55, 0xaa55, 0xaa55, 0xaa55}, {0x8822, 0x8822, 0x8822, 0x8822},
+	{0x8844, 0x2211, 0x8844, 0x2211}, {0x1122, 0x4488, 0x1122, 0x4488},
+	{0xaaaa, 0xaaaa, 0xaaaa, 0xaaaa}, {0xff00, 0xff00, 0xff00, 0xff00},
+	{0x81c0, 0x6030, 0x180c, 0x0603}, {0x8103, 0x060c, 0x1830, 0x60c0},
+	{0x8888, 0x8888, 0x8888, 0x8888}, {0xff00, 0x0000, 0xff00, 0x0000},
+	{0xb130, 0x031b, 0xd8c0, 0x0c8d}, {0x8010, 0x0220, 0x0108, 0x4004},
+	{0xff80, 0x8080, 0x8080, 0x8080}, {0xff88, 0x8888, 0xff88, 0x8888},
+	{0xff80, 0x8080, 0xff08, 0x0808}, {0xeedd, 0xbb77, 0xeedd, 0xbb77},
+	{0x8040, 0x2000, 0x0204, 0x0800}, {0x8000, 0x0000, 0x0000, 0x0000},
+	{0x8244, 0x3944, 0x8201, 0x0101}, {0xf874, 0x2247, 0x8f17, 0x2271},
+	{0x55a0, 0x4040, 0x550a, 0x0404}, {0x2050, 0x8888, 0x8888, 0x0502},
+	{0xbf00, 0xbfbf, 0xb0b0, 0xb0b0}, {0x0102, 0x0408, 0x1020, 0x4080},
+	{0xaa00, 0x8000, 0x8800, 0x8000}, {0x081c, 0x22c1, 0x8001, 0x0204},
+	{0x8814, 0x2241, 0x8800, 0xaa00}, {0x40a0, 0x0000, 0x040a, 0x0000},
+	{0x0384, 0x4830, 0x0c02, 0x0101}, {0x8080, 0x413e, 0x0808, 0x14e3},
+	{0x1020, 0x54aa, 0xff02, 0x0408}, {0x7789, 0x8f8f, 0x7798, 0xf8f8},
+	{0x0008, 0x142a, 0x552a, 0x1408},
+}
+
+func ppt2Pattern(id byte) (officeart.Picture, error) {
+	if id == 0 || int(id) > len(ppt2Patterns) {
+		return officeart.Picture{}, fmt.Errorf("%w: PowerPoint 2.0 pattern %d", ErrUnsupportedLayout, id)
+	}
+	img := image.NewGray(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		word := ppt2Patterns[id-1][y/2]
+		row := byte(word >> 8)
+		if y%2 != 0 {
+			row = byte(word)
+		}
+		for x := range 8 {
+			if row&(1<<x) != 0 {
+				img.SetGray(x, y, color.Gray{Y: 255})
+			}
+		}
+	}
+	var raster bytes.Buffer
+	if err := png.Encode(&raster, img); err != nil {
+		return officeart.Picture{}, err
+	}
+	return officeart.Picture{Raster: raster.Bytes()}, nil
 }
 
 func (d *ppt2Deck) textBlocks(zoneID int) ([]string, error) {

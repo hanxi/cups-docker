@@ -1,8 +1,10 @@
 package legacyppt
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"image/png"
 	"testing"
 )
 
@@ -35,6 +37,41 @@ func TestReadPowerPoint2RejectsCyclicSlideChain(t *testing.T) {
 	binary.LittleEndian.PutUint32(data[zone2Offset:], 2)
 	if _, err := readPowerPoint2(context.Background(), data); err == nil {
 		t.Fatal("cyclic PowerPoint 2.0 slide chain was accepted")
+	}
+}
+
+func TestPowerPoint2PatternMasks(t *testing.T) {
+	for _, tc := range []struct {
+		id        byte
+		wantWhite int
+	}{
+		{id: 1, wantWhite: 64},
+		{id: 2, wantWhite: 0},
+		{id: 3, wantWhite: 56},
+	} {
+		picture, err := ppt2Pattern(tc.id)
+		if err != nil {
+			t.Fatalf("ppt2Pattern(%d): %v", tc.id, err)
+		}
+		img, err := png.Decode(bytes.NewReader(picture.Raster))
+		if err != nil {
+			t.Fatal(err)
+		}
+		white := 0
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				if r == 0xffff && g == 0xffff && b == 0xffff {
+					white++
+				}
+			}
+		}
+		if white != tc.wantWhite {
+			t.Errorf("pattern %d white pixels = %d, want %d", tc.id, white, tc.wantWhite)
+		}
+	}
+	if _, err := ppt2Pattern(40); err == nil {
+		t.Fatal("pattern outside the PowerPoint 2.0 table was accepted")
 	}
 }
 

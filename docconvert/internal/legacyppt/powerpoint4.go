@@ -158,7 +158,9 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			return nil, false
 		}
 		textID := readU32(content, 0)
+		frameID := readU32(content, 4)
 		textZone := zone(textID)
+		frameZone := zone(frameID)
 		colorScheme := ppt4ColorScheme(zone(readU32(document, 82)), readU16(content, 8), zone)
 		blocks := []ppt4TextBlock(nil)
 		structured := false
@@ -170,13 +172,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			}
 		}
 		page := Slide{Number: index + 1, Width: width, Height: height}
-		if structured {
-			for _, block := range blocks {
-				if block.Text != "" {
-					page.Elements = append(page.Elements, ppt4TextElement(block, colorScheme))
-				}
-			}
-		} else {
+		if !structured {
 			fallback, fallbackErr := ppt4TextBlocks(ctx, textZone, 0)
 			if fallbackErr != nil {
 				return nil, false
@@ -187,6 +183,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 				}, colorScheme))
 			}
 		}
+		page.Elements = ppt4FrameAndTextElements(frameZone, blocks, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme)
 		slides = append(slides, page)
 	}
 	return slides, true

@@ -278,8 +278,12 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 		t.Fatalf("got %d slides from the PP40 slide list, want 87", len(slides))
 	}
 	positionedText := false
+	vectorArtwork := 0
 	for _, slide := range slides {
 		for _, element := range slide.Elements {
+			if element.TextBox == nil && element.Kind != 0 || len(element.Paths) != 0 {
+				vectorArtwork++
+			}
 			if element.Text != "" && (element.Transform.X != 36 || element.Transform.Y != 36 || element.Width != slide.Width-72 || element.Height != slide.Height-72) {
 				positionedText = true
 			}
@@ -288,9 +292,12 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	if !positionedText {
 		t.Fatal("the PP40 corpus did not exercise recorded text-block geometry")
 	}
+	if vectorArtwork == 0 {
+		t.Fatal("the PP40 corpus did not render any supported basic vector frames")
+	}
 	paragraphStyles := false
 	for _, element := range slides[0].Elements {
-		if len(element.TextBox.Paragraphs) == 2 && element.TextBox.Paragraphs[0].FontSize == 28 &&
+		if element.TextBox != nil && len(element.TextBox.Paragraphs) == 2 && element.TextBox.Paragraphs[0].FontSize == 28 &&
 			element.TextBox.Paragraphs[0].Alignment == AlignRight && element.TextBox.Paragraphs[0].LineSpacing == 100 &&
 			element.TextBox.Paragraphs[0].After == 20 {
 			paragraphStyles = true
@@ -302,6 +309,9 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	paletteTextColor := false
 	for _, slide := range slides {
 		for _, element := range slide.Elements {
+			if element.TextBox == nil {
+				continue
+			}
 			for _, paragraph := range element.TextBox.Paragraphs {
 				paletteTextColor = paletteTextColor || paragraph.Color.Set
 				for _, run := range paragraph.Runs {
@@ -312,5 +322,34 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	}
 	if !paletteTextColor {
 		t.Fatal("the PP40 corpus did not apply slide palette colors to any text run")
+	}
+}
+
+func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
+	frames := make([]byte, 2*ppt4FrameSize)
+	putFrame := func(frame []byte, flags uint16, left, top, right, bottom int16, shape int16) {
+		binary.LittleEndian.PutUint16(frame, 1)
+		binary.LittleEndian.PutUint16(frame[2:], flags)
+		for offset, value := range map[int]int16{4: left, 6: top, 8: right, 10: bottom, 24: shape} {
+			binary.LittleEndian.PutUint16(frame[offset:], uint16(value))
+		}
+	}
+	putFrame(frames[:ppt4FrameSize], 1, 80, 160, 800, 480, 0)
+	putFrame(frames[ppt4FrameSize:], 2, 880, 160, 1680, 960, 3)
+	frames[ppt4FrameSize+12], frames[ppt4FrameSize+13] = 1, 2
+	frames[ppt4FrameSize+16], frames[ppt4FrameSize+17] = 1, 3
+	palette := make([]byte, 32)
+	binary.LittleEndian.PutUint32(palette[8:], 0x123456)
+	binary.LittleEndian.PutUint32(palette[12:], 0xabcdef)
+	blocks := []ppt4TextBlock{{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}}}
+	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette)
+	if len(got) != 2 || got[0].Text != "title" || got[1].TextBox != nil {
+		t.Fatalf("frame elements = %#v, want text followed by one shape", got)
+	}
+	shape := got[1]
+	if len(shape.Paths) != 1 || !shape.Style.Filled || !shape.Style.Stroked ||
+		shape.Style.Fill != 0x123456 || shape.Style.Stroke != 0xabcdef ||
+		shape.Width != 100 || shape.Height != 100 {
+		t.Fatalf("basic PP40 shape = %#v", shape)
 	}
 }

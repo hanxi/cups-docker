@@ -141,6 +141,8 @@ Legacy PPT preset rounded rectangles use the corner adjustment saved in the file
 
 Pure Go conversion follows the table nesting in legacy DOC files. It keeps the rows and columns of an inner table within their parent cell, with searchable text in the PDF.
 
+DOC files saved by Word 97 or later can store wide table row properties in the `Data` stream. The Go converter reads those properties and lays out the cells using the saved column boundaries, with searchable cell text. [Word binary paragraph properties](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/484822ee-a9d9-4af4-8423-29fda67a6a58)
+
 Plain-text columns in legacy DOC files support equal and unequal widths, manual column breaks, and automatic flow into the next column. Equal-width columns can balance on the final page before a continuous section break, with subsequent text below the columns. PDF text remains searchable. Tables, drawings, and footnotes within columns, as well as balancing unequal columns or around manual column breaks, still need compatibility testing.
 
 Legacy DOC can use font-specific single-line spacing in body paragraphs, columns, tables, and notes when a paragraph has a consistent, recognized Latin font metric. Saved exact, multiple, and minimum line spacing settings are honored. Legacy DOC preserves paragraph spacing set directly or inherited from styles. The document's compatibility setting determines whether adjacent paragraphs use the larger gap or add the two gaps together.

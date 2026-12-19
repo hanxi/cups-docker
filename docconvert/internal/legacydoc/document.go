@@ -264,7 +264,11 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			}
 		}
 		if paragraphStart {
-			props, _ = d.paraPropsAt(i)
+			var err error
+			props, err = d.paraPropsAt(i)
+			if err != nil {
+				return nil, fmt.Errorf("Word paragraph at CP %d: %w", i, err)
+			}
 			endOfRun = i
 			if props.tableDepth == 0 && (props.inTable || props.rowEnd) {
 				props.tableDepth = 1

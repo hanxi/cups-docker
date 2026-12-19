@@ -130,7 +130,7 @@ func wordStyles(table []byte) []wordStyle {
 			if len(papx) < 2 {
 				continue
 			}
-			props := scanParaSprms(papx[2:])
+			props, _ := scanParaSprms(papx[2:], nil)
 			styles[i].spacing = props.spacing
 			styles[i].pagination = props.pagination
 			upx = next

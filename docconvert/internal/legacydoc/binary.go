@@ -133,7 +133,7 @@ type document struct {
 	word6Text               oldTextEncoding
 
 	stream  []byte // WordDocument
-	data    []byte // Data stream with embedded picture records
+	data    []byte // Data stream with embedded pictures and paragraph properties
 	bteChpx []byte
 	pieces  []piece // sorted by cpStart
 	// btePapx is the PlcfBtePapx: fcs (n+1) and page numbers (n) of the
@@ -577,30 +577,31 @@ type paraProps struct {
 	font                      uint16 // One-based ASCII font index.
 }
 
-// paraPropsAt returns the properties of the paragraph containing index i
-// of d.text. ok is false when the file offers no paragraph properties for
-// it (Word 6/95, or an FKP the file does not contain), and the caller falls
-// back to the marks alone.
-func (d *document) paraPropsAt(i int) (props paraProps, ok bool) {
+// paraPropsAt returns the properties of the paragraph containing index i.
+// Word 6/95 and files without an FKP use the paragraph marks alone.
+func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if d.bteFc == nil {
-		return paraProps{}, false
+		return paraProps{}, nil
 	}
 	fc, ok := d.fcOf(i)
 	if !ok {
-		return paraProps{}, false
+		return paraProps{}, nil
 	}
 	grpprl, style, ok := d.papx(uint32(fc))
 	if !ok {
-		return paraProps{}, false
+		return paraProps{}, nil
 	}
-	props = scanParaSprms(grpprl)
+	props, err := scanParaSprms(grpprl, d.data)
+	if err != nil {
+		return paraProps{}, err
+	}
 	if int(style) < len(d.styles) && d.styles[style].kind == wordParagraphStyle {
 		props.spacing.inherit(d.styles[style].spacing)
 		props.pagination.inherit(d.styles[style].pagination)
 		props.fontSize = d.styles[style].size
 		props.font = d.styles[style].font
 	}
-	return props, true
+	return props, nil
 }
 
 // papx returns the paragraph property sprms and style index at file offset fc.
@@ -655,11 +656,43 @@ func (d *document) papx(fc uint32) ([]byte, uint16, bool) {
 // scanParaSprms walks a Word 97+ grpprl for the paragraph sprms the layout
 // acts on, each set by a non-zero operand. Operand sizes follow the sprm's
 // spra bits; it stops at the first sprm it cannot size.
-func scanParaSprms(grpprl []byte) (props paraProps) {
+func scanParaSprms(grpprl, data []byte) (props paraProps, err error) {
+	const (
+		sprmPHugePapx   = 0x6646
+		sprmPTableProps = 0x646b
+		maxPapxLinks    = 64
+	)
+	links := 0
+	rowLeft, halfGap := 0, 0
+	insertedRow := false
 	i := 0
+scan:
 	for i+2 <= len(grpprl) {
 		sprm := binary.LittleEndian.Uint16(grpprl[i:])
 		i += 2
+		if sprm == sprmPTableProps || sprm == sprmPHugePapx && i == 2 {
+			// These links replace the rest of the current property array.
+			// Bound the chain so cyclic or long chains cannot stall layout.
+			if len(grpprl)-i < 4 || links == maxPapxLinks {
+				return props, fmt.Errorf("%w: invalid paragraph property link", extraction.ErrMalformedDocument)
+			}
+			offset := int(binary.LittleEndian.Uint32(grpprl[i:]))
+			sizeBytes, err := slice(data, offset, 2, "paragraph property length")
+			if err != nil {
+				return props, err
+			}
+			size := int(binary.LittleEndian.Uint16(sizeBytes))
+			if size < 10 || size > 0x3fa2 {
+				return props, fmt.Errorf("%w: invalid paragraph property length %d", extraction.ErrMalformedDocument, size)
+			}
+			grpprl, err = slice(data, offset+2, size, "paragraph properties")
+			if err != nil {
+				return props, err
+			}
+			links++
+			i = 0
+			continue
+		}
 		var size int
 		switch sprm >> 13 {
 		case 0, 1:
@@ -672,11 +705,11 @@ func scanParaSprms(grpprl []byte) (props paraProps) {
 			size = 3
 		case 6:
 			if i >= len(grpprl) {
-				return props
+				break scan
 			}
 			if sprm == sprmTDefTable || sprm == sprmTDefTable10 {
 				if i+2 > len(grpprl) {
-					return props
+					break scan
 				}
 				size = int(binary.LittleEndian.Uint16(grpprl[i:])) + 1
 			} else {
@@ -684,7 +717,7 @@ func scanParaSprms(grpprl []byte) (props paraProps) {
 			}
 		}
 		if i+size > len(grpprl) {
-			return props
+			break
 		}
 		set := grpprl[i] != 0
 		switch sprm {
@@ -732,10 +765,73 @@ func scanParaSprms(grpprl []byte) (props paraProps) {
 			props.spacing.after = binary.LittleEndian.Uint16(grpprl[i:])
 		case sprmTDefTable, sprmTDefTable10:
 			props.cellEdges = tableEdges(grpprl[i : i+size])
+			insertedRow = false // TDefTable already stores the horizontal origin.
+		case 0x9601: // sprmTDxaLeft
+			rowLeft = int(int16(binary.LittleEndian.Uint16(grpprl[i:])))
+		case 0x9602: // sprmTDxaGapHalf
+			halfGap = int(int16(binary.LittleEndian.Uint16(grpprl[i:])))
+		case 0x7621: // sprmTInsert
+			if len(props.cellEdges) == 0 {
+				props.cellEdges = []int{0}
+				insertedRow = true
+			}
+			first, count := int(grpprl[i]), int(grpprl[i+1])
+			width := int(binary.LittleEndian.Uint16(grpprl[i+2:]))
+			if first >= len(props.cellEdges) || count == 0 || len(props.cellEdges)-1+count > 63 || width > 31680 {
+				return props, fmt.Errorf("%w: invalid Word table cell insertion", extraction.ErrMalformedDocument)
+			}
+			props.cellEdges = insertTableCells(props.cellEdges, first, count, width)
+		case 0x7623: // sprmTDxaCol
+			first, end := int(grpprl[i]), int(grpprl[i+1])
+			width := int(binary.LittleEndian.Uint16(grpprl[i+2:]))
+			if end >= len(props.cellEdges) || first >= end || width > 31680 {
+				return props, fmt.Errorf("%w: invalid Word table cell width", extraction.ErrMalformedDocument)
+			}
+			resizeTableCells(props.cellEdges, first, end, width)
+		case 0x5622: // sprmTDelete
+			first, end := int(grpprl[i]), int(grpprl[i+1])
+			if end >= len(props.cellEdges) || first >= end || end-first == len(props.cellEdges)-1 {
+				return props, fmt.Errorf("%w: invalid Word table cell deletion", extraction.ErrMalformedDocument)
+			}
+			width := props.cellEdges[end] - props.cellEdges[first]
+			props.cellEdges = slices.Delete(props.cellEdges, first+1, end+1)
+			for edge := first + 1; edge < len(props.cellEdges); edge++ {
+				props.cellEdges[edge] -= width
+			}
 		}
 		i += size
 	}
-	return props
+	for edge := range props.cellEdges {
+		if insertedRow {
+			props.cellEdges[edge] += rowLeft - halfGap
+		}
+		if edge > 0 && props.cellEdges[edge] <= props.cellEdges[edge-1] {
+			return props, fmt.Errorf("%w: invalid Word table column boundaries", extraction.ErrMalformedDocument)
+		}
+	}
+	return props, nil
+}
+
+func insertTableCells(edges []int, first, count, width int) []int {
+	newEdges := make([]int, len(edges)+count)
+	copy(newEdges, edges[:first+1])
+	for cell := 1; cell <= count; cell++ {
+		newEdges[first+cell] = edges[first] + cell*width
+	}
+	for edge := first + 1; edge < len(edges); edge++ {
+		newEdges[edge+count] = edges[edge] + count*width
+	}
+	return newEdges
+}
+
+func resizeTableCells(edges []int, first, end, width int) {
+	shift := edges[first] + (end-first)*width - edges[end]
+	for edge := first + 1; edge <= end; edge++ {
+		edges[edge] = edges[first] + (edge-first)*width
+	}
+	for edge := end + 1; edge < len(edges); edge++ {
+		edges[edge] += shift
+	}
 }
 
 // tableEdges reads the relative column boundaries (in twips) of TDefTableOperand.

@@ -13,6 +13,7 @@ type wordRunText struct {
 	runs  []wordTextRun
 	size  float64
 	atoms map[int]int // indivisible note markers, indexed by start offset
+	tabs  *wordStoryTabs
 }
 
 type wordTextRun struct {
@@ -56,11 +57,25 @@ func (text wordRunText) runAt(offset int) int {
 }
 
 func (l *layout) fitWordRuns(text wordRunText, line string, start int, width float64) (int, bool, error) {
+	if text.tabs != nil && strings.ContainsRune(line, '\t') {
+		// Tab fields are positioned using whole-fragment metrics. A field
+		// aligned flush right can look too wide to the per-glyph wrap pass.
+		resolved, err := l.measureWordTabbedRunLine(text, officeLine{start, start + len(line)})
+		if err != nil {
+			return 0, false, err
+		}
+		if resolved.width <= width+.001 {
+			return len(line), false, nil
+		}
+	}
 	const reference = 12
 	index := text.runAt(start)
-	return fitOfficeLine(line, width, start, text.atoms, func(offset int, fragment string, r rune, _ float64) (float64, error) {
+	return fitOfficeLine(line, width, start, text.atoms, func(offset int, fragment string, r rune, measured float64) (float64, error) {
 		for offset >= text.runs[index].end {
 			index++
+		}
+		if r == '\t' && text.tabs != nil {
+			return text.tabs.advance(measured, offset), nil
 		}
 		if err := l.setWordFont(text.runs[index].face, reference); err != nil {
 			return 0, err
@@ -90,6 +105,9 @@ type wordRunLine struct {
 }
 
 func (l *layout) measureWordRunLine(text wordRunText, span officeLine) (wordRunLine, error) {
+	if text.tabs != nil {
+		return l.measureWordTabbedRunLine(text, span)
+	}
 	var line wordRunLine
 	for start, index := span.start, text.runAt(span.start); start < span.end; index++ {
 		run := text.runs[index]
@@ -155,6 +173,10 @@ func (l *layout) drawWordRunLine(line wordRunLine, x, y, width, height float64, 
 		x += max(0, width-line.width)
 	}
 	for _, fragment := range line.fragments {
+		if fragment.text == "" {
+			x += fragment.advance
+			continue
+		}
 		if err := l.setWordFont(fragment.face, fragment.size); err != nil {
 			return err
 		}

@@ -113,6 +113,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 Single-column body text in legacy DOC supports widow and orphan control. When page space allows, the first and last lines of a split paragraph each stay on the same page as an adjacent line. The converter honors explicit settings in styles and direct paragraph formatting.
 
+Legacy DOC headers, footers, and tables inside them use the document’s default tab interval and support left, center, right, and decimal-point tabs from paragraph styles or direct formatting. Tab leaders still require compatibility testing. When the input has a supplied filename, plain `FILENAME` fields use its base name. Date fields and filename fields that request a full path use their saved results.
+
 For Latin text in legacy DOC runs that select Arial Narrow, Arial Black, or DejaVu Sans, the converter uses bundled DejaVu Sans regular or bold. Native Go and WASM measure text with the same fonts and embed the glyphs used in the PDF, keeping the text searchable. Chinese text and glyphs missing from the substitute use the document converter's fallback font.
 
 Native Go and WASM embed Noto Sans Gothic for missing Gothic letters in PPTX output, keeping mixed-script PDF text searchable. Characters outside the available fonts produce a missing-glyph warning. A text box with shape autofit uses its text and insets to determine its size, including when the source height is zero.

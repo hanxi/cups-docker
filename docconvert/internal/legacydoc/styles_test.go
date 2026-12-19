@@ -6,6 +6,41 @@ import (
 	"testing"
 )
 
+func TestWordStyleTabsMergeWithParagraphOverrides(t *testing.T) {
+	le := binary.LittleEndian
+	table := []byte{4, 0, 2, 0, 10, 0}
+	addStyle := func(parent uint16, sprms []byte) {
+		body := make([]byte, 14)
+		le.PutUint16(body[2:], parent<<4|1)
+		body = le.AppendUint16(body, uint16(2+len(sprms)))
+		body = le.AppendUint16(body, 0)
+		body = append(body, sprms...)
+		table = le.AppendUint16(table, uint16(len(body)))
+		table = append(table, body...)
+	}
+	// Add center at 216 pt and right at 432 pt, then clear the center
+	// stop and add a decimal stop at 160 pt in the derived style.
+	addStyle(0xfff, []byte{0x0d, 0xc6, 8, 0, 2, 0xe0, 0x10, 0xc0, 0x21, 1, 2})
+	addStyle(0, []byte{0x0d, 0xc6, 7, 1, 0xe0, 0x10, 1, 0x80, 0x0c, 3})
+	styles := wordStyles(table)
+	want := []TabStop{{3200, TabDecimal}, {8640, TabRight}}
+	if len(styles) != 2 || !slices.Equal(styles[1].tabs, want) {
+		t.Fatalf("derived style tab stops = %+v, want %+v", styles, want)
+	}
+	// A PChgTabs with extended sizing clears a range of positions and
+	// is followed by a normal justification operand in the same PAPX.
+	direct, err := scanParaSprms([]byte{0x15, 0xc6, 255, 1, 0x81, 0x0c, 2, 0, 1, 0xa0, 0x0f, 0, 0x03, 0x24, 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := applyTabChanges(styles[1].tabs, direct.tabChanges), []TabStop{{4000, TabLeft}, {8640, TabRight}}; !slices.Equal(got, want) || direct.alignment != "center" {
+		t.Fatalf("direct tabs = %+v, want %+v, alignment %q", got, want, direct.alignment)
+	}
+	if !slices.Equal(styles[1].tabs, want) {
+		t.Fatal("direct formatting changed the inherited style")
+	}
+}
+
 func TestWordStyleSpacingInheritsSettingsIndependently(t *testing.T) {
 	le := binary.LittleEndian
 	table := []byte{4, 0, 4, 0, 10, 0}

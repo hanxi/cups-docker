@@ -54,10 +54,16 @@ func (l *layout) measureWordBlock(block legacydoc.Block, width float64, replaceF
 			width: placement.box.W, height: placement.box.H,
 		}}, placement.box.H, nil
 	}
-	if len(block.FontSizes) != 0 {
+	if len(block.FontSizes) != 0 || block.DefaultTab > 0 {
 		text, err := l.prepareWordRuns(block, wordItemFontSize, replaceField)
 		if err != nil {
 			return nil, 0, err
+		}
+		if block.DefaultTab > 0 {
+			text.tabs, err = l.measureWordTabs(text, block.Tabs, block.DefaultTab)
+			if err != nil {
+				return nil, 0, err
+			}
 		}
 		lines, err := l.wordRunLines(text, width)
 		if err != nil {

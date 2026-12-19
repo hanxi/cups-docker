@@ -33,6 +33,17 @@ func (l *layout) prepareWordRuns(block legacydoc.Block, size float64, replace fu
 		if run.Size == 0 {
 			run.Size = size
 		}
+		if block.DefaultTab > 0 {
+			for before, after, found := strings.Cut(text, "\t"); found; before, after, found = strings.Cut(text, "\t") {
+				if err := l.appendWordText(&body, before, run.Size, run.Face); err != nil {
+					return wordRunText{}, err
+				}
+				if err := body.append("\t", run.Size, 0, run.Face); err != nil {
+					return wordRunText{}, err
+				}
+				text = after
+			}
+		}
 		if err := l.appendWordText(&body, text, run.Size, run.Face); err != nil {
 			return wordRunText{}, err
 		}

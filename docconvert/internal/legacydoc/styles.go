@@ -82,6 +82,7 @@ type wordStyle struct {
 	font       uint16 // One-based ASCII font index.
 	spacing    paragraphSpacing
 	pagination paragraphPagination
+	tabs       []TabStop
 }
 
 // wordStyles resolves the supported inherited properties from the stylesheet.
@@ -97,7 +98,8 @@ func wordStyles(table []byte) []wordStyle {
 		return nil
 	}
 	type styleRecord struct {
-		parent uint16
+		parent     uint16
+		tabChanges []tabChange
 		wordStyle
 	}
 	styles := make([]styleRecord, count)
@@ -133,6 +135,7 @@ func wordStyles(table []byte) []wordStyle {
 			props, _ := scanParaSprms(papx[2:], nil)
 			styles[i].spacing = props.spacing
 			styles[i].pagination = props.pagination
+			styles[i].tabChanges = props.tabChanges
 			upx = next
 			if upxCount < 2 {
 				continue
@@ -147,6 +150,7 @@ func wordStyles(table []byte) []wordStyle {
 	result := make([]wordStyle, count)
 	for i := range styles {
 		result[i].kind = styles[i].kind
+		var inheritedTabs [][]tabChange
 		// Limit the walk for cyclic or deeply nested styles in malformed files.
 		for parent, depth := i, 0; parent < count && depth < 64; depth++ {
 			style := styles[parent]
@@ -155,6 +159,9 @@ func wordStyles(table []byte) []wordStyle {
 			}
 			result[i].spacing.inherit(style.spacing)
 			result[i].pagination.inherit(style.pagination)
+			if len(style.tabChanges) != 0 {
+				inheritedTabs = append(inheritedTabs, style.tabChanges)
+			}
 			if result[i].size == 0 {
 				result[i].size = style.size
 			}
@@ -165,6 +172,9 @@ func wordStyles(table []byte) []wordStyle {
 				break
 			}
 			parent = int(style.parent)
+		}
+		for j := len(inheritedTabs) - 1; j >= 0; j-- {
+			result[i].tabs = applyTabChanges(result[i].tabs, inheritedTabs[j])
 		}
 	}
 	return result

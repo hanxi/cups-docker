@@ -3,12 +3,67 @@ package docconvert
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestLegacyWordFooterPositionsMixedSizeTextAndPageFieldsAtTabStops(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, make(map[OfficeWarning]bool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "Author\tPage\x02\tDate"
+	section := legacydoc.Section{
+		Width: 612, Height: 792, Left: 90, Right: 90, Top: 72, Bottom: 72,
+		HeaderDistance: 36, FooterDistance: 36, Break: 2,
+		Blocks: []legacydoc.Block{{Text: "Body"}},
+	}
+	section.Furniture[legacydoc.OddFooter] = []legacydoc.Block{{
+		Text: text, DefaultTab: 36,
+		Tabs: []legacydoc.TabStop{{Position: 4320, Alignment: legacydoc.TabCenter}, {Position: 8640, Alignment: legacydoc.TabRight}},
+		FontSizes: []legacydoc.FontSizeRun{
+			{End: len("Author\t"), Size: 9}, {End: len("Author\tPage\x02\t"), Size: 12}, {End: len(text), Size: 11},
+		},
+	}}
+	if err := l.renderLegacyWord([]legacydoc.Section{section}, 1); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := l.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := make(map[string][3]float64)
+	for _, word := range contents.Words {
+		if len(word.Chars) != 0 {
+			positions[word.Text] = [3]float64{word.Bounds.X0, word.Bounds.X1, word.Chars[0].Origin.Y}
+		}
+	}
+	author, number, date := positions["Author"], positions["Page1"], positions["Date"]
+	if math.Abs(author[0]-90) > .5 || math.Abs((number[0]+number[1])/2-306) > .5 || math.Abs(date[1]-522) > .5 {
+		t.Fatalf("unexpected tab positions: %+v", positions)
+	}
+	if math.Abs(author[2]-number[2]) > .001 || math.Abs(number[2]-date[2]) > .001 {
+		t.Fatalf("tab fields do not share a baseline: %+v", positions)
+	}
+}
 
 func TestLegacyWordPageFurnitureWithPageNumbers(t *testing.T) {
 	ctx := t.Context()

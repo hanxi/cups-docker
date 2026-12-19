@@ -42,6 +42,28 @@ func TestDeletedHeaderStoriesCanLeaveStaleOffsets(t *testing.T) {
 	}
 }
 
+func TestFilenameFieldUsesOnlyTheNamedDocumentBase(t *testing.T) {
+	d := document{
+		filename: printableFileBase("C:\\private\\Renamed\t\x02 document.doc"),
+		text:     []rune("Field: \x13 FILENAME \\* MERGEFORMAT \x14Old name.doc\x15 / \x13 FILENAME \\p \x14C:\\Original folder\\Old name.doc\x15\r"),
+	}
+	blocks, err := d.paragraphs(t.Context(), 0, len(d.text), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Field: Renamed document.doc / C:\\Original folder\\Old name.doc"; len(blocks) != 1 || blocks[0].Text != want {
+		t.Fatalf("field text = %+v, want %q", blocks, want)
+	}
+	d.filename = ""
+	blocks, err = d.paragraphs(t.Context(), 0, len(d.text), true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Field: Old name.doc / C:\\Original folder\\Old name.doc"; len(blocks) != 1 || blocks[0].Text != want {
+		t.Fatalf("unnamed field text = %+v, want %q", blocks, want)
+	}
+}
+
 func TestHeaderStoriesInheritOrClearBySection(t *testing.T) {
 	var d document
 	sections := make([]Section, 2)

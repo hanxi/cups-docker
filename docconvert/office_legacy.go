@@ -15,7 +15,7 @@ import (
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 )
 
-func (c *OfficeConverter) convertLegacyDocument(ctx context.Context, data []byte, dst io.Writer, format string) ([]OfficeWarning, error) {
+func (c *OfficeConverter) convertLegacyDocument(ctx context.Context, data []byte, dst io.Writer, format, filename string) ([]OfficeWarning, error) {
 	warnings := map[OfficeWarning]bool{OfficeLayoutChanged: true}
 	layout, err := c.newLayout(ctx, warnings)
 	if err != nil {
@@ -23,7 +23,7 @@ func (c *OfficeConverter) convertLegacyDocument(ctx context.Context, data []byte
 	}
 	if format == "doc" {
 		var sections []legacydoc.Section
-		sections, err = legacydoc.Read(ctx, data)
+		sections, err = legacydoc.ReadNamed(ctx, data, filename)
 		if err == nil {
 			err = layout.fitWordTextBoxes(sections)
 		}

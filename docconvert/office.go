@@ -91,7 +91,7 @@ func (c *OfficeConverter) ConvertNamed(ctx context.Context, src io.ReaderAt, siz
 			return nil, err
 		}
 		if format == "doc" || format == "ppt" {
-			return c.convertLegacyDocument(ctx, content, dst, format)
+			return c.convertLegacyDocument(ctx, content, dst, format, filename)
 		}
 		legacyWorkbook, err = legacyxls.Convert(ctx, content)
 		if err != nil {

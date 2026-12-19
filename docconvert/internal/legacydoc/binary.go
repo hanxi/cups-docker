@@ -122,6 +122,7 @@ type piece struct {
 type document struct {
 	// Text stories retain their file CPs.
 	text                    []rune
+	filename                string
 	ccpText, ccpFtn, ccpHdd int
 	headerTable             []byte
 	facingPages             bool
@@ -573,6 +574,8 @@ type paraProps struct {
 	cellEdges                 []int
 	alignment                 string
 	spacing                   paragraphSpacing
+	tabs                      []TabStop
+	tabChanges                []tabChange
 	fontSize                  uint16 // half-points
 	font                      uint16 // One-based ASCII font index.
 }
@@ -598,9 +601,11 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if int(style) < len(d.styles) && d.styles[style].kind == wordParagraphStyle {
 		props.spacing.inherit(d.styles[style].spacing)
 		props.pagination.inherit(d.styles[style].pagination)
+		props.tabs = d.styles[style].tabs
 		props.fontSize = d.styles[style].size
 		props.font = d.styles[style].font
 	}
+	props.tabs = applyTabChanges(props.tabs, props.tabChanges)
 	return props, nil
 }
 
@@ -712,6 +717,11 @@ scan:
 					break scan
 				}
 				size = int(binary.LittleEndian.Uint16(grpprl[i:])) + 1
+			} else if sprm == 0xc615 && grpprl[i] == 255 {
+				size = extendedTabSize(grpprl[i:])
+				if size == 0 {
+					break scan
+				}
 			} else {
 				size = int(grpprl[i]) + 1
 			}
@@ -721,6 +731,10 @@ scan:
 		}
 		set := grpprl[i] != 0
 		switch sprm {
+		case 0xc60d, 0xc615: // sprmPChgTabsPapx, sprmPChgTabs
+			if change, ok := readTabChange(grpprl[i+1:i+size], sprm == 0xc615); ok {
+				props.tabChanges = append(props.tabChanges, change)
+			}
 		case 0x2403, 0x2461: // Physical or logical paragraph justification.
 			switch grpprl[i] {
 			case 1:

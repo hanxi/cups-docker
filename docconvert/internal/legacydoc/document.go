@@ -2,8 +2,10 @@ package legacydoc
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -24,6 +26,8 @@ type Block struct {
 	SeparateParagraphSpacing bool
 	FontSize                 float64
 	FontSizes                []FontSizeRun
+	Tabs                     []TabStop
+	DefaultTab               float64 // Points between automatic tab stops.
 	LineSpacing              LineSpacing
 	SingleLineHeightScale    float64 // Zero when the source font metrics are unavailable.
 	PageBreakBefore          bool
@@ -65,6 +69,11 @@ type wordTableLevel struct {
 
 // Read returns the printable sections of a binary Word document.
 func Read(ctx context.Context, data []byte) ([]Section, error) {
+	return ReadNamed(ctx, data, "")
+}
+
+// ReadNamed refreshes base-name FILENAME fields for a named input.
+func ReadNamed(ctx context.Context, data []byte, filename string) ([]Section, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -76,6 +85,7 @@ func Read(ctx context.Context, data []byte) ([]Section, error) {
 	if err != nil {
 		return nil, err
 	}
+	doc.filename = printableFileBase(filename)
 	ranges := doc.sections
 	if len(ranges) == 0 {
 		ranges = []sectionRange{{end: doc.ccpText, page: defaultSection()}}
@@ -125,6 +135,12 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	// Dop2000.Copts supersedes the older additive paragraph spacing.
 	// Its second DWORD includes fDontUseHTMLParagraphAutoSpacing.
 	separateSpacing := len(d.noteDop) < 516 || d.noteDop[512]&4 != 0
+	defaultTab := 36.0
+	if len(d.noteDop) >= 12 {
+		if twips := binary.LittleEndian.Uint16(d.noteDop[10:12]); twips > 0 {
+			defaultTab = float64(twips) / 20
+		}
+	}
 	var result []Block
 	var text strings.Builder
 	var notes []NoteRef
@@ -177,6 +193,9 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	}
 	takeText := func(block Block) Block {
 		block.Text = text.String()
+		if header && strings.ContainsRune(block.Text, '\t') {
+			block.Tabs, block.DefaultTab = props.tabs, defaultTab
+		}
 		block.SeparateParagraphSpacing = separateSpacing
 		block.KeepLines = props.pagination.value&keepParagraphLines != 0
 		block.KeepWithNext = props.pagination.value&keepWithFollowingParagraph != 0
@@ -310,16 +329,16 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			}
 			field := &fields[n-1]
 			if field.instruction && !field.hasResult {
-				marker := rune(0)
-				if header && skipped == 1 {
+				value := ""
+				if skipped == 1 {
 					var err error
-					marker, err = pageField(d.text[field.codeStart:i])
+					value, err = d.printableField(d.text[field.codeStart:i], header)
 					if err != nil {
 						return nil, err
 					}
 				}
-				if marker != 0 {
-					putText(i, string(marker)) // Keep suppressing the cached result.
+				if value != "" {
+					putText(i, value) // Keep suppressing the cached result.
 				} else if ch == 0x14 {
 					skipped--
 					field.instruction = false
@@ -427,7 +446,11 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			pageBreak = true
 			paragraphStart = true
 		case '\t':
-			putText(i, "    ")
+			if header {
+				putText(i, "\t")
+			} else {
+				putText(i, "    ")
+			}
 		default:
 			if ch >= 0x20 {
 				putText(i, string(ch))
@@ -443,4 +466,41 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		appendParagraph()
 	}
 	return result, nil
+}
+
+func printableFileBase(name string) string {
+	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	if name == "." || name == ".." || name == "/" {
+		return ""
+	}
+	return name
+}
+
+func (d *document) printableField(code []rune, header bool) (string, error) {
+	if d.filename != "" {
+		fields := strings.Fields(string(code))
+		if len(fields) > 0 && strings.EqualFold(fields[0], "FILENAME") {
+			for mods := fields[1:]; len(mods) > 0; mods = mods[2:] {
+				if len(mods) < 2 || mods[0] != "\\*" ||
+					!strings.EqualFold(mods[1], "MERGEFORMAT") && !strings.EqualFold(mods[1], "CHARFORMAT") {
+					return "", nil // Keep cached values for other switches, including full paths.
+				}
+			}
+			return d.filename, nil
+		}
+	}
+	if header {
+		marker, err := pageField(code)
+		if marker != 0 {
+			return string(marker), err
+		}
+		return "", err
+	}
+	return "", nil
 }

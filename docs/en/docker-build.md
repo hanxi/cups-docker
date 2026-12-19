@@ -82,7 +82,7 @@ go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
 
-`docconvert/testdata/legacy/` contains Apache POI samples under Apache-2.0. It covers Word 6/95/97+, Excel 5/95/BIFF8, and PowerPoint 95/97–2003. The regression test verifies that each file produces a valid PDF, that the first page renders, and that representative body text remains searchable. The WASM command above compares page dimensions, text, and rendered output page by page between native Go and the browser. `SOURCES.md` in the sample directory records provenance and licensing.
+`docconvert/testdata/legacy/` contains Apache POI samples under Apache-2.0. It covers Word 6/95/97+, Excel 5/95/BIFF8, and PowerPoint 95/97–2003. The regression test verifies that each file produces a valid PDF, that the first page renders, and that representative body text remains searchable. The WASM command above compares page dimensions, text, and rendered output page by page between native Go and the browser. `SOURCES.md` in the sample directory records provenance and licensing. PowerPoint 4.0 `PP40` streams are not in the corpus and do not have a Go parser yet. They use a pre-PowerPoint 95 zone format without a published Microsoft specification, so this remains an unimplemented legacy PPT case.
 
 Single-column body text in legacy DOC supports widow and orphan control. When page space allows, the first and last lines of a split paragraph each stay on the same page as an adjacent line. The converter honors explicit settings in styles and direct paragraph formatting.
 

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type sheetBandRun struct {
@@ -33,11 +34,11 @@ func (sheet *sheetPagination) bandText(value string, page, total int) ([3][]shee
 		if !command || rest == "" {
 			break
 		}
-		code := rest[0]
-		value = rest[1:]
+		code, width := utf8.DecodeRuneInString(rest)
+		value = rest[width:]
 		switch code {
 		case 'L', 'C', 'R':
-			section = strings.IndexByte("LCR", code)
+			section = strings.IndexRune("LCR", code)
 			continue
 		case 'P':
 			literal = strconv.Itoa(page)
@@ -88,7 +89,15 @@ func (sheet *sheetPagination) bandText(value string, page, total int) ([3][]shee
 			sizes[section], value = float64(size), rest[n:]
 			continue
 		default:
-			return bands, fmt.Errorf("%w: unsupported worksheet header or footer command &%c", ErrUnsupportedOffice, code)
+			if sheet.metadata.legacyBandFontSize == 0 || strings.ContainsRune("DTGZ", code) {
+				return bands, fmt.Errorf("%w: unsupported worksheet header or footer command &%c", ErrUnsupportedOffice, code)
+			}
+			// MS-XLS treats unknown escapes as empty tokens. Preserve the
+			// following text so legacy workbooks print as they do in Calc.
+			if code < ' ' {
+				value = rest // Control characters are outside the BIFF token grammar.
+			}
+			continue
 		}
 		bands[section] = append(bands[section], sheetBandRun{literal, sizes[section]})
 	}

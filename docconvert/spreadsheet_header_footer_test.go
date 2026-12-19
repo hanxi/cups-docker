@@ -3,6 +3,7 @@ package docconvert
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func TestLegacyXLSPrintsSearchablePageFurniture(t *testing.T) {
 	variants := make([]byte, 38)
 	le.PutUint16(variants, 0x089c)
 	le.PutUint16(variants[28:], 1|2|8)
-	for i, text := range []string{"&CSecond page", "&R&P of &N", "&LFirst &A", "&R&P of &N"} {
+	for i, text := range []string{"&CSecond page", "&LPage &[PAGE]&R&P of &N", "&LFirst &A", "&R&P of &N"} {
 		value := wide(text)
 		le.PutUint16(variants[30+i*2:], le.Uint16(value))
 		variants = append(variants, value...)
@@ -70,7 +71,7 @@ func TestLegacyXLSPrintsSearchablePageFurniture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	want := [3][]string{{"First " + label, "Alpha", "4 of 3"}, {"Second page", "Beta", "5 of 3"}, {"Résumé & figures historical & figures.xls", "Gamma", "6 of 6"}}
+	want := [3][]string{{"First " + label, "Alpha", "4 of 3"}, {"Second page", "Beta", "Page PAGE]", "5 of 3"}, {"Résumé & figures historical & figures.xls", "Gamma", "6 of 6"}}
 	if reader.NumPages() != len(want) {
 		t.Fatalf("PDF pages = %d, want %d", reader.NumPages(), len(want))
 	}
@@ -88,6 +89,30 @@ func TestLegacyXLSPrintsSearchablePageFurniture(t *testing.T) {
 				t.Errorf("page %d missing %q in %q", i+1, line, content.Text)
 			}
 		}
+	}
+}
+
+func TestLegacyXLSBandUnknownEscapesKeepFollowingText(t *testing.T) {
+	sheet := sheetPagination{metadata: sheetPrintData{legacyBandFontSize: 10}}
+	bands, err := sheet.bandText("&C&[TAB] &界text &&&", 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var center strings.Builder
+	for _, run := range bands[1] {
+		center.WriteString(run.text)
+	}
+	if got, want := center.String(), "TAB] text &"; got != want {
+		t.Errorf("center header = %q, want %q", got, want)
+	}
+	for _, code := range []string{"&D", "&T", "&G", "&Z"} {
+		if _, err := sheet.bandText(code, 1, 1); !errors.Is(err, ErrUnsupportedOffice) {
+			t.Errorf("legacy header with %q returned %v, want ErrUnsupportedOffice", code, err)
+		}
+	}
+	modern := sheetPagination{}
+	if _, err := modern.bandText("&KABCDEFtitle", 1, 1); !errors.Is(err, ErrUnsupportedOffice) {
+		t.Errorf("OOXML color command returned %v, want ErrUnsupportedOffice", err)
 	}
 }
 

@@ -105,11 +105,19 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 	if err != nil {
 		return err
 	}
-	var legacyDigitWidth float64
+	var legacyDigitWidth, legacyDefaultPadding float64
 	if legacy != nil && len(legacy.ColumnWidths) > 0 {
-		legacyDigitWidth, err = l.sheetDigitWidth(legacy.NormalFontSize)
-		if err != nil {
-			return err
+		legacyDigitWidth = legacy.NormalDigitWidth
+		if legacyDigitWidth == 0 {
+			legacyDigitWidth, err = l.sheetDigitWidth(legacy.NormalFontSize)
+			if err != nil {
+				return err
+			}
+		} else {
+			// Reproduce Calc's font-size-dependent expansion of BIFF's
+			// integer default column width. Explicit widths already encode it.
+			paddingInDigitUnits := (40960/max(legacy.NormalFontSize*20-15, 60) + 50) / 256
+			legacyDefaultPadding = paddingInDigitUnits * legacyDigitWidth
 		}
 	}
 	warnings[OfficeLayoutChanged] = true
@@ -175,7 +183,9 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			metadata.cellFormats = legacy.CellFormats[name]
 			metadata.rowBreaks = legacy.RowBreaks[name]
 			metadata.columnBreaks = legacy.ColumnBreaks[name]
-			metadata.columnMetrics = sheetColumnMetrics{legacy: legacy.ColumnWidths[name], digitWidth: legacyDigitWidth}
+			metadata.columnMetrics = sheetColumnMetrics{
+				legacy: legacy.ColumnWidths[name], digitWidth: legacyDigitWidth, defaultPadding: legacyDefaultPadding,
+			}
 		}
 		if metadata.cols == 0 && metadata.rows == 0 && len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes) == 0 {
 			continue
@@ -320,8 +330,9 @@ func (l *layout) sheetDigitWidth(size float64) (float64, error) {
 }
 
 type sheetColumnMetrics struct {
-	legacy     legacyxls.ColumnWidths
-	digitWidth float64
+	legacy         legacyxls.ColumnWidths
+	digitWidth     float64
+	defaultPadding float64
 }
 
 func (m sheetColumnMetrics) points(book *excelize.File, sheet string, column int) (float64, error) {
@@ -339,7 +350,11 @@ func (m sheetColumnMetrics) points(book *excelize.File, sheet string, column int
 	if m.legacy.Default != nil {
 		width := float64(*m.legacy.Default) * m.digitWidth / 256
 		if m.legacy.DefaultNeedsPadding {
-			width += 5 * 72.0 / 96 // Five pixels of cell padding and borders at 96 DPI.
+			padding := m.defaultPadding
+			if padding == 0 {
+				padding = 5 * 72.0 / 96 // Fallback for unknown font metrics.
+			}
+			width += padding
 		}
 		return width, nil
 	}

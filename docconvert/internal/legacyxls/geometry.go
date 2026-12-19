@@ -28,6 +28,11 @@ func (s *sink) readSheetGeometry(offset int) error {
 	if err != nil {
 		return err
 	}
+	// These are the legacy Excel normal margins. Saved BIFF margins
+	// override each side independently below.
+	*margins.Left, *margins.Right = .75, .75
+	*margins.Top, *margins.Bottom = 1, 1
+	*margins.Header, *margins.Footer = .5, .5
 	var drawings []byte
 	var objects []sheetObject
 	var continuedDrawing bool

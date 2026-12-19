@@ -16,8 +16,9 @@ type drawingText struct {
 }
 
 type drawingFont struct {
-	size  float64
-	color uint16
+	size         float64
+	color        uint16
+	digitAdvance float64
 }
 
 type ShapeText struct {

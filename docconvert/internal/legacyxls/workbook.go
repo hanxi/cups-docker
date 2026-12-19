@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyxls/biff"
@@ -66,22 +67,23 @@ type PageBreak struct{ After, Min, Max int }
 
 // Workbook carries an in-memory OOXML sheet and BIFF print metadata.
 type Workbook struct {
-	Cells          *bytes.Buffer
-	BandFontSize   float64
-	NormalFontSize float64
-	Order          []string
-	SheetLabels    map[string]string
-	Charts         map[string][]sheetplot.Chart
-	Pictures       map[string][]Picture
-	Shapes         map[string][]Shape
-	ChartSheets    map[string]bool
-	PrintGrids     map[string]bool
-	PrintHeadings  map[string]bool
-	PrintScales    map[string]int
-	CellFormats    map[string]map[int]biff.CellFormat
-	RowBreaks      map[string][]PageBreak
-	ColumnBreaks   map[string][]PageBreak
-	ColumnWidths   map[string]ColumnWidths
+	Cells            *bytes.Buffer
+	BandFontSize     float64
+	NormalFontSize   float64
+	NormalDigitWidth float64 // Points. Zero when the Normal font's metrics are unavailable.
+	Order            []string
+	SheetLabels      map[string]string
+	Charts           map[string][]sheetplot.Chart
+	Pictures         map[string][]Picture
+	Shapes           map[string][]Shape
+	ChartSheets      map[string]bool
+	PrintGrids       map[string]bool
+	PrintHeadings    map[string]bool
+	PrintScales      map[string]int
+	CellFormats      map[string]map[int]biff.CellFormat
+	RowBreaks        map[string][]PageBreak
+	ColumnBreaks     map[string][]PageBreak
+	ColumnWidths     map[string]ColumnWidths
 }
 
 type workbookCatalog struct {
@@ -93,6 +95,7 @@ type workbookCatalog struct {
 	pictureGroup        []byte
 	bandFontSize        float64
 	normalFontSize      float64
+	normalDigitWidth    float64
 	drawingFonts        []drawingFont
 	drawingPalette      []uint32
 }
@@ -147,6 +150,7 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	rendered.ColumnBreaks = adapter.columnBreaks
 	rendered.BandFontSize = catalog.bandFontSize
 	rendered.NormalFontSize = catalog.normalFontSize
+	rendered.NormalDigitWidth = catalog.normalDigitWidth
 	rendered.ColumnWidths = adapter.columnWidths
 	rendered.RowBreaks = adapter.rowBreaks
 	rendered.PrintScales = adapter.printScales
@@ -275,10 +279,15 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 				catalog.bandFontSize = 10
 			}
 			catalog.normalFontSize = catalog.bandFontSize
+			normal, _ := drawingFontForID(catalog.drawingFonts, 0)
 			if normalXF >= 0 && normalXF < len(xfFonts) {
 				if font, ok := drawingFontForID(catalog.drawingFonts, xfFonts[normalXF]); ok {
-					catalog.normalFontSize = font.size
+					normal = font
 				}
+			}
+			if normal.size > 0 && normal.size <= 409 {
+				catalog.normalFontSize = normal.size
+				catalog.normalDigitWidth = normal.digitAdvance * normal.size
 			}
 			return catalog, applyPrintNames(catalog.sheets, names, references, internalBooks, catalog.biff8)
 		case 0x002f:
@@ -292,6 +301,9 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 				var font drawingFont
 				if len(rec.data) >= 6 {
 					font.size, font.color = float64(le.Uint16(rec.data))/20, le.Uint16(rec.data[4:])
+				}
+				if len(rec.data) > 14 {
+					font.digitAdvance = standardFontDigitAdvance(rec.data[14:], catalog.biff8)
 				}
 				catalog.drawingFonts = append(catalog.drawingFonts, font)
 			}
@@ -369,5 +381,43 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 				})
 			}
 		}
+	}
+}
+
+// standardFontDigitAdvance uses the metrics shared by these Office fonts and
+// their Liberation substitutes, regardless of the font used to draw the PDF.
+func standardFontDigitAdvance(data []byte, biff8 bool) float64 {
+	count := int(data[0])
+	data = data[1:]
+	wide := false
+	if biff8 {
+		if len(data) == 0 {
+			return 0
+		}
+		wide, data = data[0]&1 != 0, data[1:]
+	}
+	var name string
+	if wide {
+		if len(data) < 2*count {
+			return 0
+		}
+		units := make([]uint16, count)
+		for i := range units {
+			units[i] = le.Uint16(data[i*2:])
+		}
+		name = string(utf16.Decode(units))
+	} else if len(data) >= count {
+		// The font names with known metrics are all ASCII.
+		name = string(data[:count])
+	}
+	switch strings.ToLower(name) {
+	case "arial", "liberation sans":
+		return 1139.0 / 2048
+	case "times new roman", "liberation serif":
+		return 1024.0 / 2048
+	case "courier new", "liberation mono":
+		return 1229.0 / 2048
+	default:
+		return 0
 	}
 }

@@ -289,7 +289,7 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 		default:
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 frame type %d", ErrUnsupportedLayout, kind)
 		}
-		if item.Kind != shapeTextBox && !item.Style.Filled && !item.Style.Stroked {
+		if item.Kind != shapeTextBox && item.Tile == nil && !item.Style.Filled && !item.Style.Stroked {
 			continue
 		}
 		elements = append(elements, item)

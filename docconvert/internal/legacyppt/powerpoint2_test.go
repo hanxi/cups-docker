@@ -75,6 +75,31 @@ func TestPowerPoint2PatternMasks(t *testing.T) {
 	}
 }
 
+func TestPowerPoint2PatternFrameProducesVectorTile(t *testing.T) {
+	frame := make([]byte, ppt2FrameRecordSize)
+	binary.LittleEndian.PutUint16(frame[4:], 400)
+	binary.LittleEndian.PutUint16(frame[6:], 640)
+	frame[8] = 1  // Rectangle.
+	frame[10] = 1 // Filled.
+	frame[13] = 4 // Foreground palette entry.
+	frame[15] = 0 // Background palette entry.
+	frame[17] = 3 // 8×8 hatch pattern.
+	deck := &ppt2Deck{data: frame, zones: []ppt2Zone{{start: 0, length: len(frame)}}}
+	elements, err := deck.elements(ppt2SlideRef{frameID: 0, textID: 0xffff}, 0, 0, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(elements) != 1 {
+		t.Fatalf("got %d elements, want one pattern-filled rectangle", len(elements))
+	}
+	if elements[0].Tile == nil || !elements[0].Tile.Pattern || len(elements[0].Image.Raster) == 0 {
+		t.Fatalf("PowerPoint 2.0 pattern frame did not produce a raster mask and vector tile: %#v", elements[0])
+	}
+	if elements[0].Style.Filled {
+		t.Fatal("pattern frame kept a solid-color fill that would cover its vector tile")
+	}
+}
+
 func testPowerPoint2Deck(text string) []byte {
 	const zoneCount = 5
 	zones := make([][]byte, zoneCount)

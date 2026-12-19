@@ -90,6 +90,7 @@ func TestDiagnosePDF_DoesNotPanic(t *testing.T) {
 // TestNormalizePDF_MinimalPDF 验证：normalizePDF 不会对输入文件报错，
 // 且默认使用纯 Go PDF 修复，不调用外部转换程序。
 func TestNormalizePDF_MinimalPDF(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	path := writeTempFile(t, minimalPDF, "mini.pdf")
 	ctx := context.Background()
 	res, err := normalizePDF(ctx, path)
@@ -118,6 +119,7 @@ func TestNormalizePDF_MissingFile(t *testing.T) {
 }
 
 func TestNormalizePDFUsesGoWithoutExternalPrograms(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("PATH", t.TempDir())
 	path := writeTempFile(t, minimalPDF, "mini.pdf")
 	res, err := normalizePDF(context.Background(), path)
@@ -131,6 +133,7 @@ func TestNormalizePDFUsesGoWithoutExternalPrograms(t *testing.T) {
 }
 
 func TestNormalizePDFRejectsBrokenInputWithoutExternalFallback(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("PATH", t.TempDir())
 	path := writeTempFile(t, []byte("%PDF-1.4\nbroken"), "broken.pdf")
 	if _, err := normalizePDF(context.Background(), path); err == nil {

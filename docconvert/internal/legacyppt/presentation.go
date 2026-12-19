@@ -77,7 +77,15 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 	}
 	stream, err := readStream(container, documentStream)
 	if err != nil {
-		return nil, err
+		legacyStream, ok := officebinary.RootStream(container, "PP40")
+		if !ok {
+			return nil, err
+		}
+		legacyData, readErr := legacyStream.Read(maxStreamBytes, "PP40")
+		if readErr != nil {
+			return nil, readErr
+		}
+		return readPowerPoint4(ctx, legacyData)
 	}
 	if isPowerPoint95(stream) {
 		return readPowerPoint95(ctx, stream)

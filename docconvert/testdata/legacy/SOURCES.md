@@ -6,10 +6,10 @@ These unchanged binary samples come from Apache POI's `test-data/document`, `tes
 | --- | --- |
 | `Word6.doc`, `Word95.doc`, `SampleDoc.doc`, `Lists.doc`, `PngPicture.doc` | `test-data/document/` |
 | `testEXCEL_5.xls`, `testEXCEL_95.xls`, `SampleSS.xls`, `SimpleChart.xls`, `SimpleWithImages.xls`, `SimpleWithPrintArea.xls` | `test-data/spreadsheet/` |
-| `PPT95.ppt`, `SampleShow.ppt`, `basic_test_ppt_file.ppt`, `bullets.ppt`, `pictures.ppt` | `test-data/slideshow/` |
+| `PPT95.ppt`, `SampleShow.ppt`, `basic_test_ppt_file.ppt`, `bullets.ppt`, `pictures.ppt`, `pp40only.ppt` (stored as `PowerPoint4.pp40.ppt`) | `test-data/slideshow/` |
 
-The Apache POI project distributes its work under Apache License 2.0. The accompanying `LICENSE-APACHE-POI.txt` and `NOTICE-APACHE-POI.txt` preserve its license and notice. These sample documents are included unchanged and are used only for conversion regression checks.
+The Apache POI project distributes its work under Apache License 2.0. The accompanying `LICENSE-APACHE-POI.txt` and `NOTICE-APACHE-POI.txt` preserve its license and notice. These sample documents are included unchanged and are used only for conversion regression checks. `PowerPoint4.pp40.ppt` is Apache POI's `pp40only.ppt` fixture and exercises a PowerPoint 4.0 `PP40` stream.
 
 这些未修改的二进制样例取自 Apache POI 仓库 `test-data/document`、`test-data/spreadsheet` 和 `test-data/slideshow`，版本固定为提交 `e34e5aa20f91862c692afa6f5da86c5f1f32083f`。
 
-Apache POI 项目按 Apache License 2.0 发布。随附的 `LICENSE-APACHE-POI.txt` 和 `NOTICE-APACHE-POI.txt` 保留其许可与声明。样例文档未作修改，仅用于文档转换回归验证。
+Apache POI 项目按 Apache License 2.0 发布。随附的 `LICENSE-APACHE-POI.txt` 和 `NOTICE-APACHE-POI.txt` 保留其许可与声明。样例文档未作修改，仅用于文档转换回归验证。`PowerPoint4.pp40.ppt` 是 Apache POI 的 `pp40only.ppt` 样例，用于覆盖 PowerPoint 4.0 `PP40` 流。

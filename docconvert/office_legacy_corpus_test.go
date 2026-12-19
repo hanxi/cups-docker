@@ -23,6 +23,7 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		file         string
 		searchable   string
 		minTextChars int
+		pages        int
 	}{
 		{file: "Word6.doc", searchable: "quick brown fox"},
 		{file: "Word95.doc", searchable: "Paragraph 2"},
@@ -40,6 +41,7 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "basic_test_ppt_file.ppt", searchable: "This is a test title"},
 		{file: "bullets.ppt", searchable: "text placeholder"},
 		{file: "pictures.ppt"},
+		{file: "PowerPoint4.pp40.ppt", searchable: "COMMUNITY ORGANISATIONS", pages: 87},
 	}
 
 	for _, test := range tests {
@@ -63,6 +65,9 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 			defer document.Close()
 			if document.NumPages() < 1 {
 				t.Fatal("converted PDF has no pages")
+			}
+			if test.pages != 0 && document.NumPages() != test.pages {
+				t.Errorf("expected %d pages, got %d", test.pages, document.NumPages())
 			}
 
 			var searchable strings.Builder

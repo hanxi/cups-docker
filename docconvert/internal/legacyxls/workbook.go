@@ -28,7 +28,7 @@ var ErrUnsupportedLayout = errors.New("unsupported legacy workbook print feature
 type worksheet struct {
 	offset, index int
 	hidden        bool
-	printArea     string
+	printAreas    []string
 	rowTitles     string
 	colTitles     string
 	name, label   string
@@ -188,9 +188,13 @@ func (s *sink) Sheet(label string) error {
 		return nil
 	}
 	quotedSheet := "'" + strings.ReplaceAll(name, "'", "''") + "'!"
-	if sheet.printArea != "" {
+	if len(sheet.printAreas) > 0 {
+		areas := make([]string, 0, len(sheet.printAreas))
+		for _, area := range sheet.printAreas {
+			areas = append(areas, quotedSheet+area)
+		}
 		if err := s.book.SetDefinedName(&excelize.DefinedName{
-			Name: "_xlnm.Print_Area", Scope: name, RefersTo: quotedSheet + sheet.printArea,
+			Name: "_xlnm.Print_Area", Scope: name, RefersTo: strings.Join(areas, ","),
 		}); err != nil {
 			return err
 		}

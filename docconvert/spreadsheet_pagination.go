@@ -520,7 +520,7 @@ func (sheet *sheetPagination) plan(area cellRange, title sheetBand, budget *int)
 	return pages, nil
 }
 
-func (sheet *sheetPagination) draw(pages []sheetPage, overThenDown bool) error {
+func (sheet *sheetPagination) draw(pages []sheetPage, overThenDown bool, printed, total int) error {
 	slices.SortFunc(pages, func(a, b sheetPage) int {
 		byRow, byPane := cmp.Compare(a.row, b.row), cmp.Compare(a.pane, b.pane)
 		if overThenDown {
@@ -572,7 +572,7 @@ func (sheet *sheetPagination) draw(pages []sheetPage, overThenDown bool) error {
 			l.pdf.RestoreGraphicsState()
 		}
 		if sheet.furniture != nil {
-			if err := sheet.drawFurniture(i+1, len(pages)); err != nil {
+			if err := sheet.drawFurniture(printed+i+1, total); err != nil {
 				return err
 			}
 		}

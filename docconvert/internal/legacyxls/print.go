@@ -46,47 +46,111 @@ func applyPrintNames(sheets []worksheet, names [][]byte, refs []sheetReference, 
 			}
 			continue
 		}
-		if len(formula) != 11 {
-			return fmt.Errorf("%w: complex print area", ErrUnsupportedLayout)
-		}
-		if formula[0]&0x1f == 0x1d { // PtgAreaErr3d: the saved area refers to deleted cells.
-			continue
-		}
-		if formula[0]&0x1f != 0x1b { // PtgArea3d
-			return fmt.Errorf("%w: print area formula", ErrUnsupportedLayout)
-		}
-		id := int(le.Uint16(formula[1:]))
-		if id >= len(refs) {
-			return errors.New("unknown print area reference")
-		}
-		ref := refs[id]
-		if ref.book >= len(internalBooks) || !internalBooks[ref.book] || ref.first != ref.last {
-			return fmt.Errorf("%w: external or multi-sheet print area", ErrUnsupportedLayout)
-		}
-		if scope != 0 && scope != ref.first+1 {
-			return errors.New("print area references a different worksheet")
-		}
-		rowFrom, rowTo := int(le.Uint16(formula[3:])), int(le.Uint16(formula[5:]))
-		colFrom, colTo := int(le.Uint16(formula[7:])), int(le.Uint16(formula[9:]))
-		if rowFrom > rowTo || colFrom > colTo || colTo > 255 {
-			return fmt.Errorf("%w: relative or invalid print area", ErrUnsupportedLayout)
-		}
-		first, err := excelize.CoordinatesToCellName(colFrom+1, rowFrom+1, true)
+		target, areas, err := printAreaRanges(formula, scope, refs, internalBooks)
 		if err != nil {
 			return err
 		}
-		last, err := excelize.CoordinatesToCellName(colTo+1, rowTo+1, true)
-		if err != nil {
-			return err
-		}
-		for i, sheet := range sheets {
-			if sheet.index == ref.first {
-				sheets[i].printArea = first + ":" + last
+		for i := range sheets {
+			if sheets[i].index == target {
+				sheets[i].printAreas = areas
 				break
 			}
 		}
 	}
 	return nil
+}
+
+// A BIFF8 print area can be a single absolute reference or a union of
+// references. Read the reference tokens in their original order.
+func printAreaRanges(formula []byte, scope int, refs []sheetReference, internalBooks []bool) (int, []string, error) {
+	invalid := fmt.Errorf("%w: invalid print area formula", ErrUnsupportedLayout)
+	target, operands := -1, 0
+	var areas []string
+	for len(formula) > 0 {
+		token := formula[0]
+		switch token {
+		case 0x10: // PtgUnion.
+			if operands < 2 {
+				return -1, nil, invalid
+			}
+			operands--
+			formula = formula[1:]
+			continue
+		case 0x15: // PtgParen.
+			if operands == 0 {
+				return -1, nil, invalid
+			}
+			formula = formula[1:]
+			continue
+		}
+		if token < 0x20 || token >= 0x80 {
+			return -1, nil, invalid
+		}
+		kind := token & 0x1f
+		if kind == 0x09 { // PtgMemFunc precedes the union expression.
+			if len(formula) < 4 {
+				return -1, nil, invalid
+			}
+			length := int(le.Uint16(formula[1:]))
+			if length == 0 || length > len(formula)-3 {
+				return -1, nil, invalid
+			}
+			formula = formula[3:]
+			continue
+		}
+		var size int
+		switch kind {
+		case 0x1a, 0x1c: // PtgRef3d, PtgRefErr3d.
+			size = 7
+		case 0x1b, 0x1d: // PtgArea3d, PtgAreaErr3d.
+			size = 11
+		default:
+			return -1, nil, invalid
+		}
+		if len(formula) < size {
+			return -1, nil, invalid
+		}
+		reference := formula[:size]
+		formula = formula[size:]
+		operands++
+		if kind == 0x1c || kind == 0x1d {
+			continue // Deleted cells do not print.
+		}
+		id := int(le.Uint16(reference[1:]))
+		if id >= len(refs) {
+			return -1, nil, invalid
+		}
+		ref := refs[id]
+		if ref.book >= len(internalBooks) || !internalBooks[ref.book] || ref.first != ref.last ||
+			scope != 0 && scope != ref.first+1 || target != -1 && target != ref.first {
+			return -1, nil, invalid
+		}
+		target = ref.first
+		rowFrom := int(le.Uint16(reference[3:]))
+		rowTo := rowFrom
+		colFrom := int(le.Uint16(reference[5:]))
+		colTo := colFrom
+		if size == 11 {
+			rowTo = int(le.Uint16(reference[5:]))
+			colFrom, colTo = int(le.Uint16(reference[7:])), int(le.Uint16(reference[9:]))
+		}
+		if rowFrom > rowTo || colFrom > colTo || colTo > 255 {
+			return -1, nil, invalid
+		}
+		first, err := excelize.CoordinatesToCellName(colFrom+1, rowFrom+1, true)
+		if err != nil {
+			return -1, nil, err
+		}
+		last, err := excelize.CoordinatesToCellName(colTo+1, rowTo+1, true)
+		if err != nil {
+			return -1, nil, err
+		}
+		areas = append(areas, first+":"+last)
+	}
+	if operands != 1 {
+		return -1, nil, invalid
+	}
+	return target, areas, nil
 }
 
 func applyPrintTitles(sheets []worksheet, formula []byte, scope int, refs []sheetReference, internalBooks []bool) error {

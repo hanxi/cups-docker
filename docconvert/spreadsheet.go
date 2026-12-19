@@ -39,37 +39,59 @@ func readRange(value string) (cellRange, error) {
 	return cellRange{x1, y1, x2, y2}, nil
 }
 
-func printRange(book *excelize.File, sheet string, rows [][]string, metadata sheetPrintData) (cellRange, error) {
+func sheetPrintAreas(book *excelize.File, sheet string, rows [][]string, metadata sheetPrintData) ([]cellRange, error) {
+	quoted := "'" + strings.ReplaceAll(sheet, "'", "''") + "'!"
+	unquoted := sheet + "!"
+	var formula string
+	var local bool
 	for _, name := range book.GetDefinedName() {
 		if !strings.EqualFold(name.Name, "_xlnm.Print_Area") {
 			continue
 		}
-		expression := strings.TrimPrefix(name.RefersTo, "=")
-		quoted := "'" + strings.ReplaceAll(sheet, "'", "''") + "'!"
-		i := strings.IndexByte(expression, '!')
-		if strings.HasPrefix(expression, quoted) {
-			i = len(quoted) - 1
+		expression := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name.RefersTo), "="))
+		if name.Scope == sheet {
+			formula, local = expression, true
+			break
 		}
-		if i < 0 {
+		if name.Scope == "Workbook" && (strings.HasPrefix(expression, quoted) || strings.HasPrefix(expression, unquoted)) {
+			formula = expression
+		}
+	}
+	var areas []cellRange
+	for formula != "" {
+		address, scoped := strings.CutPrefix(formula, quoted)
+		if !scoped {
+			address, scoped = strings.CutPrefix(formula, unquoted)
+		}
+		if !scoped && !local {
+			return nil, ErrInvalidOfficeDocument
+		}
+		ref, next, more := strings.Cut(address, ",")
+		formula = strings.TrimSpace(next)
+		if more && formula == "" {
+			return nil, ErrInvalidOfficeDocument
+		}
+		ref = strings.TrimSpace(ref)
+		if ref == "#REF!" {
 			continue
 		}
-		prefix, ref := expression[:i], expression[i+1:]
-		if len(prefix) >= 2 && prefix[0] == '\'' && prefix[len(prefix)-1] == '\'' {
-			prefix = prefix[1 : len(prefix)-1]
+		area, err := readRange(ref)
+		if err != nil {
+			return nil, err
 		}
-		owner := strings.ReplaceAll(prefix, "''", "'")
-		if sheet == owner || sheet == name.Scope {
-			if strings.ContainsRune(ref, ',') {
-				return cellRange{}, ErrInvalidOfficeDocument
-			}
-			return readRange(ref)
+		if len(areas) >= maxPages {
+			return nil, ErrOfficeTooLarge
 		}
+		areas = append(areas, area)
 	}
-	result := cellRange{left: 1, top: 1, right: max(1, metadata.cols), bottom: max(1, len(rows), metadata.rows)}
+	if len(areas) != 0 {
+		return areas, nil
+	}
+	area := cellRange{left: 1, top: 1, right: max(1, metadata.cols), bottom: max(1, len(rows), metadata.rows)}
 	for _, row := range rows {
-		result.right = max(result.right, len(row))
+		area.right = max(area.right, len(row))
 	}
-	return result, nil
+	return []cellRange{area}, nil
 }
 
 func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, length int64, files map[string]*zip.File, chosen, filename string, dst io.Writer, warnings map[OfficeWarning]bool, legacy *legacyxls.Workbook) error {
@@ -242,16 +264,13 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 		cells := drawingCells(drawing.anchor)
 		metadata.cols, metadata.rows = max(metadata.cols, cells.right), max(metadata.rows, cells.bottom)
 	}
-	area, err := printRange(book, name, rows, metadata)
+	areas, err := sheetPrintAreas(book, name, rows, metadata)
 	if err != nil {
 		return err
 	}
 	titleRows, titleCols, err := sheetPrintTitles(book, name)
 	if err != nil {
 		return err
-	}
-	if titleRows.first > 0 && titleRows.first < area.top && area.top <= titleRows.last {
-		area.top = titleRows.first
 	}
 	print, err := book.GetPageLayout(name)
 	if err != nil {
@@ -292,23 +311,53 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 	if err != nil {
 		return err
 	}
-	var pages []sheetPage
-	if props.FitToPage != nil && *props.FitToPage {
-		fit := sheetFitPages{width: 1, height: 1}
-		if print.FitToWidth != nil {
-			fit.width = *print.FitToWidth
-		}
-		if print.FitToHeight != nil {
-			fit.height = *print.FitToHeight
-		}
-		pages, err = sheet.fitPages(area, titleRows, titleCols, centerHorizontally, fit, budget)
-	} else {
-		pages, err = sheet.preparePages(area, titleRows, titleCols, centerHorizontally, 0, budget)
+	fitToPage := props.FitToPage != nil && *props.FitToPage
+	fit := sheetFitPages{width: 1, height: 1}
+	if print.FitToWidth != nil {
+		fit.width = *print.FitToWidth
 	}
-	if err != nil {
-		return err
+	if print.FitToHeight != nil {
+		fit.height = *print.FitToHeight
 	}
-	return sheet.draw(pages, print.PageOrder != nil && *print.PageOrder == "overThenDown")
+	type areaPlan struct {
+		layout      sheetPagination
+		pages       []sheetPage
+		top, bottom float64
+	}
+	top, bottom := l.top, l.bottom
+	plans := make([]areaPlan, 0, len(areas))
+	total := 0
+	for _, area := range areas {
+		if titleRows.first > 0 && titleRows.first < area.top && area.top <= titleRows.last {
+			area.top = titleRows.first
+		}
+		l.top, l.bottom = top, bottom
+		part := sheet
+		var pages []sheetPage
+		if fitToPage {
+			pages, err = part.fitPages(area, titleRows, titleCols, centerHorizontally, fit, budget)
+		} else {
+			pages, err = part.preparePages(area, titleRows, titleCols, centerHorizontally, 0, budget)
+		}
+		if err != nil {
+			return err
+		}
+		total += len(pages)
+		if total > maxPages-l.pdf.GetNumberOfPages() {
+			return ErrOfficeTooLarge
+		}
+		plans = append(plans, areaPlan{layout: part, pages: pages, top: l.top, bottom: l.bottom})
+	}
+	overThenDown := print.PageOrder != nil && *print.PageOrder == "overThenDown"
+	printed := 0
+	for _, plan := range plans {
+		l.top, l.bottom = plan.top, plan.bottom
+		if err := plan.layout.draw(plan.pages, overThenDown, printed, total); err != nil {
+			return err
+		}
+		printed += len(plan.pages)
+	}
+	return nil
 }
 
 func (l *layout) sheetDigitWidth(size float64) (float64, error) {

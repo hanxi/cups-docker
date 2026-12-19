@@ -25,6 +25,32 @@ func TestSheetPrintTitlesAcrossPages(t *testing.T) {
 	}
 }
 
+func TestSheetPrintAreasFollowSavedOrderAndContinuePageNumbers(t *testing.T) {
+	for _, format := range []string{"xls", "xlsx"} {
+		t.Run(format, func(t *testing.T) {
+			var input []byte
+			if format == "xls" {
+				input = biffPrintTitlesFixture("", false, false, false,
+					cellRange{left: 3, top: 7, right: 4, bottom: 8},
+					cellRange{left: 3, top: 3, right: 4, bottom: 4},
+					cellRange{left: 3, top: 6, right: 3, bottom: 6})
+			} else {
+				input = sheetTitlesFixture(t, format, "", "$C$7:$D$8", "$C$3:$D$4", "$C$6")
+			}
+			pages := checkTitlePages(t, input, format, [][]string{
+				{"ID7", "VAL7", "VAL8", "1/3"}, {"ID3", "VAL3", "VAL4", "2/3"}, {"ID6", "VAL6", "3/3"},
+			}, []string{"ATOP", "CTOP"})
+			for i, page := range pages {
+				for _, unwanted := range []string{"VAL5", "UNPRINTED"} {
+					if strings.Contains(page, unwanted) {
+						t.Errorf("page %d contains %q outside the print areas: %q", i+1, unwanted, page)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestSheetColumnBreaksPreservePageOrderAndPrintTitles(t *testing.T) {
 	for _, format := range []string{"xls", "xlsx"} {
 		for _, order := range []string{"downThenOver", "overThenDown"} {
@@ -231,7 +257,7 @@ func scopedXLSXRowBreak(t *testing.T, input []byte) []byte {
 	return officeTestArchive(t, entries)
 }
 
-func sheetTitlesFixture(t *testing.T, format, order string) []byte {
+func sheetTitlesFixture(t *testing.T, format, order string, areas ...string) []byte {
 	t.Helper()
 	if format == "xls" {
 		return biffPrintTitlesFixture(order, false, false, false)
@@ -243,8 +269,13 @@ func sheetTitlesFixture(t *testing.T, format, order string) []byte {
 		t.Fatal(err)
 	}
 	const prefix = "'Sales, O''Neil!'!"
+	if len(areas) == 0 {
+		areas = []string{"$C$3:$D$8"}
+	} else if err := book.SetHeaderFooter(sheet, &excelize.HeaderFooterOptions{OddHeader: "&R&P/&N"}); err != nil {
+		t.Fatal(err)
+	}
 	for name, address := range map[string]string{
-		"_xlnm.Print_Area":   prefix + "$C$3:$D$8",
+		"_xlnm.Print_Area":   prefix + strings.Join(areas, ","+prefix),
 		"_xlnm.Print_Titles": prefix + "$1:$1," + prefix + "$A:$A",
 	} {
 		if err := book.SetDefinedName(&excelize.DefinedName{Name: name, Scope: sheet, RefersTo: address}); err != nil {
@@ -319,7 +350,7 @@ func titleTestCells(split bool) map[string]string {
 	return values
 }
 
-func biffPrintTitlesFixture(order string, scopedBreak, headings, fit bool) []byte {
+func biffPrintTitlesFixture(order string, scopedBreak, headings, fit bool, areas ...cellRange) []byte {
 	le := binary.LittleEndian
 	words := func(values ...uint16) []byte {
 		var data []byte
@@ -352,7 +383,23 @@ func biffPrintTitlesFixture(order string, scopedBreak, headings, fit bool) []byt
 	record(0x0085, append(make([]byte, 6), 6, 0, 'S', 'h', 'e', 'e', 't', '1'))
 	record(0x01ae, words(1, 0x0401))
 	record(0x0017, words(1, 0, 0, 0))
-	define(0x06, area(2, 7, 2, 3))
+	if len(areas) == 0 {
+		define(0x06, area(2, 7, 2, 3))
+	} else {
+		var formula []byte
+		for i, r := range areas {
+			if r.left == r.right && r.top == r.bottom {
+				formula = append(formula, 0x3a) // PtgRef3d.
+				formula = append(formula, words(0, uint16(r.top-1), uint16(r.left-1))...)
+			} else {
+				formula = append(formula, area(uint16(r.top-1), uint16(r.bottom-1), uint16(r.left-1), uint16(r.right-1))...)
+			}
+			if i > 0 {
+				formula = append(formula, 0x10) // PtgUnion.
+			}
+		}
+		define(0x06, append(append([]byte{0x29}, words(uint16(len(formula)))...), formula...))
+	}
 	titles := append([]byte{0x29, 23, 0}, area(0, 65535, 0, 0)...)
 	titles = append(titles, area(0, 0, 0, 255)...)
 	define(0x07, append(titles, 0x10))
@@ -360,6 +407,9 @@ func biffPrintTitlesFixture(order string, scopedBreak, headings, fit bool) []byt
 	le.PutUint32(stream[offset:], uint32(len(stream)))
 
 	bof(0x0010)
+	if len(areas) > 0 {
+		record(0x0014, append(words(7), '\x00', '&', 'R', '&', 'P', '/', '&', 'N'))
+	}
 	if fit {
 		record(0x0081, words(0x0100))
 	}

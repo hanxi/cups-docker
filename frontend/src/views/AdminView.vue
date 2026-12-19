@@ -117,6 +117,7 @@
             class="w-full font-mono text-xs"
           />
           <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_hint') }}</p>
+          <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_desc') }}</p>
         </div>
         <div>
           <label class="block text-sm font-medium mb-1">{{ t('ui.upload_preprocess_timeout_seconds') }}</label>

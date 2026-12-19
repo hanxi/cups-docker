@@ -19,6 +19,8 @@ The two keys are read and written through `GET/PUT /api/admin/settings` (the JSO
 - Both fields are parsed as pointers, so submitting either one alone is fine; omitted keys keep their current values. `settings` is a key-value table, so adding these keys changes no table schema and no migration.
 - There is no `enabled` switch — clearing the command stops it. `GET /api/admin/settings` echoes both keys; `/api/public-settings` only returns a capability boolean and never the path.
 
+> For what script to use and how it receives and replaces the file, see [How the script is called](#how-the-script-is-called) below. If you use py, first check the environment has Python and the libraries it needs; if they are missing, it fails open (printing continues, preprocessing has no effect).
+
 ## Request parameters
 
 Both are multipart form fields. The script runs only when `preprocess` is exactly `"true"`; passing `preprocess_timeout` alone does not trigger preprocessing.

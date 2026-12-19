@@ -19,6 +19,8 @@
 - 两个字段用指针解析，只提交其中一个也行，没提交的保持原值；`settings` 是 KV 表，加键不用改表结构、不用动迁移。
 - 没有 `enabled` 开关，清空命令就停。`GET /api/admin/settings` 回显这两个键；`/api/public-settings` 只回一个能力布尔值，不暴露路径。
 
+> 脚本怎么写、怎么拿到文件并在原地替换，见下面「脚本怎么被调用」；用 py 先确认部署环境有 Python 和依赖的库，缺了会 fail-open（照常打印、处理不生效）。
+
 ## 请求参数
 
 两个都是 multipart 表单字段。只有 `preprocess` 精确等于 `"true"` 才跑脚本；只传 `preprocess_timeout` 不会触发。

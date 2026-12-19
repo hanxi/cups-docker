@@ -68,6 +68,7 @@
     "allow_font_fallback_desc": "Allows substituting missing document fonts with default system fonts during conversion. When disabled, conversion will halt to alert about missing fonts.",
     "upload_preprocess_command": "Upload preprocessing command",
     "upload_preprocess_command_hint": "Enter the absolute path of an executable file; leave it blank to disable. The command runs with the service process privileges.",
+    "upload_preprocess_command_desc": "sh, py, or a binary all work as long as the file is directly executable (has the execute bit); enter its absolute path, not a folder, and no argument string. With py, first check that the deployment environment has Python and the libraries it needs (the official Docker image lacks things like pikepdf by default); if they are missing, it fails open: printing continues as usual but preprocessing has no effect. The backend passes the saved file's absolute path as the only argument (`$1` / `sys.argv[1]` / `argv[1]`); the script just replaces that file in place atomically, with no need to return a new path. To pass your own arguments, write a wrapper; see docs/upload-preprocess.md for details.",
     "upload_preprocess_timeout_seconds": "Preprocessing timeout (seconds, 1–60)",
     "font_missing_title": "Missing Document Fonts Warning",
     "font_missing_desc": "The document uses fonts that are not installed on the server. Continuing may cause text displacement or layout issues. It is recommended to mount the required fonts on the server.",

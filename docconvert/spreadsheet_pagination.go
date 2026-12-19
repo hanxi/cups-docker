@@ -367,13 +367,15 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 			if sheet.metadata.printScale == 0 {
 				delta := max(0, float64(len(placement.lines))*sheet.lineHeight+4*sheet.scale-heights[displayRow-row+1])
 				heights[displayRow-row+1] += delta
-			} else if len(placement.lines) > 0 {
+			}
+			if len(placement.lines) > 0 && (sheet.metadata.printScale > 0 || sheet.metadata.xlsx && !format.Wrap) {
 				placement.clipRight = cell.right
 				if !format.Wrap && !format.Numeric &&
 					(placement.alignment == biff.AlignGeneral || placement.alignment == biff.AlignLeft) &&
 					cell.left == cell.right && cell.top == cell.bottom {
 					for next := cell.right + 1; next <= pane.area.right; next++ {
-						if (pane.gap.first > 0 && next >= pane.gap.first && next <= pane.gap.last) ||
+						if sheet.metadata.formulaCells[next+excelize.MaxColumns*(y-1)] ||
+							(pane.gap.first > 0 && next >= pane.gap.first && next <= pane.gap.last) ||
 							region.merges[y][next] != (cellRange{}) ||
 							(y <= len(sheet.rows) && next <= len(sheet.rows[y-1]) && sheet.rows[y-1][next-1] != "") {
 							break

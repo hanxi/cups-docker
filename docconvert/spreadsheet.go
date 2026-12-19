@@ -115,6 +115,10 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 	warnings[OfficeLayoutChanged] = true
 	budget := maxCells
 	chartBudget := maxCells
+	var styles map[int]biff.CellFormat
+	if legacy == nil {
+		styles = make(map[int]biff.CellFormat)
+	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -129,7 +133,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			}
 			continue
 		}
-		metadata, err := readSheetPrintData(ctx, files[paths[name]])
+		metadata, err := readSheetPrintData(ctx, files[paths[name]], book, styles)
 		if err != nil {
 			return fmt.Errorf("worksheet %q: %w", label, err)
 		}
@@ -441,6 +445,7 @@ type sheetPrintData struct {
 	cols, rows         int
 	hiddenRows         map[int]bool
 	missing            map[int]bool
+	formulaCells       map[int]bool
 	rowBreaks          []legacyxls.PageBreak
 	columnBreaks       []legacyxls.PageBreak
 	columnMetrics      sheetColumnMetrics
@@ -448,6 +453,7 @@ type sheetPrintData struct {
 	pictures           []legacyxls.Picture
 	shapes             []legacyxls.Shape
 	printGridlines     bool
+	xlsx               bool
 	printScale         int
 	legacyBandFontSize float64
 	cellFormats        map[int]biff.CellFormat
@@ -484,8 +490,12 @@ func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]
 	return result, nil
 }
 
-func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, error) {
-	data := sheetPrintData{missing: make(map[int]bool), hiddenRows: make(map[int]bool), printGridlines: true}
+func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File, styles map[int]biff.CellFormat) (sheetPrintData, error) {
+	data := sheetPrintData{missing: make(map[int]bool), hiddenRows: make(map[int]bool), xlsx: styles != nil}
+	if data.xlsx {
+		data.cellFormats = make(map[int]biff.CellFormat)
+		data.formulaCells = make(map[int]bool)
+	}
 	if file == nil {
 		return data, ErrInvalidOfficeDocument
 	}
@@ -496,6 +506,8 @@ func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, er
 	defer reader.Close()
 	decoder := xml.NewDecoder(contextReader{ctx, reader})
 	var cells int
+	rowStyle := -1
+	var columnStyles []int
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
@@ -535,22 +547,57 @@ func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, er
 				}
 				data.chartMargins = &margins
 			}
+		case "customSheetViews":
+			// These are saved alternatives to the worksheet's active settings.
+			if err := decoder.Skip(); err != nil {
+				return data, err
+			}
 		case "printOptions":
-			for _, option := range start.Attr {
-				if option.Name.Local == "gridLines" {
-					data.printGridlines = option.Value == "true" || option.Value == "1"
+			var options struct {
+				GridLines    bool  `xml:"gridLines,attr"`
+				GridLinesSet *bool `xml:"gridLinesSet,attr"`
+			}
+			if err := decoder.DecodeElement(&options, &start); err != nil {
+				return data, err
+			}
+			data.printGridlines = options.GridLines && (options.GridLinesSet == nil || *options.GridLinesSet)
+		case "col":
+			if data.xlsx {
+				var column struct {
+					First int  `xml:"min,attr"`
+					Last  int  `xml:"max,attr"`
+					Style *int `xml:"style,attr"`
+				}
+				if err := decoder.DecodeElement(&column, &start); err != nil {
+					return data, err
+				}
+				if column.Style != nil && column.First >= 1 && column.Last >= column.First && column.Last <= excelize.MaxColumns {
+					if columnStyles == nil {
+						columnStyles = make([]int, excelize.MaxColumns+1)
+					}
+					for i := column.First; i <= column.Last; i++ {
+						columnStyles[i] = *column.Style
+					}
 				}
 			}
 		case "row":
-			var row int
-			var hidden bool
+			var row, style int
+			var hidden, customFormat bool
 			for _, attr := range start.Attr {
 				switch attr.Name.Local {
 				case "r":
 					row, _ = strconv.Atoi(attr.Value)
 				case "hidden":
-					hidden = attr.Value == "true" || attr.Value == "1"
+					hidden, _ = strconv.ParseBool(attr.Value)
+				case "s":
+					style, _ = strconv.Atoi(attr.Value)
+				case "customFormat":
+					customFormat, _ = strconv.ParseBool(attr.Value)
 				}
+			}
+			rowStyle = -1
+			if customFormat {
+				rowStyle = style
 			}
 			if hidden && row > 0 && row <= excelize.TotalRows {
 				data.hiddenRows[row] = true
@@ -563,6 +610,7 @@ func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, er
 			var cell struct {
 				Address string    `xml:"r,attr"`
 				Type    string    `xml:"t,attr"`
+				Style   *int      `xml:"s,attr"`
 				Value   *string   `xml:"v"`
 				Formula *struct{} `xml:"f"`
 				Inline  *struct{} `xml:"is"`
@@ -578,8 +626,25 @@ func readSheetPrintData(ctx context.Context, file *zip.File) (sheetPrintData, er
 				return data, err
 			}
 			data.cols, data.rows = max(data.cols, col), max(data.rows, row)
+			index := col + excelize.MaxColumns*(row-1)
 			if cell.Formula != nil && (cell.Value == nil || (*cell.Value == "" && cell.Type != "str")) {
-				data.missing[col+excelize.MaxColumns*(row-1)] = true
+				data.missing[index] = true
+			}
+			if data.xlsx {
+				if cell.Formula != nil {
+					data.formulaCells[index] = true
+				}
+				style := max(0, rowStyle)
+				if cell.Style != nil {
+					style = *cell.Style
+				} else if rowStyle < 0 && columnStyles != nil {
+					style = columnStyles[col]
+				}
+				format, err := xlsxPrintFormat(book, styles, style, cell.Type, data.missing[index])
+				if err != nil {
+					return data, err
+				}
+				data.cellFormats[index] = format
 			}
 		case "rowBreaks":
 			var breaks struct {

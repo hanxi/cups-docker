@@ -38,10 +38,7 @@ jobs:
       - name: Verify PDF submission in Web Lite
         env:
           CGO_ENABLED: '0'
-        run: |
-          mkdir -p frontend/dist
-          touch frontend/dist/index.html
-          go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
+        run: go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

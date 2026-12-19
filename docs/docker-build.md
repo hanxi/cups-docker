@@ -90,6 +90,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel 5/95/BIFF8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。`PowerPoint4.pp40.ppt` 覆盖 PowerPoint 4.0 的 `PP40` 流。Go 读取头部区域目录，沿文档区和 slide list 找出各页，再从每页的文字区解析 ANSI 文字、原始矩形、字号、显式 RGB 与 slide palette 字色、段落对齐、行距和段后距；同时按 frame 顺序关联文字并绘制基本几何形状及纯色 palette 填充/描边。flat PowerPoint 3.0 入口复用 3.x/4.0 zone graph，并已用公开镜像上的真实 `nii.ppt` 做过一次手工检查：原生 Go 和浏览器 WASM 均输出 23 页，逐页尺寸、文字和 72 DPI 渲染结果一致，其中 22 页包含可搜索文字。该样本未纳入仓库，因为来源未说明再分发许可；它仍需纳入可重复的兼容性语料验收。PP40 仍未还原母版、嵌入图片、字体名称/样式、图案与渐变填充、标尺缩进和复杂对象关系；区域图或文字记录不可读时仍保留旧的全文扫描恢复路径。Windows PowerPoint 2.0 现在可由 Go 解析链表页序、母版引用、页面尺寸、文字区和基础帧几何；图案填充使用完整 8×8 单色掩码并以矢量平铺绘制。它仍缺少可重复的真实样本语料，且尚不支持的帧类型仍需验收。使用 PowerPoint 2.0 安装盘中的 Columbus 演示文稿做过一次手工检查，Go 输出了 11 页有效 PDF；该专有样例未提交。因此 PowerPoint 2.0 仍处于实验支持阶段，旧 PPT 的格式兼容验收尚未完成。解析参考 [PowerPoint 1–4 区域格式说明](https://old-file-viewer.bobpritchett.com/docs/powerpoint-pre97-format)、[早期 PP40 结构记录](https://groups.google.com/g/sky-tone/c/OxZLj_r4RTg)和[nii.ppt 样本镜像](https://www.ftp.funet.fi/pub/doc/netinfo/isoc/charts/nii.ppt)。
 
+截至本次验收，仓库内 17 份旧版 DOC/XLS/PPT 样例均通过 native Go 与生产 WASM 的逐页 parity 检查，页面尺寸、可搜索文字和 72 DPI 渲染一致。Windows PowerPoint 2.0 尚无可再分发的真实样例，暂不纳入这组可重复语料验收。
+
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 
 旧版 DOC 页眉、页脚及其中的表格支持默认制表距离，以及从段落样式继承或直接设置的左对齐、居中、右对齐和点号小数对齐制表位。制表引导符仍需补充样本验收。提供上传文件名时，普通 `FILENAME` 域使用其基名。日期及请求完整路径的文件名域使用文档中的缓存结果。

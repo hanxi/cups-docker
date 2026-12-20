@@ -24,6 +24,8 @@ Web Lite 在浏览器内把单张或多张照片排成打印 PDF。支持每页 
 
 Web 和 Web Lite 可以在浏览器中重排 PDF 的偶数页，供手动双面使用。原文档页数为奇数时会在结果开头补一页空白，随后按倒序输出偶数页。预览、下载和打印使用重排后的同一份 PDF，保留可搜索文字与矢量。完整版本地处理失败时可在确认后调用服务端。API 可在 `POST /api/convert` 的单文件表单中传入 `reverse_even=true`。
 
+Web 和 Web Lite 可以在浏览器中给 PDF 加文字水印，再应用自定义缩放和倒序。预览与打印共用处理后的 PDF。完整版本地添加水印失败时会询问是否上传 PDF。API 可通过 `POST /api/convert` 的单文件表单字段 `watermark_text` 添加水印。Lite 从历史记录重打时可在浏览器中给保存的 PDF 添加水印、缩放或重排，随后提交成品 PDF。
+
 ### 仅 Web 镜像
 
 `make docker-build-web` 构建 `web-runtime`。BuildKit 只构建目标所需的阶段，Web 不依赖 `cups-builder`，因此不会编译或运行 CUPS 服务。

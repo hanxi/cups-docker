@@ -97,6 +97,8 @@ self.onmessage = async ({ data }) => {
       result = self.cupsWebRenderPDFPage(input, data.page)
     } else if (data.task === 'reverseEven') {
       result = self.cupsWebReverseEvenPDF(input, data.width, data.height)
+    } else if (data.task === 'watermark') {
+      result = self.cupsWebWatermarkPDF(input, data.text, await loadOfficeFont())
     } else {
       result = self.cupsWebConvertOFD(input, await loadOfficeFont())
     }

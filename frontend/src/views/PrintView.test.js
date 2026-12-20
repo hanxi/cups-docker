@@ -118,7 +118,7 @@ test('print settings are remembered after printing and restored per printer (iss
     ref, computed, watch, onMounted: fn => mounted.push(fn), onUnmounted: () => {},
     useI18n: () => i18n.global,
     readPreference: () => null, writePreference: () => {}, translateError: value => value, jobStateText: () => '', printerChoiceLabel: choice => choice?.label || '',
-    File, Blob, FormData, URL, setInterval: () => 0, clearInterval: () => {},
+    File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     appendPhotoUploads, isPhotoFile,
     ...printSettings,
     readLastPrintSettings: () => printSettings.readLastPrintSettings(browser),
@@ -132,6 +132,7 @@ test('print settings are remembered after printing and restored per printer (iss
         : url === '/api/print-records' ? [] : url.startsWith('/api/printer-info') ? { mediaSourceSupported: ['tray-1'] } : { ok: true, pages: 1, jobId: '1' }
     }),
     readError: async () => 'error', isOfficeFile: () => false, isOFDFile: () => false,
+    watermarkPDFLocally: async input => input,
     paperDimensions: () => ({ width: 210, height: 297 }),
     formatFileSize: () => '', printerLabel: () => '', printerDescription: () => '',
     ...printComponentStubs
@@ -154,7 +155,7 @@ test('print settings are remembered after printing and restored per printer (iss
     s.watermarkText.value = 'Draft'
     s.mediaSource.value = 'tray-1'
     s.driverOptions.value = { pageSize }
-    s.selectedFile.value = new File(['%PDF'], 'a.pdf', { type: 'application/pdf' })
+    s.processFile(new File(['%PDF'], 'a.pdf', { type: 'application/pdf' }))
     await s.uploadAndPrint()
     const saved = JSON.parse(storage.get(printSettings.LAST_PRINT_SETTINGS_KEY))
     assert.equal(saved.copies, 2)
@@ -255,6 +256,79 @@ test('print settings are remembered after printing and restored per printer (iss
     assert.equal(JSON.stringify(missingQueue.state.driverOptions.value), '{}')
   } finally {
     missingQueue.scope.stop()
+  }
+})
+
+test('Lite prepares watermarked previews and transformed history reprints in the browser', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'watermarked-print-view-test' }).content
+  const source = new File(['source PDF'], 'source.pdf', { type: 'application/pdf' })
+  const stamped = new Blob(['watermarked PDF'], { type: 'application/pdf' })
+  const scaled = new Blob(['scaled PDF'], { type: 'application/pdf' })
+  const reversed = new Blob(['reversed PDF'], { type: 'application/pdf' })
+  const requests = []
+  const stages = []
+  const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+    ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+    useI18n: () => i18n.global,
+    readPreference: () => null, writePreference: () => {}, translateError: value => value,
+    File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
+    appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
+    useToast: () => ({ add: () => {} }),
+    localStorage: { getItem: () => null, setItem: () => {} },
+    __CUPS_WEB_LITE__: true,
+    paperDimensions: () => ({ width: 210, height: 297 }),
+    watermarkPDFLocally: async (file, text) => {
+      assert.equal(file, source)
+      assert.equal(text, '内部资料')
+      stages.push('watermark')
+      return stamped
+    },
+    scalePDFLocally: async (file, percent) => {
+      assert.equal(file, stamped)
+      assert.equal(percent, 80)
+      stages.push('scale')
+      return scaled
+    },
+    reverseEvenPDFLocally: async file => {
+      assert.equal(file, scaled)
+      stages.push('reverse')
+      return reversed
+    },
+    apiFetch: async (url, options) => {
+      requests.push({ url, options })
+      return { ok: true, blob: async () => source, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 2 } }
+    }
+  })
+  const scope = effectScope()
+  const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+  try {
+    const printer = 'ipp://localhost:631/printers/test'
+    state.printer.value = printer
+    state.processFile(source)
+    state.watermarkText.value = '内部资料'
+    await state.prepareWatermarkedPDF(source, '内部资料')
+    assert.equal(state.watermarkedPreview.value.pdf, stamped)
+    await state.uploadAndPrint()
+    assert.deepEqual(stages, ['watermark'])
+    let print = requests.find(request => request.url === '/api/print').options.body
+    assert.equal(await print.get('file').text(), await stamped.text())
+    assert.equal(print.has('watermark_text'), false)
+
+    await state.handleReprint({ id: 1, printer, sides: 'two-sided-long-edge', printScaling: '80',
+      pageSet: 'even-reverse', watermarkText: '内部资料' })
+    assert.deepEqual(stages, ['watermark', 'watermark', 'scale', 'reverse'])
+    assert.ok(requests.some(request => request.url === '/api/print-records/1/file'))
+    assert.ok(!requests.some(request => request.url === '/api/convert' || request.url.endsWith('/reprint')))
+    print = requests.filter(request => request.url === '/api/print').at(-1).options.body
+    assert.equal(await print.get('file').text(), await reversed.text())
+    assert.equal(print.get('sides'), 'one-sided')
+    assert.equal(print.get('print_scaling'), 'none')
+    assert.equal(print.has('page_set'), false)
+    assert.equal(print.has('watermark_text'), false)
+  } finally {
+    state.clearFile()
+    scope.stop()
   }
 })
 

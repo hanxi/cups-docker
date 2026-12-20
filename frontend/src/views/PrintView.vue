@@ -87,7 +87,7 @@
           :converted="converted"
           :preview-url="effectivePreviewUrl"
           :download-name="downloadName"
-          :pdf-blob="reversedPreview?.pdf || scaledPreview?.pdf || pdfBlob"
+          :pdf-blob="reversedPreview?.pdf || scaledPreview?.pdf || watermarkedPreview?.pdf || pdfBlob"
           :can-print="canPrint"
           :can-convert="!initializing && canConvert"
           :printing="printing"
@@ -249,7 +249,6 @@
 
         <!-- 打印参数 -->
         <PrintOptions
-          :web-lite="webLite"
           v-if="!initializing"
           :printer-uri="printer" :driver-options-key="printer" v-model:driverOptions="driverOptions"
           v-model:isColor="isColor"
@@ -319,7 +318,7 @@
             :images-per-page="isMultiImage ? imagesPerPage : 1"
             :paper-dim-text="paperDimText"
             :paper-preview-style="paperPreviewStyle"
-            :watermark-text="watermarkText"
+            :watermark-text="watermarkedPreview ? '' : watermarkText"
             :print-scaling="printScaling"
             :scale-percent="scalePercent"
             :scale-applied="!!scaledPreview"
@@ -416,7 +415,7 @@ import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
 import { isOfficeFile, isOFDFile } from '../utils/file'
-import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, reverseEvenPDFLocally, scalePDFLocally } from '../utils/document-worker'
+import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, reverseEvenPDFLocally, scalePDFLocally, watermarkPDFLocally } from '../utils/document-worker'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload'
 import FileUpload from '../components/print/FileUpload.vue'
 import IdCardUpload from '../components/print/IdCardUpload.vue'
@@ -555,9 +554,6 @@ function currentPrintSettings(options) {
 // 缺失或非法字段一律回到出厂默认，保证套用后表单是一组完整、合法的参数。
 function applyPrintSettings(raw) {
   const settings = { ...DEFAULT_PRINT_SETTINGS, ...sanitizePrintSettings(raw) }
-  if (webLite) {
-    settings.watermarkText = ''
-  }
   for (const [key, r] of Object.entries(settingRefs)) r.value = settings[key]
   const trays = printerInfo.value?.mediaSourceSupported
   if (settings.mediaSource !== 'auto' && trays && !trays.includes(settings.mediaSource)) mediaSource.value = 'auto'
@@ -868,12 +864,65 @@ const printScalingParam = computed(() => {
 })
 
 const customPDFScale = computed(() => printScaling.value === 'custom' ? Number(printScalingParam.value) : 100)
+const browserWatermark = computed(() => webLite || !isImageKind.value ? watermarkText.value.trim() : '')
+const watermarkResult = ref(null)
+const watermarkedPreview = computed(() => {
+  const result = watermarkResult.value
+  return result && result.source === pdfBlob.value && result.text === browserWatermark.value ? result : null
+})
+const scalingInput = computed(() => browserWatermark.value ? watermarkedPreview.value?.pdf || null : pdfBlob.value)
+let watermarkJob
+
+function clearWatermarkedPDF() {
+  watermarkJob?.controller.abort()
+  watermarkJob = undefined
+  if (watermarkResult.value) URL.revokeObjectURL(watermarkResult.value.url)
+  watermarkResult.value = null
+}
+
+watch([pdfBlob, browserWatermark], ([source, text], _, onCleanup) => {
+  clearWatermarkedPDF()
+  if (!source || !text) return
+  const timer = setTimeout(() => prepareWatermarkedPDF(source, text).catch(() => {}), 150)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
+
+function prepareWatermarkedPDF(source, text, processor = watermarkPDFLocally) {
+  if (watermarkedPreview.value?.source === source && watermarkedPreview.value.text === text) {
+    return Promise.resolve(watermarkedPreview.value.pdf)
+  }
+  if (watermarkJob?.source === source && watermarkJob.text === text) return watermarkJob.promise
+  watermarkJob?.controller.abort()
+  const controller = new AbortController()
+  const job = { source, text, controller }
+  watermarkJob = job
+  job.promise = Promise.resolve().then(() => processor(source, text, controller.signal)).then(pdf => {
+    controller.signal.throwIfAborted()
+    if (source === pdfBlob.value && text === browserWatermark.value) {
+      watermarkResult.value = { source, text, pdf, url: URL.createObjectURL(pdf) }
+    }
+    return pdf
+  }).finally(() => {
+    if (watermarkJob === job) watermarkJob = undefined
+  })
+  return job.promise
+}
+
+async function watermarkViaServer(source, text, signal) {
+  const form = new FormData()
+  form.append('file', source, source.name || downloadName.value || 'document.pdf')
+  form.append('watermark_text', text)
+  const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  return response.blob()
+}
+
 const scaledResult = ref(null)
 const scaledPreview = computed(() => {
   const result = scaledResult.value
-  return result && result.source === pdfBlob.value && result.percent === customPDFScale.value ? result : null
+  return result && result.source === scalingInput.value && result.percent === customPDFScale.value ? result : null
 })
-const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || previewUrl.value)
+const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || watermarkedPreview.value?.url || previewUrl.value)
 let scaleJob
 let batchScale
 
@@ -884,7 +933,7 @@ function clearScaledPDF() {
   scaledResult.value = null
 }
 
-watch([pdfBlob, customPDFScale], ([source, percent], _, onCleanup) => {
+watch([scalingInput, customPDFScale], ([source, percent], _, onCleanup) => {
   clearScaledPDF()
   if (!source || percent === 100) return
   const timer = setTimeout(() => prepareScaledPDF(source, percent).catch(() => {
@@ -895,7 +944,7 @@ watch([pdfBlob, customPDFScale], ([source, percent], _, onCleanup) => {
 }, { flush: 'sync' })
 
 function prepareScaledPDF(source, percent, processor = scalePDFLocally) {
-  if (scaledPreview.value) return Promise.resolve(scaledPreview.value.pdf)
+  if (scaledPreview.value?.source === source) return Promise.resolve(scaledPreview.value.pdf)
   if (scaleJob?.source === source && scaleJob.percent === percent) return scaleJob.promise
   scaleJob?.controller.abort()
   const controller = new AbortController()
@@ -903,7 +952,7 @@ function prepareScaledPDF(source, percent, processor = scalePDFLocally) {
   scaleJob = job
   job.promise = Promise.resolve().then(() => processor(source, percent, controller.signal)).then(pdf => {
     controller.signal.throwIfAborted()
-    if (source === pdfBlob.value && percent === customPDFScale.value) {
+    if (source === scalingInput.value && percent === customPDFScale.value) {
       scaledResult.value = { source, percent, pdf, url: URL.createObjectURL(pdf) }
     }
     return pdf
@@ -924,7 +973,7 @@ async function scalePDFViaServer(source, percent, signal) {
 
 const reverseEnabled = computed(() => pageSet.value === 'even-reverse' && (webLite || !isImageKind.value))
 const reverseInput = computed(() => reverseEnabled.value
-  ? customPDFScale.value === 100 ? pdfBlob.value : scaledPreview.value?.pdf || null
+  ? customPDFScale.value === 100 ? scalingInput.value : scaledPreview.value?.pdf || null
   : null)
 const reverseResult = ref(null)
 const reversedPreview = computed(() => {
@@ -1012,6 +1061,7 @@ function clearPreviewUrl() {
 let localConversion
 
 function clearFile() {
+  clearWatermarkedPDF()
   clearScaledPDF()
   clearReversedPDF()
   batchScale?.abort()
@@ -1300,6 +1350,26 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       }
 
       let effectiveScaling = webLite && photo && scaling === 'fill' ? 'none' : scaling
+      const stamp = webLite || !photo ? watermarkText.value.trim() : ''
+      if (stamp) {
+        const controller = new AbortController()
+        batchScale = controller
+        try {
+          let result
+          try {
+            result = await watermarkPDFLocally(fileToSend, stamp, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted || version !== imageConversionVersion) break
+            if (webLite) throw error
+            if (!window.confirm(t('ui.pdf_watermark_confirm_upload'))) continue
+            result = await watermarkViaServer(fileToSend, stamp, controller.signal)
+          }
+          if (version !== imageConversionVersion || controller.signal.aborted) break
+          fileToSend = new File([result], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (batchScale === controller) batchScale = undefined
+        }
+      }
       if (percent !== 100) {
         const controller = new AbortController()
         batchScale = controller
@@ -1372,7 +1442,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       form.append('compress_images', String(compressImages.value))
       if (invert.value) form.append('invert', 'true')
       form.append('photo_date_watermark', String(!webLite && dateEnabled && percent === 100))
-      if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
+      if (!stamp && watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
       if (numberUp.value > 1) {
         form.append('number_up', String(numberUp.value))
         form.append('number_up_layout', numberUpLayout.value)
@@ -1680,7 +1750,34 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const sourceVersion = imageConversionVersion
   const targetPrinter = printer.value
   const reverse = reverseEnabled.value
+  const stamp = browserWatermark.value
+  let watermarkedPDF
   let printPDF
+
+  if (stamp) {
+    printing.value = true
+    try {
+      if (!pdfBlob.value) await convertToPdf(forceAllowFallback)
+      const base = pdfBlob.value
+      const current = () => base && base === pdfBlob.value && stamp === browserWatermark.value &&
+        targetPrinter === printer.value && sourceVersion === imageConversionVersion
+      if (!current()) return
+      try {
+        watermarkedPDF = await prepareWatermarkedPDF(base, stamp)
+      } catch (error) {
+        if (!current()) return
+        if (webLite) throw error
+        if (!window.confirm(t('ui.pdf_watermark_confirm_upload'))) return
+        watermarkedPDF = await prepareWatermarkedPDF(base, stamp, watermarkViaServer)
+      }
+      if (!current()) return
+    } catch (error) {
+      if (error.name !== 'AbortError') toast.add({ title: t('ui.pdf_watermark_failed'), description: error.message, color: 'error' })
+      return
+    } finally {
+      printing.value = false
+    }
+  }
 
   if (needsPDFScale) {
     if (!pdfBlob.value && !selectedFile.value && !isMultiImage.value) return
@@ -1690,8 +1787,8 @@ async function uploadAndPrint(forceAllowFallback = false) {
         if (isImageKind.value && !webLite && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
         await convertToPdf(forceAllowFallback)
       }
-      const base = pdfBlob.value
-      const current = () => base && base === pdfBlob.value && percent === customPDFScale.value &&
+      const base = watermarkedPDF || pdfBlob.value
+      const current = () => base && base === scalingInput.value && percent === customPDFScale.value &&
         targetPrinter === printer.value && sourceVersion === imageConversionVersion
       if (!current()) return
       try {
@@ -1722,7 +1819,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
 
   let reversedPDF
   if (reverse) {
-    const base = printPDF || pdfBlob.value
+    const base = printPDF || watermarkedPDF || pdfBlob.value
     const paper = paperSize.value
     const orient = orientation.value
     const current = () => base && base === reverseInput.value && targetPrinter === printer.value &&
@@ -1752,7 +1849,8 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const photos = !webLite && !printPDF && isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
-  const convertedFile = reversedPDF || printPDF || pdfBlob.value
+  if (stamp !== browserWatermark.value) return
+  const convertedFile = reversedPDF || printPDF || watermarkedPDF || pdfBlob.value
   const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()
@@ -1782,7 +1880,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
   if (!reverse && pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
   if (mirror.value) form.append('mirror', 'true')
   form.append('photo_date_watermark', String(!webLite && photoDateWatermark.value))
-  if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
+  if (!watermarkedPDF && watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
   if (numberUp.value > 1) {
     form.append('number_up', String(numberUp.value))
     form.append('number_up_layout', numberUpLayout.value)
@@ -1841,11 +1939,50 @@ async function loadPrintRecords(silent = false) {
   }
 }
 
+async function prepareLiteReprint(payload, percent, reverse) {
+  const controller = new AbortController()
+  const response = await apiFetch(`/api/print-records/${payload.id}/file`, { signal: controller.signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  let pdf = await response.blob()
+  if (payload.watermarkText) pdf = await watermarkPDFLocally(pdf, payload.watermarkText, controller.signal)
+  if (percent !== 100) pdf = await scalePDFLocally(pdf, percent, controller.signal)
+  if (reverse) pdf = await reverseInBrowser(pdf, payload.paperSize, payload.orientation, controller.signal)
+
+  const form = new FormData()
+  const filename = printRecords.value.find(record => record.id === payload.id)?.filename || 'document.pdf'
+  form.append('file', pdf, filename.replace(/\.[^/.]+$/, '') + '.pdf')
+  const options = {
+    printer: payload.printer,
+    sides: reverse ? 'one-sided' : payload.sides,
+    color: payload.color,
+    copies: payload.copies,
+    orientation: payload.orientation,
+    paper_size: payload.paperSize,
+    driver_options: JSON.stringify(payload.driverOptions || {}),
+    paper_type: payload.paperType,
+    media_source: payload.mediaSource,
+    print_scaling: percent !== 100 ? 'none' : payload.printScaling,
+    page_range: payload.pageRange,
+    page_set: reverse ? '' : payload.pageSet,
+    mirror: payload.mirror,
+    number_up: payload.numberUp,
+    number_up_layout: payload.numberUpLayout,
+    page_border: payload.pageBorder
+  }
+  for (const [name, value] of Object.entries(options)) {
+    if (value !== undefined && value !== '') form.append(name, String(value))
+  }
+  return apiFetch('/api/print', { method: 'POST', body: form, signal: controller.signal }, () => emit('logout'))
+}
+
 async function handleReprint(payload) {
   const { id } = payload
   try {
+    const percent = /^\d+$/.test(payload.printScaling) ? Number(payload.printScaling) : 100
+    const reverse = payload.pageSet === 'even-reverse'
+    const prepare = webLite && (payload.watermarkText || percent !== 100 || reverse)
     // 重打对话框已复用 PrintOptions，选项完全由弹窗内的表单决定，直接透传给后端。
-    const resp = await apiFetch(`/api/print-records/${id}/reprint`, {
+    const resp = prepare ? await prepareLiteReprint(payload, percent, reverse) : await apiFetch(`/api/print-records/${id}/reprint`, {
       method: 'POST',
       body: JSON.stringify({
         printer: payload.printer,

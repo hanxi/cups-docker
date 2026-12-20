@@ -368,6 +368,10 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(record.PhotoLayout.Sources) > 0 {
+		if webLite {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "Web Lite requires a prepared PDF")
+			return
+		}
 		if req.Orientation == "" {
 			req.Orientation = record.Orientation
 			if req.Orientation == "" {
@@ -398,6 +402,10 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	printMime := ""
 	var pages int
 	kind := detectFileKind(storedAbs, record.Filename)
+	if webLite && !acceptPreparedPDF(w, storedAbs, kind, false, strings.TrimSpace(req.WatermarkText), req.PrintScaling, req.PageSet) {
+		_ = os.Remove(storedAbs)
+		return
+	}
 	switch kind {
 	case fileKindPDF:
 		var cerr error
@@ -520,7 +528,7 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 
 	printScaling := photoPrintScaling(printPath, req.PrintScaling, printMime, req.Orientation, req.PaperSize)
 	if watermark := strings.TrimSpace(req.WatermarkText); watermark != "" && printMime == "application/pdf" {
-		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermark)
+		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(countCtx, printPath, watermark)
 		if wmErr != nil {
 			log.Printf("[reprint] watermark failed: %v", wmErr)
 		} else {

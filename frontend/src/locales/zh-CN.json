@@ -326,6 +326,8 @@
     "pdf_scale_confirm_upload": "浏览器无法缩放此 PDF。是否上传到服务端处理？",
     "pdf_reverse_confirm_upload": "浏览器无法重排此 PDF 的偶数页。是否上传到服务端处理？",
     "pdf_reverse_failed": "偶数页倒序失败",
+    "pdf_watermark_confirm_upload": "浏览器无法给此 PDF 添加水印。是否上传到服务端处理？",
+    "pdf_watermark_failed": "添加 PDF 水印失败",
     "pdf_preview_confirm_upload": "浏览器无法显示此 PDF。是否将预览用的 PDF 上传到服务端生成预览？",
     "pdf_scale_failed": "无法生成缩放后的打印 PDF",
     "local_composition_failed_confirm_upload": "浏览器拼版失败。是否将所选文件上传到服务器拼版？",

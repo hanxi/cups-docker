@@ -212,7 +212,7 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 	}
 	printScaling := photoPrintScaling(printPath, task.PrintScaling, printMime, task.Orientation, task.PaperSize)
 	if watermark := strings.TrimSpace(task.WatermarkText); watermark != "" && printMime == "application/pdf" {
-		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermark)
+		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(ctx, printPath, watermark)
 		if wmErr != nil {
 			log.Printf("[scheduler] watermark failed: %v", wmErr)
 		} else {

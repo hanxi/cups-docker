@@ -2,7 +2,7 @@ const { readFileSync } = require('node:fs')
 const { basename, join } = require('node:path')
 const { runInThisContext } = require('node:vm')
 
-const [worker, assets, input, format] = process.argv.slice(1)
+const [worker, assets, input, format, watermark] = process.argv.slice(1)
 // Keep PDF bytes on stdout, including if the WASM runtime logs diagnostics.
 console.log = console.error
 // Node's eval exposes its real fs globally. Let wasm_exec.js supply the
@@ -39,7 +39,8 @@ global.postMessage = result => {
 runInThisContext(readFileSync(worker, 'utf8'), { filename: worker })
 const data = readFileSync(input)
 self.onmessage({ data: {
-  task: format === 'ofd' ? 'ofd' : format === 'txt' ? 'text' : 'office',
+  task: { ofd: 'ofd', txt: 'text', pdf: 'watermark' }[format] || 'office',
+  text: watermark,
   width: 210,
   height: 297,
   format,

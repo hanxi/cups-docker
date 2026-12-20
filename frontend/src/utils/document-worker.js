@@ -30,6 +30,11 @@ export async function reverseEvenPDFLocally(file, width, height, signal) {
   return new Blob([result.data], { type: 'application/pdf' })
 }
 
+export async function watermarkPDFLocally(file, text, signal) {
+  const result = await processDocument(file, { task: 'watermark', text }, signal)
+  return new Blob([result.data], { type: 'application/pdf' })
+}
+
 export async function convertTextLocally(file, width, height, signal) {
   const result = await processDocument(file, { task: 'text', width, height }, signal)
   return new Blob([result.data], { type: 'application/pdf' })

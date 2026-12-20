@@ -9,7 +9,6 @@ import (
 	"os"
 
 	"cups-web/internal/server"
-	"github.com/phpdave11/gofpdf"
 )
 
 const webLite = true
@@ -36,13 +35,9 @@ func writeScanPDF(context.Context, string, string, int) error {
 	return errLiteNativeConversion
 }
 
-func setPdfTextFont(*gofpdf.Fpdf, float64) error {
-	return errLiteNativeConversion
-}
-
 func printFontBytes() []byte { return nil }
 
-func applyWatermarkToPDF(string, string) (string, func(), error) {
+func applyWatermarkToPDF(context.Context, string, string) (string, func(), error) {
 	return "", nil, errLiteNativeConversion
 }
 

@@ -364,7 +364,7 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	printScaling = photoPrintScaling(printPath, printScaling, printMime, orientation, paperSize)
 	if !webLite && watermarkText != "" && printMime == "application/pdf" {
-		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermarkText)
+		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(countCtx, printPath, watermarkText)
 		if wmErr != nil {
 			log.Printf("[print] watermark failed: %v", wmErr)
 		} else {

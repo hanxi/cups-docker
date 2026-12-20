@@ -26,19 +26,20 @@ func main() {
 	worker := flag.String("worker", "../frontend/public/docconvert-worker.js", "production worker script")
 	assets := flag.String("assets", "../frontend/public/docconvert", "directory with the WASM, runtime and Noto Sans SC assets")
 	ref := flag.String("reference-dir", "", "compare against reference PDFs named <source filename>.pdf")
+	watermark := flag.String("watermark-text", "", "apply this text to each PDF input before comparison")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: check-parity [flags] document...")
 		flag.PrintDefaults()
 		os.Exit(2)
 	}
-	if err := check(*worker, *assets, *ref, flag.Args()); err != nil {
+	if err := check(*worker, *assets, *ref, *watermark, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func check(worker, assets, referenceDir string, paths []string) error {
+func check(worker, assets, referenceDir, watermark string, paths []string) error {
 	fontPath := filepath.Join(assets, "NotoSansSC.ttf")
 	font, err := os.ReadFile(fontPath)
 	if err != nil {
@@ -47,7 +48,7 @@ func check(worker, assets, referenceDir string, paths []string) error {
 	converter := docconvert.NewOfficeConverter(font, fontPath)
 	failures := 0
 	for _, path := range paths {
-		if err := checkDocument(converter, font, worker, assets, referenceDir, path); err != nil {
+		if err := checkDocument(converter, font, worker, assets, referenceDir, watermark, path); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
 			failures++
 		}
@@ -58,10 +59,14 @@ func check(worker, assets, referenceDir string, paths []string) error {
 	return nil
 }
 
-func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, referenceDir, path string) error {
+func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, referenceDir, watermark, path string) error {
 	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
 	switch format {
 	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd", "txt":
+	case "pdf":
+		if watermark == "" {
+			return fmt.Errorf("PDF input requires -watermark-text")
+		}
 	default:
 		return fmt.Errorf("unsupported input format %q", format)
 	}
@@ -85,6 +90,8 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, a
 		_, err = docconvert.ConvertOFDWithFallbackFont(ctx, source, info.Size(), &native, font)
 	case "txt":
 		err = docconvert.ConvertTextPDF(ctx, source, &native, font, 210, 297)
+	case "pdf":
+		err = docconvert.WatermarkPDF(ctx, source, &native, watermark, font)
 	default:
 		warnings, err = converter.ConvertNamed(ctx, source, info.Size(), &native, format, filepath.Base(path))
 	}
@@ -110,7 +117,7 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, a
 
 	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	var stderr bytes.Buffer
-	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", worker, assets, path, format)
+	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", worker, assets, path, format, watermark)
 	command.Stderr = &stderr
 	browser, err := command.Output()
 	deadline := ctx.Err()

@@ -11,9 +11,13 @@ import (
 	"github.com/go-fonts/dejavu/dejavusansbold"
 	"github.com/go-fonts/dejavu/dejavusansoblique"
 	"github.com/hanxi/cups-web/docconvert"
+	"github.com/pdfcpu/pdfcpu/pkg/api"
 )
 
 func main() {
+	// PDF watermark imports open a nested pdfcpu context. Use in-memory
+	// defaults in the worker, where there is no writable configuration path.
+	api.DisableConfigDir()
 	js.Global().Set("cupsWebConvertOFD", js.FuncOf(convertOFD))
 	js.Global().Set("cupsWebConvertOffice", js.FuncOf(convertOffice))
 	js.Global().Set("cupsWebDOCXStyleFonts", js.FuncOf(docxStyleFonts))
@@ -22,9 +26,28 @@ func main() {
 	js.Global().Set("cupsWebConvertText", js.FuncOf(convertText))
 	js.Global().Set("cupsWebConvertPhotos", js.FuncOf(convertPhotos))
 	js.Global().Set("cupsWebReverseEvenPDF", js.FuncOf(reverseEvenPDF))
+	js.Global().Set("cupsWebWatermarkPDF", js.FuncOf(watermarkPDF))
 	js.Global().Set("cupsWebComposeDocuments", js.FuncOf(composeDocuments))
 	js.Global().Set("cupsWebRenderPDFPage", js.FuncOf(renderPDFPage))
 	select {}
+}
+
+func watermarkPDF(_ js.Value, args []js.Value) any {
+	if len(args) != 3 || !isByteArray(args[0]) || args[1].Type() != js.TypeString || !isByteArray(args[2]) {
+		return map[string]any{"error": "expected PDF bytes, watermark text and font"}
+	}
+	length, fontLength := args[0].Length(), args[2].Length()
+	if length < 1 || length > 64<<20 || fontLength < 1 || fontLength > 24<<20 {
+		return map[string]any{"error": "PDF or watermark font exceeds browser limits"}
+	}
+	source, font := make([]byte, length), make([]byte, fontLength)
+	js.CopyBytesToGo(source, args[0])
+	js.CopyBytesToGo(font, args[2])
+	var output bytes.Buffer
+	if err := docconvert.WatermarkPDF(context.Background(), bytes.NewReader(source), &output, args[1].String(), font); err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return documentResult(output.Bytes(), 0)
 }
 
 func reverseEvenPDF(_ js.Value, args []js.Value) any {

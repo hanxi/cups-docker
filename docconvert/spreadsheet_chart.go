@@ -250,7 +250,11 @@ func (l *layout) chartLegend(chart sheetplot.Chart, rect chartRect, columns int)
 			text, color = chart.Series[i].Name, chartSeriesColor(chart.Series[i], i)
 		}
 		l.pdf.SetFillColor(color[0], color[1], color[2])
-		l.pdf.RectFromUpperLeftWithStyle(x, y+4, 5, 5, "F")
+		if chart.Kind == sheetplot.BubbleChart {
+			drawSlideEllipse(&l.pdf, x, y+4, 5, 5, "F")
+		} else {
+			l.pdf.RectFromUpperLeftWithStyle(x, y+4, 5, 5, "F")
+		}
 		if err := l.chartText(text, x+7, y+1, columnWidth-9, 8, ""); err != nil {
 			return err
 		}
@@ -485,12 +489,21 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 		return nil
 	}
 	plots, minY, maxY := chartPlotValues(chart, count)
-	scatter := chart.Kind == sheetplot.ScatterChart
+	scatter := chart.XY()
+	bubbles := chart.Kind == sheetplot.BubbleChart
+	var maxBubble float64
+	var bubbleBounds chartRect
+	if bubbles {
+		bubbleBounds, maxBubble = chartBubbleBounds(chart)
+	}
 	var scaleY chartScale
 	var err error
-	if scatter {
+	switch {
+	case bubbles && maxBubble > 0:
+		scaleY, err = bubbleChartScale(chart.YAxis, bubbleBounds.y, bubbleBounds.y+bubbleBounds.h, chart.Bubbles.Scale)
+	case scatter:
 		scaleY, err = scatterChartScale(chart.YAxis, minY, maxY, true)
-	} else {
+	default:
 		scaleY, err = makeChartScale(chart.YAxis, minY, maxY, 5)
 	}
 	if err != nil {
@@ -499,7 +512,12 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 	horizontal := chart.Kind == sheetplot.BarChart
 	scaleX := chartScale{0, float64(count), 1, false}
 	dates := makeChartDateScale(chart)
-	if scatter {
+	switch {
+	case bubbles && maxBubble > 0:
+		scaleX, err = bubbleChartScale(chart.XAxis, bubbleBounds.x, bubbleBounds.x+bubbleBounds.w, chart.Bubbles.Scale)
+	case bubbles:
+		scaleX, err = scatterChartScale(chart.XAxis, 0, 1, false)
+	case scatter:
 		minX, maxX := math.Inf(1), math.Inf(-1)
 		for _, series := range chart.Series {
 			for _, point := range series.X {
@@ -512,9 +530,9 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 			minX, maxX = 0, 1
 		}
 		scaleX, err = scatterChartScale(chart.XAxis, minX, maxX, false)
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 	if chart.YTitle != "" {
 		if err := l.chartText(chart.YTitle, area.x, area.y, area.w, 8, ""); err != nil {
@@ -617,6 +635,9 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 	defer l.pdf.RestoreGraphicsState()
 	l.pdf.ClipPolygon([]gopdf.Point{{X: plot.x, Y: plot.y}, {X: plot.x + plot.w, Y: plot.y},
 		{X: plot.x + plot.w, Y: plot.y + plot.h}, {X: plot.x, Y: plot.y + plot.h}})
+	if bubbles {
+		return l.drawChartBubbles(chart, plot, scaleX, scaleY, maxBubble)
+	}
 	barCount := 0
 	for _, series := range plots {
 		kind := chart.Kind

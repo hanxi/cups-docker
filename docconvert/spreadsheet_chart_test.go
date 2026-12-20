@@ -3,6 +3,7 @@ package docconvert
 import (
 	"bytes"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,6 +220,61 @@ func TestSpreadsheetFilledRadarChartKeepsVectorSeriesAndLabels(t *testing.T) {
 	for _, path := range []string{"testdata/legacy/RadarFilled.xls", "testdata/office/RadarFilled.xlsx"} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			checkSpreadsheetFilledRadarChart(t, path)
+		})
+	}
+}
+
+func TestSpreadsheetBubbleChartScalesVectorArea(t *testing.T) {
+	for _, path := range []string{"testdata/legacy/BubbleChart.xls", "testdata/office/BubbleChart.xlsx"} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			ctx := t.Context()
+			source, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			converter := NewOfficeConverter(goregular.TTF, "")
+			file := filepath.Base(path)
+			if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, filepath.Ext(path)[1:], file); err != nil {
+				t.Fatal(err)
+			}
+			document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer document.Close()
+			page, err := document.Page(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := page.Text(ctx)
+			if err != nil || !strings.Contains(content.Text, "Scaled volumes") {
+				t.Fatalf("chart title must remain searchable, error: %v", err)
+			}
+			list, err := page.DisplayList(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var diameters []float64
+			for _, item := range list.Items {
+				switch item := item.(type) {
+				case *displaylist.Path:
+					if width := item.Bounds.X1 - item.Bounds.X0; item.Fill != nil && len(item.Segments) >= 48 && width > 6 {
+						diameters = append(diameters, width)
+					}
+				case *displaylist.Image:
+					t.Fatal("bubble chart was rasterized")
+				}
+			}
+			if len(diameters) != 3 {
+				t.Fatalf("expected three visible bubbles, got %v", diameters)
+			}
+			for i, diameter := range diameters {
+				if math.Abs(diameter/diameters[0]-float64(i+1)) > .03 {
+					t.Errorf("expected diameter ratios 1:2:3 for values 1:4:9, got %v", diameters)
+					break
+				}
+			}
 		})
 	}
 }

@@ -13,6 +13,7 @@ const (
 	DoughnutChart = "doughnut"
 	ComboChart    = "combo"
 	ScatterChart  = "scatter"
+	BubbleChart   = "bubble"
 	AreaChart     = "area"
 	RadarChart    = "radar"
 )
@@ -34,6 +35,7 @@ type Chart struct {
 	LegendPosition              *ChartLegendPosition
 	LinkScatterPoints           bool
 	HideScatterMarkers          bool
+	Bubbles                     BubbleSettings
 	FillRadar, HideRadarLabels  bool
 	FirstSlice, HolePercent     float64
 	EmptyCells                  string
@@ -41,6 +43,15 @@ type Chart struct {
 	DateAxis                    *ChartDateAxis
 	Width, Height               float64
 }
+
+type BubbleSettings struct {
+	Scale        float64 // Percentage of the default diameter.
+	SizeIsWidth  bool
+	ShowNegative bool
+	VaryColors   bool
+}
+
+func (c Chart) XY() bool { return c.Kind == ScatterChart || c.Kind == BubbleChart }
 
 // ChartLegendPosition places the legend relative to the chart frame.
 // A zero width or height lets the renderer size the entries.
@@ -51,13 +62,14 @@ type ChartLegendPosition struct {
 }
 
 type ChartSeries struct {
-	Kind       string
-	Name       string
-	Categories []string
-	Values, X  []ChartValue
-	Color      [3]uint8
-	HasColor   bool
-	Markers    bool
+	Kind        string
+	Name        string
+	Categories  []string
+	Values, X   []ChartValue
+	BubbleSizes []ChartValue
+	Color       [3]uint8
+	HasColor    bool
+	Markers     bool
 }
 
 type ChartValue struct {

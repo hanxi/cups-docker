@@ -35,18 +35,20 @@ type chartDatum struct {
 }
 
 type chartSourceSeries struct {
-	text       string
-	sources    [3]chartSource
-	points     int
-	categories int
-	color      [3]uint8
-	hasColor   bool
-	markers    bool
+	text        string
+	sources     [4]chartSource
+	points      int
+	categories  int
+	bubbleSizes int
+	color       [3]uint8
+	hasColor    bool
+	markers     bool
 }
 
 type chartSource struct {
 	reference          []byte
 	linked             bool
+	automatic          bool
 	useOwnNumberFormat bool
 }
 
@@ -141,13 +143,17 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 				return pendingChart{}, fmt.Errorf("%w: invalid chart point count", ErrUnsupportedLayout)
 			}
 			seriesDepth = depth
-			result.series = append(result.series, chartSourceSeries{points: values, categories: categories})
+			series := chartSourceSeries{points: values, categories: categories}
+			if len(rec.data) >= 12 {
+				series.bubbleSizes = int(le.Uint16(rec.data[10:]))
+			}
+			result.series = append(result.series, series)
 		case 0x1051: // BRAI
 			id, src, err := readChartSource(rec.data)
 			if err != nil {
 				return pendingChart{}, err
 			}
-			if series := seriesRecord(); series != nil && id < 3 {
+			if series := seriesRecord(); series != nil && id < len(series.sources) {
 				series.sources[id] = src
 			} else if series == nil && id == 0 {
 				titleSource = src
@@ -252,6 +258,10 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			if legendDepth >= 0 && depth == legendDepth+1 {
 				result.chart.LegendPosition = decodeLegendPosition(rec.data, legendVertical)
 			}
+		case 0x1014: // ChartFormat, preceding the group's chart type.
+			if len(rec.data) >= 18 {
+				result.chart.Bubbles.VaryColors = le.Uint16(rec.data[16:])&1 != 0
+			}
 		case 0x1017, 0x1018, 0x1019, 0x101a, 0x101b, 0x103e, 0x1040:
 			if err := readBIFFChartKind(&result.chart, rec); err != nil {
 				return pendingChart{}, err
@@ -266,7 +276,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 			cacheKind = int(le.Uint16(rec.data))
 		case 0x0203, 0x0204, 0x0201, 0x0205:
-			if cacheKind == 1 || cacheKind == 2 {
+			if cacheKind == 1 || cacheKind == 2 || cacheKind == 3 && result.chart.Kind == sheetplot.BubbleChart {
 				cacheRecords++
 				if cacheRecords > maxCells {
 					return pendingChart{}, fmt.Errorf("%w: excessive BIFF chart cache", ErrUnsupportedLayout)
@@ -392,10 +402,20 @@ func readBIFFChartKind(chart *sheetplot.Chart, rec record) error {
 			chart.HolePercent = float64(p)
 		}
 	case 0x101b:
-		if len(rec.data) < 6 || le.Uint16(rec.data[4:])&1 != 0 {
-			return fmt.Errorf("%w: bubble chart", ErrUnsupportedLayout)
+		if len(rec.data) < 6 {
+			return errors.New("truncated BIFF scatter chart")
 		}
 		chart.Kind = sheetplot.ScatterChart
+		if flags := le.Uint16(rec.data[4:]); flags&1 != 0 {
+			scale, sizeRepresents := le.Uint16(rec.data), le.Uint16(rec.data[2:])
+			if scale > 300 || sizeRepresents < 1 || sizeRepresents > 2 {
+				return errors.New("invalid BIFF bubble sizing")
+			}
+			chart.Kind = sheetplot.BubbleChart
+			chart.Bubbles.Scale = float64(scale)
+			chart.Bubbles.SizeIsWidth = sizeRepresents == 2
+			chart.Bubbles.ShowNegative = flags&2 != 0
+		}
 	case 0x103e, 0x1040:
 		// Calc writes the flags alone and omits the reserved trailing word.
 		if len(rec.data) != 2 && len(rec.data) != 4 {
@@ -417,7 +437,7 @@ func readChartSource(data []byte) (int, chartSource, error) {
 		return 0, chartSource{}, errors.New("invalid BIFF chart source")
 	}
 	return int(data[0]), chartSource{
-		reference: data[8 : 8+size], linked: data[1] == 2, useOwnNumberFormat: le.Uint16(data[2:])&1 != 0,
+		reference: data[8 : 8+size], linked: data[1] == 2, automatic: data[1] == 0, useOwnNumberFormat: le.Uint16(data[2:])&1 != 0,
 	}, nil
 }
 

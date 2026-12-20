@@ -80,6 +80,7 @@ type chartXMLSeries struct {
 	Val    chartXMLData    `xml:"val"`
 	X      chartXMLData    `xml:"xVal"`
 	Y      chartXMLData    `xml:"yVal"`
+	Sizes  chartXMLData    `xml:"bubbleSize"`
 	Marker *chartXMLValue  `xml:"marker>symbol"`
 	Style  struct {
 		Fill chartXMLValue `xml:"solidFill>srgbClr"`
@@ -105,6 +106,10 @@ type chartXMLGroup struct {
 	Group       chartXMLValue    `xml:"grouping"`
 	Direction   chartXMLValue    `xml:"barDir"`
 	Scatter     chartXMLValue    `xml:"scatterStyle"`
+	BubbleScale *chartXMLNumber  `xml:"bubbleScale"`
+	BubbleSize  chartXMLValue    `xml:"sizeRepresents"`
+	Negative    *chartXMLValue   `xml:"showNegBubbles"`
+	VaryColors  *chartXMLValue   `xml:"varyColors"`
 	Radar       chartXMLValue    `xml:"radarStyle"`
 	FirstSlice  *chartXMLNumber  `xml:"firstSliceAng"`
 	HolePercent *chartXMLNumber  `xml:"holeSize"`
@@ -214,7 +219,7 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 		if err != nil {
 			return chart, err
 		}
-		if chart.Kind == sheetplot.ScatterChart && (axis.Position.Value == "b" || axis.Position.Value == "t") {
+		if chart.XY() && (axis.Position.Value == "b" || axis.Position.Value == "t") {
 			chart.XAxis, chart.XTitle = scale, label
 		} else {
 			chart.YAxis, chart.YTitle = scale, label
@@ -305,6 +310,22 @@ func (g chartXMLGroup) plotType() (sheetplot.Chart, error) {
 		chart.LinkScatterPoints = g.Scatter.Value == "line" || g.Scatter.Value == "lineMarker" ||
 			g.Scatter.Value == "smooth" || g.Scatter.Value == "smoothMarker"
 		chart.HideScatterMarkers = g.Scatter.Value == "line" || g.Scatter.Value == "smooth"
+	case "bubbleChart":
+		chart.Kind = sheetplot.BubbleChart
+		chart.Bubbles = sheetplot.BubbleSettings{Scale: 100, SizeIsWidth: g.BubbleSize.Value == "w"}
+		if g.VaryColors != nil {
+			chart.Bubbles.VaryColors = g.VaryColors.Value != "0" && g.VaryColors.Value != "false"
+		}
+		if g.Negative != nil {
+			chart.Bubbles.ShowNegative = g.Negative.Value != "0" && g.Negative.Value != "false"
+		}
+		if g.BubbleScale != nil {
+			scale := g.BubbleScale.Value
+			if !(scale >= 0 && scale <= 300) {
+				return chart, fmt.Errorf("%w: invalid XLSX bubble scale", ErrInvalidOfficeDocument)
+			}
+			chart.Bubbles.Scale = scale
+		}
 	case "radarChart":
 		chart.Kind = sheetplot.RadarChart
 		chart.FillRadar = g.Radar.Value == "filled"
@@ -334,7 +355,7 @@ func (r xlsxChartValues) series(chart sheetplot.Chart, data chartXMLSeries) (she
 		}
 	}
 	values := data.Val
-	if chart.Kind == sheetplot.ScatterChart {
+	if chart.XY() {
 		values = data.Y
 	}
 	points, err := r.values(values, true)
@@ -351,7 +372,7 @@ func (r xlsxChartValues) series(chart sheetplot.Chart, data chartXMLSeries) (she
 		}
 		series.Values = append(series.Values, value)
 	}
-	if chart.Kind == sheetplot.ScatterChart {
+	if chart.XY() {
 		points, err := r.values(data.X, true)
 		if err != nil {
 			return series, err
@@ -371,6 +392,18 @@ func (r xlsxChartValues) series(chart sheetplot.Chart, data chartXMLSeries) (she
 		}
 		for _, point := range points {
 			series.Categories = append(series.Categories, point.Text)
+		}
+	}
+	if chart.Kind == sheetplot.BubbleChart {
+		sizes, err := r.values(data.Sizes, true)
+		if err != nil {
+			return series, err
+		}
+		if len(sizes) == 0 {
+			return series, fmt.Errorf("%w: missing XLSX bubble sizes", sheetplot.ErrUnsupported)
+		}
+		for _, point := range sizes {
+			series.BubbleSizes = append(series.BubbleSizes, point.Number)
 		}
 	}
 	return series, nil

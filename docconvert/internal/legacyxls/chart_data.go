@@ -74,7 +74,7 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 	result := pending.chart
 	if result.DateAxis != nil {
-		if result.Circular() || result.Kind == sheetplot.ScatterChart || result.Kind == sheetplot.RadarChart {
+		if result.Circular() || result.XY() || result.Kind == sheetplot.RadarChart {
 			result.DateAxis = nil
 		} else {
 			axis := *result.DateAxis
@@ -128,7 +128,7 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 		if err != nil {
 			return sheetplot.Chart{}, err
 		}
-		if result.Kind == sheetplot.ScatterChart {
+		if result.XY() {
 			item.X = make([]sheetplot.ChartValue, len(categories))
 			for j, point := range categories {
 				item.X[j] = point.value
@@ -149,6 +149,24 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 				if !series.sources[2].linked && item.Categories[j] == "" {
 					item.Categories[j] = strconv.Itoa(j + 1)
 				}
+			}
+		}
+		if result.Kind == sheetplot.BubbleChart {
+			sizeCount := series.bubbleSizes
+			if sizeCount == 0 {
+				sizeCount = series.points
+			}
+			d.chartPointsRemaining -= sizeCount
+			if sizeCount > maxChartPoints || d.chartPointsRemaining < 0 {
+				return sheetplot.Chart{}, fmt.Errorf("%w: excessive BIFF bubble size values", ErrUnsupportedLayout)
+			}
+			sizes, err := d.seriesData(pending, series.sources[3], 3, i, sizeCount)
+			if err != nil {
+				return sheetplot.Chart{}, err
+			}
+			item.BubbleSizes = make([]sheetplot.ChartValue, len(sizes))
+			for j, size := range sizes {
+				item.BubbleSizes[j] = size.value
 			}
 		}
 		result.Series = append(result.Series, item)
@@ -174,7 +192,13 @@ func (d *chartData) seriesData(chart pendingChart, source chartSource, kind, ser
 			data[i], cached = value, true
 		}
 	}
-	if !cached && (source.linked || kind == 1) {
+	if !cached && kind == 3 && source.automatic {
+		for i := range data {
+			data[i].value = sheetplot.ChartValue{Number: 1, Valid: true}
+		}
+		return data, nil
+	}
+	if !cached && (source.linked || kind == 1 || kind == 3) {
 		return nil, fmt.Errorf("%w: chart series %d has no readable data for source %d", ErrUnsupportedLayout, series+1, kind)
 	}
 	return data, nil

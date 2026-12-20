@@ -27,6 +27,25 @@ func TestBIFFValueAxisUsesSavedMajorUnit(t *testing.T) {
 	}
 }
 
+func TestBIFFBubbleUsesSavedOptionsAndSizeCache(t *testing.T) {
+	options := record{code: 0x101b, data: []byte{50, 0, 2, 0, 3, 0}}
+	var chart pendingChart
+	if err := readBIFFChartKind(&chart.chart, options); err != nil {
+		t.Fatal(err)
+	}
+	want := sheetplot.BubbleSettings{Scale: 50, SizeIsWidth: true, ShowNegative: true}
+	if chart.chart.Kind != sheetplot.BubbleChart || chart.chart.Bubbles != want {
+		t.Fatalf("got %q %+v, want bubble chart with %+v", chart.chart.Kind, chart.chart.Bubbles, want)
+	}
+	chart.cache = map[chartCacheKey]chartDatum{
+		{kind: 3, series: 0, row: 1}: {value: sheetplot.ChartValue{Number: -9, Valid: true}},
+	}
+	values, err := (&chartData{}).seriesData(chart, chartSource{linked: true}, 3, 0, 2)
+	if err != nil || len(values) != 2 || values[0].value.Valid || values[1].value != (sheetplot.ChartValue{Number: -9, Valid: true}) {
+		t.Fatalf("unexpected cached sizes %v, error %v", values, err)
+	}
+}
+
 func TestBIFFDateAxisHonorsSavedOrAutomaticSettings(t *testing.T) {
 	data := make([]byte, 18)
 	le.PutUint16(data, 36526)

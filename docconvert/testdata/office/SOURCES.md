@@ -17,3 +17,7 @@ Both projects distribute these files under Apache License 2.0. See the [license 
 `plain-text.txt` is an original project fixture for searchable text conversion. `RadarFilled.xlsx` was generated for this project with XlsxWriter and contains a filled radar chart with five categories and two series.
 
 `plain-text.txt` 由本项目编写，用于验证纯文本转换后的 PDF 仍可搜索。`RadarFilled.xlsx` 由本项目使用 XlsxWriter 生成，包含五个分类和两个系列的填充雷达图。
+
+`BubbleChart.xlsx` was generated with Excelize for this project. The linked sizes are 1, 4, 9, and −16. The first three produce diameters in a 1:2:3 ratio in area mode, and the negative bubble is hidden by default.
+
+`BubbleChart.xlsx` 由本项目使用 Excelize 生成。工作表中链接的气泡大小为 1、4、9 和 −16。面积模式下前三个气泡的直径比例为 1:2:3，负值气泡默认隐藏。

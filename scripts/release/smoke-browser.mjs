@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const baseURL = process.argv[2]
-assert.ok(baseURL && process.env.SMOKE_PLAYWRIGHT, 'Pass the Lite URL and set SMOKE_PLAYWRIGHT to the Playwright module path')
+const [baseURL, variant] = process.argv.slice(2)
+assert.ok(baseURL && ['web', 'lite'].includes(variant) && process.env.SMOKE_PLAYWRIGHT,
+  'Pass the Web URL, variant (web or lite), and SMOKE_PLAYWRIGHT module path')
 const { chromium } = createRequire(import.meta.url)(process.env.SMOKE_PLAYWRIGHT)
 const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const pdfjsEntry = pathToFileURL(frontendRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'))
@@ -24,8 +26,9 @@ const fixtures = [
 const layoutWarning = 'The page layout may change during conversion. Continue with the generated PDF?'
 const fontWarning = 'The PDF is missing a font program. Embed a replacement font in the browser? Text will stay searchable, but glyphs may look different.'
 const imageWarning = 'Create an image-only PDF in the browser? Text will no longer be searchable and vectors will become images.'
+const uploadWarning = 'Browser conversion failed. Upload the original to convert it on the server?'
 
-async function withPrintPage(context, name, handleDialog, check) {
+async function withPrintPage(context, name, handleDialog, check, allowUpload = () => false) {
   const page = await context.newPage()
   const blocked = []
   const unexpectedDialogs = []
@@ -34,7 +37,7 @@ async function withPrintPage(context, name, handleDialog, check) {
       const request = route.request()
       const path = new URL(request.url()).pathname
       const multipart = request.headers()['content-type']?.startsWith('multipart/form-data')
-      if (multipart && path !== '/api/print') {
+      if (multipart && path !== '/api/print' && !allowUpload(path)) {
         blocked.push(path)
         await route.abort()
         return
@@ -53,7 +56,7 @@ async function withPrintPage(context, name, handleDialog, check) {
     throw new Error(`${name}: ${error.message}`, { cause: error })
   } finally {
     await page.close()
-    assert.deepEqual(blocked, [], `${name}: attempted an upload outside printing`)
+    assert.deepEqual(blocked, [], `${name}: attempted an unexpected upload`)
     assert.deepEqual(unexpectedDialogs, [], `${name}: unexpected confirmation`)
   }
 }
@@ -64,6 +67,16 @@ function previewHash(page) {
     const hash = await crypto.subtle.digest('SHA-256', bytes)
     return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('')
   })
+}
+
+async function submittedFile(request) {
+  const form = await new Response(request.postDataBuffer(), {
+    headers: { 'content-type': request.headers()['content-type'] }
+  }).formData()
+  const uploadedFiles = [...form.values()].filter(value => typeof value !== 'string')
+  assert.equal(uploadedFiles.length, 1, 'request submits one file')
+  assert.equal(form.get('file'), uploadedFiles[0])
+  return uploadedFiles[0]
 }
 
 async function printPreview(page, expectedPages) {
@@ -77,15 +90,9 @@ async function printPreview(page, expectedPages) {
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
     page.getByRole('button', { name: 'Start printing', exact: true }).click()
   ])
-  const request = response.request()
-  const form = await new Response(request.postDataBuffer(), {
-    headers: { 'content-type': request.headers()['content-type'] }
-  }).formData()
-  const uploadedFiles = [...form.values()].filter(value => typeof value !== 'string')
-  assert.equal(uploadedFiles.length, 1, 'print submits one file')
-  assert.equal(form.get('file'), uploadedFiles[0])
-  assert.match(uploadedFiles[0].name, /\.pdf$/i)
-  const pdf = Buffer.from(await uploadedFiles[0].arrayBuffer())
+  const file = await submittedFile(response.request())
+  assert.match(file.name, /\.pdf$/i)
+  const pdf = Buffer.from(await file.arrayBuffer())
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
   assert.equal(createHash('sha256').update(pdf).digest('hex'), hash, 'print and preview use identical bytes')
   assert.ok(response.ok(), `print returned ${response.status()}: ${await response.text()}`)
@@ -94,6 +101,64 @@ async function printPreview(page, expectedPages) {
   assert.equal(result.pages, expectedPages)
   assert.match(String(result.jobId).split('/').at(-1), /^\d+$/)
   return pdf
+}
+
+async function checkServerFallback(context) {
+  const name = 'SampleDoc.doc'
+  const original = await readFile(new URL(`legacy/${name}`, corpus))
+  let acceptFallback = false
+  let prompts = 0
+  let uploads = 0
+  function handleDialog(message) {
+    if (message !== uploadWarning) return
+    prompts++
+    return acceptFallback ? 'accept' : 'dismiss'
+  }
+  function allowUpload(path) {
+    if (path !== '/api/convert' || !acceptFallback || prompts !== 2 || uploads !== 0) return false
+    uploads++
+    return true
+  }
+  await withPrintPage(context, 'Web server fallback', handleDialog, async page => {
+    await page.route('**/docconvert/docconvert.wasm', route => route.abort())
+    await page.evaluate(() => {
+      const fetchFromServer = window.fetch.bind(window)
+      window.fetch = async (input, options) => {
+        const response = await fetchFromServer(input, options)
+        if (response.ok && new URL(response.url).pathname === '/api/convert') {
+          window.smokeConversionHash = response.clone().arrayBuffer()
+            .then(bytes => crypto.subtle.digest('SHA-256', bytes))
+            .then(hash => Array.from(new Uint8Array(hash)))
+        }
+        return response
+      }
+    })
+    // An in-memory File keeps the source bytes available in Chromium's network trace.
+    await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/msword', buffer: original })
+    const convert = page.getByRole('button', { name: 'Convert to PDF', exact: true })
+    await convert.click()
+    await convert.and(page.locator(':enabled')).waitFor()
+    assert.equal(prompts, 1)
+    assert.equal(uploads, 0)
+    assert.equal(await page.locator('a[download][href^="blob:"]').count(), 0)
+
+    acceptFallback = true
+    const [response] = await Promise.all([
+      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/convert' && reply.request().method() === 'POST'),
+      convert.click()
+    ])
+    assert.ok(response.ok(), `server conversion returned ${response.status()}: ${response.ok() ? '' : await response.text()}`)
+    assert.equal(uploads, 1)
+    const upload = await submittedFile(response.request())
+    assert.equal(upload.name, name)
+    const uploadedHash = createHash('sha256').update(Buffer.from(await upload.arrayBuffer())).digest('hex')
+    const originalHash = createHash('sha256').update(original).digest('hex')
+    assert.equal(uploadedHash, originalHash, 'server receives the approved original')
+    const printedHash = createHash('sha256').update(await printPreview(page, 2)).digest('hex')
+    const returnedHash = Buffer.from(await page.evaluate(() => window.smokeConversionHash)).toString('hex')
+    assert.equal(printedHash, returnedHash, 'print uses the PDF returned by the server')
+    console.log('Web server fallback: declined without upload, approved original converted and PDF submitted')
+  }, allowUpload)
 }
 
 async function inspectPDF(pdf, check) {
@@ -192,9 +257,13 @@ try {
   context.setDefaultTimeout(60_000)
   const login = await context.request.post('/api/login', { data: { username: 'admin', password: 'admin' } })
   assert.ok(login.ok(), `test login returned ${login.status()}`)
-  for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
-  await checkRepair(context, false)
-  await checkRepair(context, true)
+  if (variant === 'web') {
+    await checkServerFallback(context)
+  } else {
+    for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
+    await checkRepair(context, false)
+    await checkRepair(context, true)
+  }
 } finally {
   await browser.close()
 }

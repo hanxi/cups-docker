@@ -94,6 +94,10 @@ connect_web
 submit_pdf
 echo "Web converted a document and submitted the PDF to CUPS."
 
+if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
+  node "$root/scripts/release/smoke-browser.mjs" "$base" web
+fi
+
 compose+=(-f "$root/docker-compose.web.lite.yml")
 "${compose[@]}" up --wait --wait-timeout 120 --pull never
 connect_web
@@ -105,5 +109,5 @@ submit_pdf
 echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
-  node "$root/scripts/release/smoke-browser.mjs" "$base"
+  node "$root/scripts/release/smoke-browser.mjs" "$base" lite
 fi

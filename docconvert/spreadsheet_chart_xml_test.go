@@ -32,7 +32,7 @@ func TestXLSXEmbeddedAndStandaloneChartsPrintAsVectors(t *testing.T) {
 		Type:   excelize.Line,
 		Series: []excelize.ChartSeries{{Name: "Sheet1!$C$1", Categories: "Sheet1!$A$2:$A$3", Values: "Sheet1!$C$2:$C$3"}},
 	}
-	if err := book.AddChart("Sheet1", "E2", column, line); err != nil {
+	if err := book.AddChart("Sheet1", "A5", column, line); err != nil {
 		t.Fatal(err)
 	}
 	ring := &excelize.Chart{
@@ -42,6 +42,12 @@ func TestXLSXEmbeddedAndStandaloneChartsPrintAsVectors(t *testing.T) {
 	if err := book.AddChartSheet("Breakdown", ring); err != nil {
 		t.Fatal(err)
 	}
+	const chartPart = "xl/chartsheets/sheet2.xml"
+	raw, ok := book.Pkg.Load(chartPart)
+	if !ok {
+		t.Fatal("fixture is missing the chart sheet")
+	}
+	book.Pkg.Store(chartPart, []byte(strings.Replace(string(raw.([]byte)), "<drawing ", `<pageSetup paperSize="5" orientation="landscape"/><drawing `, 1)))
 	input, err := book.WriteToBuffer()
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +70,13 @@ func TestXLSXEmbeddedAndStandaloneChartsPrintAsVectors(t *testing.T) {
 		page, err := document.Page(i)
 		if err != nil {
 			t.Fatal(err)
+		}
+		width, height := page.Size()
+		if i == 0 && width >= height {
+			t.Errorf("worksheet should use portrait dimensions, got %g × %g", width, height)
+		}
+		if i == 1 && (width != 1008 || height != 612) {
+			t.Errorf("chart sheet should use landscape Legal dimensions, got %g × %g", width, height)
 		}
 		text, err := page.Text(ctx)
 		if err != nil {

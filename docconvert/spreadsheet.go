@@ -186,7 +186,10 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			case 0:
 				continue
 			case 1:
-				if err := l.standaloneChartWithMargins(metadata.charts[0], metadata.chartMargins); err != nil {
+				if metadata.printerPaper != nil {
+					metadata.chartPage.Paper = metadata.printerPaper
+				}
+				if err := l.standaloneChartWithPage(metadata.charts[0], &metadata.chartPage); err != nil {
 					return fmt.Errorf("chart sheet %q: %w", name, err)
 				}
 			default:
@@ -277,6 +280,9 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 	print, err := book.GetPageLayout(name)
 	if err != nil {
 		return err
+	}
+	if metadata.xlsx && print.AdjustTo != nil {
+		metadata.printScale = int(*print.AdjustTo)
 	}
 	paper := print.Size
 	if metadata.printerPaper != nil {
@@ -547,7 +553,7 @@ type sheetPrintData struct {
 	printerSettingsID  string
 	printerPaper       *int
 	chartSheet         bool
-	chartMargins       *sheetChartMargins
+	chartPage          sheetChartPage
 }
 
 func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]string, error) {
@@ -616,15 +622,18 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 				return data, fmt.Errorf("%w: missing worksheet drawing relationship", ErrInvalidOfficeDocument)
 			}
 		case "pageSetup":
-			if !data.chartSheet {
-				id := relatedID(start.Attr)
-				for _, attr := range start.Attr {
-					switch attr.Name.Local {
-					case "paperSize", "paperWidth", "paperHeight":
-						id = ""
-					}
+			id := relatedID(start.Attr)
+			for _, attr := range start.Attr {
+				switch attr.Name.Local {
+				case "paperSize", "paperWidth", "paperHeight":
+					id = ""
 				}
-				data.printerSettingsID = id
+			}
+			data.printerSettingsID = id
+			if data.chartSheet {
+				if err := decoder.DecodeElement(&data.chartPage, &start); err != nil {
+					return data, err
+				}
 			}
 		case "pageMargins":
 			if data.chartSheet {
@@ -632,7 +641,7 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 				if err := decoder.DecodeElement(&margins, &start); err != nil {
 					return data, err
 				}
-				data.chartMargins = &margins
+				data.chartPage.Margins = &margins
 			}
 		case "customSheetViews":
 			// These are saved alternatives to the worksheet's active settings.

@@ -111,7 +111,9 @@ type chartXMLGroup struct {
 type chartXMLSpace struct {
 	XMLName xml.Name `xml:"chartSpace"`
 	Chart   struct {
-		Title            chartXMLText  `xml:"title>tx"`
+		Title *struct {
+			Text chartXMLText `xml:"tx"`
+		} `xml:"title"`
 		DisplayEmpty     chartXMLValue `xml:"dispBlanksAs"`
 		AutoTitleDeleted *struct {
 			Value bool `xml:"val,attr"`
@@ -169,9 +171,11 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 	}
 	var err error
 	read := xlsxChartValues{ctx: ctx, workbook: book, owner: sheet, budget: budget}
-	chart.Title, err = read.label(source.Chart.Title)
-	if err != nil {
-		return chart, err
+	if source.Chart.Title != nil {
+		chart.Title, err = read.label(source.Chart.Title.Text)
+		if err != nil {
+			return chart, err
+		}
 	}
 	chart.Legend = source.Chart.Legend != nil
 	chart.EmptyCells = source.Chart.DisplayEmpty.Value
@@ -221,8 +225,11 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 			chart.Series = append(chart.Series, series)
 		}
 	}
-	if book == nil && chart.Title == "" && len(chart.Series) == 1 &&
-		source.Chart.AutoTitleDeleted != nil && !source.Chart.AutoTitleDeleted.Value {
+	autoTitle := source.Chart.Title != nil
+	if source.Chart.AutoTitleDeleted != nil {
+		autoTitle = !source.Chart.AutoTitleDeleted.Value
+	}
+	if autoTitle && chart.Title == "" && len(chart.Series) == 1 {
 		chart.Title = chart.Series[0].Name
 	}
 	return chart, nil

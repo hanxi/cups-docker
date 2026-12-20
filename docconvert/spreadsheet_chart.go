@@ -38,15 +38,31 @@ type sheetChartMargins struct {
 	Bottom float64 `xml:"bottom,attr"`
 }
 
-func (l *layout) standaloneChart(chart sheetplot.Chart) error {
-	return l.standaloneChartWithMargins(chart, nil)
+type sheetChartPage struct {
+	Paper       *int               `xml:"paperSize,attr"`
+	Orientation string             `xml:"orientation,attr"`
+	Margins     *sheetChartMargins `xml:"-"`
 }
 
-func (l *layout) standaloneChartWithMargins(chart sheetplot.Chart, margins *sheetChartMargins) error {
+func (l *layout) standaloneChart(chart sheetplot.Chart) error {
+	return l.standaloneChartWithPage(chart, nil)
+}
+
+func (l *layout) standaloneChartWithPage(chart sheetplot.Chart, page *sheetChartPage) error {
 	l.width, l.height = pageHeight, pageWidth
 	l.left, l.right, l.top, l.bottom = margin, margin, margin, margin
-	if margins != nil {
-		l.left, l.right, l.top, l.bottom = margins.Left*72, margins.Right*72, margins.Top*72, margins.Bottom*72
+	if page != nil {
+		width, height, err := spreadsheetPaper(page.Paper)
+		if err != nil {
+			return err
+		}
+		if page.Orientation == "landscape" {
+			width, height = height, width
+		}
+		l.width, l.height = width, height
+		if margins := page.Margins; margins != nil {
+			l.left, l.right, l.top, l.bottom = margins.Left*72, margins.Right*72, margins.Top*72, margins.Bottom*72
+		}
 	}
 	if l.left < 0 || l.right < 0 || l.top < 0 || l.bottom < 0 ||
 		!(l.left+l.right < l.width && l.top+l.bottom < l.height) {
@@ -297,6 +313,13 @@ func (s chartScale) ticks() []float64 {
 	return ticks
 }
 
+func chartTickLabel(value float64) string {
+	if value == math.Trunc(value) && math.Abs(value) < 1e11 {
+		return strconv.FormatFloat(value, 'f', 0, 64)
+	}
+	return strconv.FormatFloat(value, 'g', 5, 64)
+}
+
 type plotSeries struct {
 	series       sheetplot.ChartSeries
 	starts, ends []float64
@@ -415,9 +438,9 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 	l.pdf.SetStrokeColor(220, 225, 230)
 	l.pdf.SetLineWidth(.35)
 	for _, tick := range scaleY.ticks() {
-		number := strconv.FormatFloat(tick, 'g', 5, 64)
+		number := chartTickLabel(tick)
 		if chart.Percent {
-			number = strconv.FormatFloat(tick*100, 'g', 5, 64) + "%"
+			number = chartTickLabel(tick*100) + "%"
 		}
 		if horizontal {
 			x := plot.x + scaleY.unit(tick)*plot.w
@@ -436,7 +459,7 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 	if scatter {
 		for _, tick := range scaleX.ticks() {
 			x := plot.x + scaleX.unit(tick)*plot.w
-			if err := l.chartText(strconv.FormatFloat(tick, 'g', 5, 64), x-15, plot.y+plot.h+2, 30, 7, "center"); err != nil {
+			if err := l.chartText(chartTickLabel(tick), x-15, plot.y+plot.h+2, 30, 7, "center"); err != nil {
 				return err
 			}
 		}

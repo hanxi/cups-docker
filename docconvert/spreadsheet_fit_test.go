@@ -69,6 +69,41 @@ func TestXLSXFitToPageHonorsHeightAndUnconstrainedHeight(t *testing.T) {
 	}
 }
 
+func TestXLSXPrintScaleControlsHorizontalPagination(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	const sheet = "Sheet1"
+	if err := book.SetColWidth(sheet, "A", "B", 60); err != nil {
+		t.Fatal(err)
+	}
+	for col, value := range map[string]string{"A1": "Left column", "B1": "Right column"} {
+		if err := book.SetCellValue(sheet, col, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sample := range []struct {
+		scale *uint
+		pages int
+	}{{nil, 2}, {new(uint(50)), 1}} {
+		if sample.scale != nil {
+			if err := book.SetPageLayout(sheet, &excelize.PageLayoutOptions{AdjustTo: sample.scale}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input, err := book.WriteToBuffer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages := fitTestText(t, "xlsx", input.Bytes())
+		if len(pages) != sample.pages {
+			t.Fatalf("got %d pages, want %d", len(pages), sample.pages)
+		}
+		if !strings.Contains(pages[0], "Left column") || !strings.Contains(pages[len(pages)-1], "Right column") {
+			t.Fatalf("expected both columns in print order, got %q", pages)
+		}
+	}
+}
+
 func fitTestText(t *testing.T, format string, input []byte) []string {
 	t.Helper()
 	ctx := t.Context()

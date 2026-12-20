@@ -11,7 +11,7 @@ description: cups-web 的分阶段开发流程助手。用于处理需求、Bug 
 
 - 用户明确说"使用 dev-flow"、`$dev-flow`，或请求按项目开发流程处理需求、Bug、优化时使用本 skill。
 - 输入包含 Issue 引用（如 `#123` 或完整 URL）时，从 Issue 开始；否则按自由描述收集信息。
-- 遵守项目根目录的 `AGENTS.md`（`@AGENTS.md`）和 `CLAUDE.md`。本项目为 cups-web 单仓库，无子模块。
+- 遵守项目根目录的 `AGENTS.md`（`@AGENTS.md`）和 `CLAUDE.md`。`docconvert/` 是独立 Go 模块的 Git 子模块。涉及该目录时分别检查两个仓库的状态和差异，并先发布子模块提交，再推送引用它的 cups-web 提交。
 
 ## 不可跳过的安全规则
 

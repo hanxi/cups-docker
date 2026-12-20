@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanxi/cups-web/docconvert"
+	"github.com/hanxi/docconvert"
 )
 
 const webLite = false

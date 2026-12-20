@@ -591,6 +591,10 @@ Load package names into a Bash associative array for O(1) lookup to avoid a grep
 
 ### Local setup
 
+Clone the source with `git clone --recurse-submodules https://github.com/hanxi/cups-web.git`. In an existing checkout, run `git submodule update --init --recursive` after pulling. GitHub's automatic source archives omit submodule contents.
+
+`docconvert/` points to the independent [docconvert repository](https://github.com/hanxi/docconvert). The root module uses `replace` to build the backend from the same submodule source used for WASM. When upgrading, update the submodule pointer and the corresponding release version in the root `go.mod` in the same commit.
+
 ```bash
 # Frontend
 cd frontend && bun install && bun run dev    # :5173, proxies /api to :8090

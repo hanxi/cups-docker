@@ -1,0 +1,3 @@
+[submodule "docconvert"]
+	path = docconvert
+	url = https://github.com/hanxi/docconvert.git

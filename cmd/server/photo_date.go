@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"github.com/hanxi/cups-web/docconvert/photopdf"
+	"github.com/hanxi/docconvert/photopdf"
 	"os"
 )
 

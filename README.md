@@ -217,7 +217,7 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - **后端**：Go 1.26 · Gorilla Mux · SQLite（`modernc.org/sqlite`，纯 Go 实现，无需 CGO）
 - **打印协议**：[OpenPrinting/goipp](https://github.com/OpenPrinting/goipp)（IPP）
 - **前端**：Vue 3 · Vite 7 · [Nuxt UI v4](https://ui.nuxt.com/) · Tailwind CSS v4 · Vue Router（hash 模式）
-- **文档转换**：纯 Go `docconvert` 库（原生 Go 与浏览器 WASM 共用）
+- **文档转换**：纯 Go [`docconvert`](https://github.com/hanxi/docconvert) 库（原生 Go 与浏览器 WASM 共用）
 - **打印服务**：[CUPS](https://www.cups.org/)（源码编译 2.4.x，覆盖 apt 版本）
 
 ## 🚀 快速开始

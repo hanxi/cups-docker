@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hanxi/cups-web/docconvert/photopdf"
+	"github.com/hanxi/docconvert/photopdf"
 )
 
 // 用唯一颜色填充四个角，便于断言旋转后像素去了哪里。

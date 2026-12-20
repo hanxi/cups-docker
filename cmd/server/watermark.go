@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/hanxi/cups-web/docconvert"
+	"github.com/hanxi/docconvert"
 )
 
 func applyWatermarkToPDF(ctx context.Context, inputPath, text string) (string, func(), error) {

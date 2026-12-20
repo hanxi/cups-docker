@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hanxi/cups-web/docconvert"
+	"github.com/hanxi/docconvert"
 )
 
 func isUnsupportedComposeAppearance(err error) bool {

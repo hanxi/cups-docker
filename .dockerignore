@@ -3,6 +3,7 @@
 .uploads
 .drivers
 .git/
+docconvert/.git
 bin/
 frontend/node_modules/
 frontend/dist/

@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hanxi/cups-web/docconvert"
+	"github.com/hanxi/docconvert"
 )
 
 func convertTextToPDF(inputPath string, orientation string, paperSize string) (string, func(), error) {

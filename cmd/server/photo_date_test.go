@@ -26,7 +26,7 @@ import (
 	"cups-web/internal/store"
 	goipp "github.com/OpenPrinting/goipp"
 	"github.com/gorilla/mux"
-	"github.com/hanxi/cups-web/docconvert/photopdf"
+	"github.com/hanxi/docconvert/photopdf"
 	rscpdf "rsc.io/pdf"
 )
 

@@ -4,7 +4,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/hanxi/cups-web/docconvert/photopdf"
+	"github.com/hanxi/docconvert/photopdf"
 	"github.com/phpdave11/gofpdf"
 	rscpdf "rsc.io/pdf"
 )

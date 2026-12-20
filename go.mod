@@ -2,7 +2,7 @@ module cups-web
 
 go 1.26.1
 
-replace github.com/hanxi/cups-web/docconvert => ./docconvert
+replace github.com/hanxi/docconvert => ./docconvert
 
 require (
 	github.com/OpenPrinting/goipp v1.2.0
@@ -11,8 +11,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gorilla/mux v1.8.0
 	github.com/gorilla/securecookie v1.1.1
-	github.com/hanxi/cups-web/docconvert v0.0.0
-	github.com/pdfcpu/pdfcpu v0.16.4
+	github.com/hanxi/docconvert v0.1.0
 	github.com/phpdave11/gofpdf v1.4.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0
@@ -36,13 +35,13 @@ require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/benoitkugler/textlayout v0.3.2 // indirect
 	github.com/benoitkugler/textprocessing v0.0.6 // indirect
-	github.com/go-fonts/dejavu v0.3.4 // indirect
 	github.com/bobyeoh/docx2pdf-go v0.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emmansun/gmsm v0.45.3 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
+	github.com/go-fonts/dejavu v0.3.4 // indirect
 	github.com/go-text/typesetting v0.3.6-0.20261212171048-72a3276dd134 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/x v0.3.1 // indirect
@@ -60,6 +59,7 @@ require (
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
+	github.com/pdfcpu/pdfcpu v0.16.4 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/phpdave11/gofpdi v1.0.14-0.20211212211723-1f10f9844311 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

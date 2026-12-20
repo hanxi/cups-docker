@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"github.com/hanxi/cups-web/docconvert/photopdf"
+	"github.com/hanxi/docconvert/photopdf"
 )
 
 // 每张图片的编码大小上限（十进制 800KB），不是 PDF 或打印机内存上限。

@@ -52,10 +52,12 @@ docker-build-web-lite:
 test-docconvert:
 	cd docconvert && go test ./...
 
+DOCCONVERT_PARITY := go run ./cmd/check-parity -worker ../frontend/public/docconvert-worker.js -assets ../frontend/public/docconvert
+
 test-docconvert-parity: docconvert-wasm
-	cd docconvert && go run ./cmd/check-parity \
+	cd docconvert && $(DOCCONVERT_PARITY) \
 		testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt \
 		testdata/office/*.docx testdata/office/*.xlsx testdata/office/*.pptx testdata/office/*.ofd testdata/office/plain-text.txt
-	cd docconvert && go run ./cmd/check-parity -watermark-text '内部资料' ../test/page.pdf
-	cd docconvert && go run ./cmd/check-parity -pdf-prepare repair ../test/page.pdf
-	cd docconvert && go run ./cmd/check-parity -pdf-prepare image ../test/page.pdf
+	cd docconvert && $(DOCCONVERT_PARITY) -watermark-text '内部资料' ../test/page.pdf
+	cd docconvert && $(DOCCONVERT_PARITY) -pdf-prepare repair ../test/page.pdf
+	cd docconvert && $(DOCCONVERT_PARITY) -pdf-prepare image ../test/page.pdf

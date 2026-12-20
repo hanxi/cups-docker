@@ -608,6 +608,10 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 
 ### 本地搭建
 
+首次克隆源码时使用 `git clone --recurse-submodules https://github.com/hanxi/cups-web.git`。已有工作区在拉取后运行 `git submodule update --init --recursive`。GitHub 自动生成的源码压缩包不含子模块内容。
+
+`docconvert/` 指向独立的 [docconvert 仓库](https://github.com/hanxi/docconvert)。根模块通过 `replace` 引用该目录，后端与 WASM 共用子模块源码。升级时，在同一提交中更新子模块指向和根 `go.mod` 中对应的发布版本。
+
 ```bash
 # 前端
 cd frontend && bun install && bun run dev    # :5173，代理 /api → :8090

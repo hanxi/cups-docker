@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/hanxi/cups-web/docconvert"
+	"github.com/hanxi/docconvert"
 )
 
 func reorderPDFForManualDuplex(ctx context.Context, inputPath, paperSize, orientation string) (string, func(), error) {

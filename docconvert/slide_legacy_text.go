@@ -500,7 +500,8 @@ func legacySlideFontFace(family string, style uint16) legacydoc.FontFace {
 	case "arial narrow", "liberation sans narrow", "tex gyre heros cn":
 		return [4]legacydoc.FontFace{legacydoc.HerosCondensed, legacydoc.HerosCondensedBold, legacydoc.HerosCondensedItalic, legacydoc.HerosCondensedBoldItalic}[style&3]
 	default:
-		return legacydoc.DefaultFont
+		// Preserve emphasis when the original font family has no mapped face.
+		return [4]legacydoc.FontFace{legacydoc.DefaultFont, legacydoc.DejaVuSansBold, legacydoc.DejaVuSansOblique, legacydoc.DejaVuSansBoldOblique}[style&3]
 	}
 }
 

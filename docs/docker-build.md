@@ -114,11 +114,13 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 后续修复了 `SampleSS.xls` 和 `.xlsx` 的红字问题。普通 XLS 单元格按保存的字体和 BIFF 调色板取色，XLSX 普通单元格沿用富文本的直接颜色、索引色和主题色解析。两份样本现在都保留红色文字，文字仍可搜索。
 
-`SampleShow.ppt` 的占位框也已修复。旧 PPT 会从 `hspMaster` 指向的母版形状继承是否填充和描边，幻灯片上的显式设置优先。没有绘制属性的矩形文本占位框保持透明。绿字斜体仍待复核。 [OfficeArt 形状与母版标志](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+`SampleShow.ppt` 的占位框也已修复。旧 PPT 会从 `hspMaster` 指向的母版形状继承是否填充和描边，幻灯片上的显式设置优先。没有绘制属性的矩形文本占位框保持透明。 [OfficeArt 形状与母版标志](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+
+旧 PPT 没有匹配的字体族时，会按文档保存的粗体与斜体标志选择对应的替代字体。`SampleShow.ppt` 首页的 `This bit is in italic green` 使用内嵌的 DejaVu Sans Oblique，保留绿色和可搜索文字。
 
 PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯引号改用比例字形，保留原 Unicode 字符。`SampleShow.ppt` 和 `SampleShow.pptx` 第 2 页的 `They’re` 和 `aren’t` 均可连续搜索。
 
-后续用 `check-parity -reference-dir` 复查上述样本，优先确认旧 Word 的分节分页和 Excel 图表的打印范围，再对照 PPT 绿字斜体。每项记录文件、页码及参考 PDF。PowerPoint 2.0/3.0 仍需补充真实样本。上述版式差异和样本缺口留待跟进，候选包可继续验证构建、安装及打印流程。
+后续用 `check-parity -reference-dir` 复查上述样本，优先确认旧 Word 的分节分页和 Excel 图表的打印范围。每项记录文件、页码及参考 PDF。PowerPoint 2.0/3.0 仍需补充真实样本。上述版式差异和样本缺口留待跟进，候选包可继续验证构建、安装及打印流程。
 
 ## 版本管理
 

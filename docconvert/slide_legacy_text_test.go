@@ -5,14 +5,71 @@ import (
 	"errors"
 	"image/png"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestLegacySlideKeepsItalicWithUnmappedFont(t *testing.T) {
+	const caption = "This bit is in italic green"
+	source, err := os.ReadFile("testdata/legacy/SampleShow.ppt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	var output bytes.Buffer
+	if _, err := NewOfficeConverter(font, "").Convert(ctx, bytes.NewReader(source), int64(len(source)), &output, "ppt"); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	page, err := doc.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range list.Items {
+		run, ok := item.(*displaylist.TextRun)
+		if !ok {
+			continue
+		}
+		var text strings.Builder
+		for _, glyph := range run.Glyphs {
+			text.WriteString(glyph.Text)
+		}
+		if strings.TrimSpace(text.String()) != caption {
+			continue
+		}
+		if run.Font == nil || !run.Font.Embedded || !strings.HasSuffix(run.Font.BaseFont, "DejaVuSans-Oblique") {
+			t.Errorf("expected embedded oblique font, got %+v", run.Font)
+		}
+		var rgb [3]uint8
+		for i := range rgb {
+			rgb[i] = uint8(math.Round(run.Fill.RGBA[i] * 255))
+		}
+		if rgb != [3]uint8{0x92, 0xd0, 0x50} {
+			t.Errorf("green text color = %#v", rgb)
+		}
+		return
+	}
+	t.Errorf("missing searchable caption %q", caption)
+}
 
 func TestLegacySlideTextBoxGrowthKeepsSearchableText(t *testing.T) {
 	ctx := t.Context()

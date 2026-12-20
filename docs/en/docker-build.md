@@ -108,11 +108,13 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 
 A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
 
-The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. The green italics still need review. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+
+Legacy PPT selects a replacement face that preserves the saved bold and italic styles when there is no matching font family. On page 1 of `SampleShow.ppt`, `This bit is in italic green` uses embedded DejaVu Sans Oblique and stays green and searchable.
 
 PPT and PPTX use a proportional glyph for curly apostrophes between Latin letters when the default font gives them a full-width advance. The original Unicode character remains searchable. On page 2 of `SampleShow.ppt` and `SampleShow.pptx`, `They’re` and `aren’t` are searchable as complete words.
 
-Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel, then review the green italics in PPT. Record the file, page, and reference PDF for each finding. PowerPoint 2.0 and 3.0 still need real-world fixtures. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
+Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel. Record the file, page, and reference PDF for each finding. PowerPoint 2.0 and 3.0 still need real-world fixtures. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
 
 ## Release Versions
 

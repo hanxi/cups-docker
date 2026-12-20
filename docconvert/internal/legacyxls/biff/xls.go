@@ -36,6 +36,7 @@ type CellFormat struct {
 	Numeric            bool
 	Horizontal         HorizontalAlignment
 	FontSize           float64
+	XFIndex            uint16
 }
 
 type HorizontalAlignment uint8
@@ -656,7 +657,7 @@ func (wb *workbook) readSheet(bs boundSheet) error {
 }
 
 func (wb *workbook) cellFormat(c cell) CellFormat {
-	result := CellFormat{Numeric: c.isNum}
+	result := CellFormat{Numeric: c.isNum, XFIndex: c.xf}
 	if int(c.xf) < len(wb.xfs) {
 		xf := wb.xfs[c.xf]
 		result.HasAlignment = xf.hasAlignment

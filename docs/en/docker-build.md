@@ -96,6 +96,8 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 - On page 1 of `SampleSS.xls` and `.xlsx`, `This one is red` printed in red in the reference and black in the WASM output. Both outputs for `SimpleScatterChart.xls` retained the embedded chart and the chart sheet. The reference put the right edge of the embedded chart on an extra page. WASM fit the entire chart on one page, with differences in marker color and shape.
 - The WASM output of `SampleShow.ppt` added outlines around the title and body placeholders and lost the italics in the green text on page 1. The PPT and PPTX outputs had extra spacing around curly apostrophes on page 2. A separate check of `pictures.ppt` produced five matching pages in native Go and WASM. LibreOffice 25.2.3.2 could not open this fixture to produce a reference.
 
+A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

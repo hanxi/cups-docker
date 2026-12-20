@@ -8,6 +8,7 @@ import (
 type xlsxCellPrintStyle struct {
 	layout biff.CellFormat
 	font   *excelize.Font
+	color  [3]uint8
 }
 
 func xlsxPrintFormat(book *excelize.File, cache map[int]xlsxCellPrintStyle, id int, valueType string, missing bool) (xlsxCellPrintStyle, error) {
@@ -20,6 +21,8 @@ func xlsxPrintFormat(book *excelize.File, cache map[int]xlsxCellPrintStyle, id i
 		format.font = style.Font
 		if style.Font != nil {
 			format.layout.FontSize = style.Font.Size
+			foreground := (xlsxRichRun{}).foreground(book, style.Font)
+			format.color = [3]uint8{foreground.R, foreground.G, foreground.B}
 		}
 		if alignment := style.Alignment; alignment != nil {
 			format.layout.HasAlignment = true

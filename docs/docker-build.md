@@ -102,6 +102,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 - `SampleSS.xls` 和 `.xlsx` 首页的参考 PDF 将 `This one is red` 显示为红色，WASM 输出为黑色。`SimpleScatterChart.xls` 在两端保留嵌入图表和独立图表页。参考 PDF 将嵌入图表右缘排到额外一页，WASM 在同一页排下整张图，但散点标记的颜色和形状有差异。
 - `SampleShow.ppt` 的 WASM 输出在标题与正文占位框周围多画了边框，首页绿字失去斜体。PPT 与 PPTX 的第 2 页在弯引号附近出现额外字距。另测 `pictures.ppt`，原生 Go 与 WASM 的 5 页一致，LibreOffice 25.2.3.2 未能加载该样本，因此缺少独立参考。
 
+后续修复了 `SampleSS.xls` 和 `.xlsx` 的红字问题。普通 XLS 单元格按保存的字体和 BIFF 调色板取色，XLSX 普通单元格沿用富文本的直接颜色、索引色和主题色解析。两份样本现在都保留红色文字，文字仍可搜索。
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

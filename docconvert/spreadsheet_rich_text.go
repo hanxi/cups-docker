@@ -143,7 +143,7 @@ func (run xlsxRichRun) foreground(book *excelize.File, font *excelize.Font) colo
 		raw = raw[2:]
 	}
 	if theme != nil || (raw == "" && indexed > 0) {
-		raw = book.GetBaseColor(raw, indexed, theme)
+		raw = book.GetBaseColor(raw, max(0, indexed), theme)
 	}
 	if r, g, b, ok := rgbColor(raw); ok {
 		if tint != 0 && !math.IsNaN(tint) {

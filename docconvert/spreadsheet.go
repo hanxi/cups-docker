@@ -208,6 +208,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			metadata.earlyBIFF = legacy.EarlyBIFF
 			metadata.legacyBandFontSize = legacy.BandFontSize
 			metadata.cellFormats = legacy.CellFormats[name]
+			metadata.cellColors = legacy.CellColors[name]
 			metadata.rowBreaks = legacy.RowBreaks[name]
 			metadata.columnBreaks = legacy.ColumnBreaks[name]
 			metadata.columnMetrics = sheetColumnMetrics{
@@ -585,6 +586,7 @@ type sheetPrintData struct {
 	earlyBIFF          bool
 	legacyBandFontSize float64
 	cellFormats        map[int]biff.CellFormat
+	cellColors         map[int][3]uint8
 	drawingID          string
 	printerSettingsID  string
 	printerPaper       *int
@@ -633,6 +635,7 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 	if data.xlsx {
 		data.rowHeights = make(map[int]float64)
 		data.cellFormats = make(map[int]biff.CellFormat)
+		data.cellColors = make(map[int][3]uint8)
 		data.formulaCells = make(map[int]bool)
 		data.richCells = make(map[int]xlsxRichCell)
 	}
@@ -807,6 +810,9 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 					return data, err
 				}
 				data.cellFormats[index] = format.layout
+				if format.color != ([3]uint8{}) {
+					data.cellColors[index] = format.color
+				}
 				switch cell.Type {
 				case "s":
 					if cell.Value != nil {

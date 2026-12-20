@@ -215,6 +215,7 @@ type sheetPlacedCell struct {
 	wrap                      bool
 	alignment                 biff.HorizontalAlignment
 	fontSize                  float64
+	foreground                [3]uint8
 	leftOutside, rightOutside float64
 	centerAcross              bool
 }
@@ -419,6 +420,7 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				width += placement.leftOutside + placement.rightOutside
 			}
 			format, known := sheet.metadata.cellFormats[index]
+			placement.foreground = sheet.metadata.cellColors[index]
 			placement.wrap = format.Wrap
 			wrapWidth := width - 4*sheet.scale
 			var textHeight float64
@@ -722,6 +724,10 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 				return err
 			}
 		}
+		colored := len(cell.lines) > 0 && cell.foreground != ([3]uint8{})
+		if colored {
+			sheet.l.pdf.SetTextColor(cell.foreground[0], cell.foreground[1], cell.foreground[2])
+		}
 		for i, line := range cell.lines {
 			left := textLeft + 2*sheet.scale
 			if cutMerge || cell.alignment == biff.AlignCenter || cell.alignment == biff.AlignRight {
@@ -745,6 +751,9 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 		}
 		if cell.clipRight != 0 {
 			sheet.l.pdf.RestoreGraphicsState()
+		}
+		if colored {
+			sheet.l.pdf.SetTextColor(0, 0, 0)
 		}
 	}
 	for _, drawing := range block.panes[paneIndex].drawings {

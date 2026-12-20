@@ -60,6 +60,8 @@ type sink struct {
 	printHeadings       map[string]bool
 	printScales         map[string]int
 	cellFormats         map[string]map[int]biff.CellFormat
+	cellColors          map[string]map[int][3]uint8
+	xfColors            [][3]uint8
 	rowBreaks           map[string][]PageBreak
 	columnBreaks        map[string][]PageBreak
 	columnWidths        map[string]ColumnWidths
@@ -94,6 +96,7 @@ type Workbook struct {
 	PrintHeadings    map[string]bool
 	PrintScales      map[string]int
 	CellFormats      map[string]map[int]biff.CellFormat
+	CellColors       map[string]map[int][3]uint8
 	RowBreaks        map[string][]PageBreak
 	ColumnBreaks     map[string][]PageBreak
 	ColumnWidths     map[string]ColumnWidths
@@ -112,6 +115,7 @@ type workbookCatalog struct {
 	normalDigitWidth    float64
 	drawingFonts        []drawingFont
 	drawingPalette      []uint32
+	xfColors            [][3]uint8
 }
 
 func Convert(ctx context.Context, data []byte) (*Workbook, error) {
@@ -161,7 +165,8 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 		shapes: make(map[string][]Shape), drawingFonts: catalog.drawingFonts, drawingPalette: catalog.drawingPalette,
 		printGrids: make(map[string]bool), printHeadings: make(map[string]bool), printScales: make(map[string]int),
 		cellFormats: make(map[string]map[int]biff.CellFormat),
-		rowBreaks:   make(map[string][]PageBreak), columnBreaks: make(map[string][]PageBreak),
+		cellColors:  make(map[string]map[int][3]uint8), xfColors: catalog.xfColors,
+		rowBreaks: make(map[string][]PageBreak), columnBreaks: make(map[string][]PageBreak),
 		columnWidths: make(map[string]ColumnWidths),
 	}
 	if len(catalog.sheets) != 0 {
@@ -200,6 +205,7 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	rendered.PrintScales = adapter.printScales
 	rendered.PrintHeadings = adapter.printHeadings
 	rendered.CellFormats = adapter.cellFormats
+	rendered.CellColors = adapter.cellColors
 	rendered.Pictures = adapter.pictures
 	rendered.Shapes = adapter.shapes
 	rendered.Cells, err = book.WriteToBuffer()
@@ -275,13 +281,22 @@ func (s *sink) Cell(row, column int, value string, format biff.CellFormat) error
 	if err != nil {
 		return err
 	}
+	index := column + 1 + excelize.MaxColumns*row
+	if value != "" && int(format.XFIndex) < len(s.xfColors) {
+		if rgb := s.xfColors[format.XFIndex]; rgb != ([3]uint8{}) {
+			if s.cellColors[s.sheet] == nil {
+				s.cellColors[s.sheet] = make(map[int][3]uint8)
+			}
+			s.cellColors[s.sheet][index] = rgb
+		}
+	}
 	if format.HasAlignment && (s.printScales[s.sheet] > 0 || s.oldBIFF && format.Horizontal == biff.AlignCenterAcross) {
 		formats := s.cellFormats[s.sheet]
 		if formats == nil {
 			formats = make(map[int]biff.CellFormat)
 			s.cellFormats[s.sheet] = formats
 		}
-		formats[column+1+excelize.MaxColumns*row] = format
+		formats[index] = format
 	}
 	if s.oldBIFF && value == "" && format.Horizontal == biff.AlignCenterAcross {
 		return nil // Retain the style without adding a printable blank cell.
@@ -343,6 +358,16 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 			if normal.size > 0 && normal.size <= 409 {
 				catalog.normalFontSize = normal.size
 				catalog.normalDigitWidth = normal.digitAdvance * normal.size
+			}
+			catalog.xfColors = make([][3]uint8, len(xfFonts))
+			for i, id := range xfFonts {
+				font, ok := drawingFontForID(catalog.drawingFonts, id)
+				if !ok {
+					continue
+				}
+				if rgb, ok := drawingTextColor(font.color, catalog.drawingPalette); ok {
+					catalog.xfColors[i] = [3]uint8{uint8(rgb), uint8(rgb >> 8), uint8(rgb >> 16)}
+				}
 			}
 			return catalog, applyPrintNames(catalog.sheets, names, printReferences{
 				biff8: catalog.biff8, sheets: references, internalBooks: internalBooks,

@@ -41,21 +41,27 @@ func ppt4Rulers(table []byte, zone func(uint32) []byte, order binary.ByteOrder, 
 			ruler.left[level] = int16(order.Uint16(record[level*4:]))
 			ruler.first[level] = int16(order.Uint16(record[level*4+2:]))
 		}
-		tabCount := int(order.Uint16(record[24:]))
-		if tabCount <= 256 && tabCount <= (len(record)-26)/4 {
-			kinds := [...]uint16{TabDecimal, TabRight, TabCenter, TabLeft}
-			for i := range tabCount {
-				tab := record[26+i*4:]
-				pos, kind := int16(order.Uint16(tab)), order.Uint16(tab[2:])
-				if pos >= 0 && int(kind) < len(kinds) {
-					ruler.tabs = append(ruler.tabs, TextTabStop{Position: float64(pos) / 8, Kind: kinds[kind]})
-				}
-			}
-			slices.SortStableFunc(ruler.tabs, func(a, b TextTabStop) int { return cmp.Compare(a.Position, b.Position) })
-		}
+		ruler.tabs = earlySlideTabStops(record[26:], int(order.Uint16(record[24:])), order, 32767)
 		rulers[uint16(slot)] = ruler
 	}
 	return rulers
+}
+
+func earlySlideTabStops(data []byte, count int, order binary.ByteOrder, maxPosition uint16) []TextTabStop {
+	if count > 256 || count > len(data)/4 {
+		return nil
+	}
+	kinds := [...]uint16{TabDecimal, TabRight, TabCenter, TabLeft}
+	var tabs []TextTabStop
+	for i := range count {
+		tab := data[i*4:]
+		pos, kind := order.Uint16(tab), order.Uint16(tab[2:])
+		if pos <= maxPosition && int(kind) < len(kinds) {
+			tabs = append(tabs, TextTabStop{Position: float64(pos) / 8, Kind: kinds[kind]})
+		}
+	}
+	slices.SortStableFunc(tabs, func(a, b TextTabStop) int { return cmp.Compare(a.Position, b.Position) })
+	return tabs
 }
 
 func (r ppt4Ruler) paragraph(record, palette []byte, fonts []ppt4Font, order binary.ByteOrder, codepage *charmap.Charmap) ppt4ParagraphStyle {

@@ -120,6 +120,58 @@ func TestPowerPoint2PatternMasks(t *testing.T) {
 	}
 }
 
+func TestPowerPoint2KeepsRulerIndentsAndDecimalTabs(t *testing.T) {
+	le := binary.LittleEndian
+	table := make([]byte, 20)
+	le.PutUint16(table, 0x8001)
+	le.PutUint16(table[4:], 1)
+	le.PutUint16(table[10:], 2)
+	le.PutUint16(table[16:], 1)
+	le.PutUint16(table[18:], 1)
+	ruler := make([]byte, 58)
+	le.PutUint16(ruler[10:], 550)
+	le.PutUint16(ruler[12:], 350)
+	le.PutUint16(ruler[14:], 100)
+	le.PutUint16(ruler[16:], 150)
+	le.PutUint16(ruler[52:], 1)
+	le.PutUint16(ruler[54:], 2932)
+	text := testPowerPoint2TextZone("Budget\t10.25\rDetails")
+	le.PutUint16(text[len(text)-2:], 2)
+	runs := make([]byte, 12)
+	le.PutUint16(runs, uint16(len("Budget\t10.25\r")))
+	le.PutUint16(runs[6:], uint16(len("Details")))
+	le.PutUint16(runs[8:], 1)
+	le.PutUint16(runs[10:], AlignRight)
+	text = append(text, runs...)
+	frame := make([]byte, ppt2FrameRecordSize)
+	le.PutUint16(frame[4:], 4320)
+	le.PutUint16(frame[6:], 5760)
+	frame[8] = 2
+	deck := &ppt2Deck{data: append(append(frame, ruler...), text...), zones: []ppt2Zone{
+		{start: 0, length: len(frame)},
+		{start: len(frame), length: len(ruler)},
+		{start: len(frame) + len(ruler), length: len(text)},
+	}}
+	deck.rulers = deck.readRulers(table)
+	elements, err := deck.elements(ppt2SlideRef{frameID: 0, textID: 2}, 0, 0, 1, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(elements) != 1 || elements[0].TextBox == nil {
+		t.Fatalf("expected one budget text box, got %+v", elements)
+	}
+	paragraphs := elements[0].TextBox.Paragraphs
+	if len(paragraphs) != 2 || paragraphs[0].Text != "Budget\t10.25" ||
+		len(paragraphs[0].TabStops) != 1 || paragraphs[0].TabStops[0] != (TextTabStop{Position: 366.5, Kind: TabDecimal}) {
+		t.Fatalf("budget ruler = %+v", paragraphs)
+	}
+	p := paragraphs[1]
+	if p.Text != "Details" || p.LeftMargin != 68.75 || p.FirstMargin != 43.75 ||
+		p.Alignment != AlignRight || p.LineSpacing != 100 || p.After != -48 {
+		t.Fatalf("outline paragraph = %+v", p)
+	}
+}
+
 func TestPowerPoint2PatternFrameProducesVectorTile(t *testing.T) {
 	frame := make([]byte, ppt2FrameRecordSize)
 	binary.LittleEndian.PutUint16(frame[4:], 400)

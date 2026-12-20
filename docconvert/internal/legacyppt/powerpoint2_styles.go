@@ -35,7 +35,67 @@ func (d *ppt2Deck) readStyleTables(ctx context.Context, document []byte) []byte 
 	}
 	d.fonts = ppt2FontNames(zone(7))
 	d.picture = d.pictureReader(ctx, zone(0))
+	d.rulers = d.readRulers(zone(1))
 	return zone(2)
+}
+
+type ppt2Ruler struct {
+	outlines [5]struct {
+		left, first float64
+		line, after int16
+	}
+	tabs []TextTabStop
+}
+
+func (d *ppt2Deck) readRulers(table []byte) map[uint16]ppt2Ruler {
+	const header, stride, rulerHeader = 16, 4, 54
+	if len(table) < header {
+		return nil
+	}
+	le := binary.LittleEndian
+	count := min(ppt2MaxZones, int(le.Uint16(table[4:])), (len(table)-header)/stride)
+	rulers := make(map[uint16]ppt2Ruler)
+	for slot := range count {
+		id, ok := ppt2TableZone(table, slot)
+		if !ok {
+			continue
+		}
+		record, _ := d.zone(id)
+		if len(record) < rulerHeader {
+			continue
+		}
+		var ruler ppt2Ruler
+		for level := range ruler.outlines {
+			b := record[level*10:]
+			outline := &ruler.outlines[level]
+			outline.left, outline.first = float64(le.Uint16(b))/8, float64(le.Uint16(b[2:]))/8
+			line, gap := int(le.Uint16(b[4:])), int(le.Uint16(b[6:]))
+			if line <= 32767 {
+				outline.line = int16(line)
+			}
+			// Paragraph spacing is the extra interval measured against a 12 pt line.
+			outline.after = int16(-min(max(0, gap-line)*96/100, 32768))
+		}
+		ruler.tabs = earlySlideTabStops(record[rulerHeader:], int(le.Uint16(record[52:])), le, 65535)
+		rulers[uint16(slot)] = ruler
+	}
+	return rulers
+}
+
+func (r ppt2Ruler) apply(text ppt2TextBlock) {
+	for i := range text.paragraphs {
+		level := uint16(0)
+		if len(text.levels) == len(text.paragraphs) {
+			level = text.levels[i]
+		}
+		p := &text.paragraphs[i]
+		p.TabStops = r.tabs
+		if int(level) < len(r.outlines) {
+			o := r.outlines[level]
+			p.LeftMargin, p.FirstMargin = o.left, o.first
+			p.LineSpacing, p.After = o.line, o.after
+		}
+	}
 }
 
 func (d *ppt2Deck) pictureReader(ctx context.Context, table []byte) func(uint16) officeart.Picture {

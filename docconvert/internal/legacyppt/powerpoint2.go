@@ -33,6 +33,7 @@ type ppt2Deck struct {
 	height  float64
 	users   []byte
 	fonts   []ppt4Font
+	rulers  map[uint16]ppt2Ruler
 	picture func(uint16) officeart.Picture
 }
 
@@ -298,7 +299,13 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 				item.Kind = Rectangle
 			}
 			if textIndex < len(texts) && (!master || i != 0) {
-				assignPPT2Text(&item, texts[textIndex], palette)
+				text := texts[textIndex]
+				if kind == 2 {
+					if ruler, ok := d.rulers[binary.LittleEndian.Uint16(record[22:])]; ok {
+						ruler.apply(text)
+					}
+				}
+				assignPPT2Text(&item, text, palette)
 				if item.TextBox != nil {
 					item.TextBox.NoWrap = kind == 3 && paintFlags&0x10 != 0
 				}
@@ -385,6 +392,7 @@ func ppt2Pattern(id byte) ([8]byte, error) {
 type ppt2TextBlock struct {
 	text       string
 	paragraphs []TextParagraph
+	levels     []uint16
 }
 
 func assignPPT2Text(item *Element, text ppt2TextBlock, palette []byte) {
@@ -461,16 +469,17 @@ func (d *ppt2Deck) textBlocks(zoneID int, palette []byte) ([]ppt2TextBlock, erro
 		if rulerCount > (len(data)-cursor)/6 {
 			return nil, malformed("PowerPoint 2.0 ruler list exceeds text zone")
 		}
-		cursor += rulerCount * 6
+		runs := data[cursor : cursor+rulerCount*6]
+		cursor += len(runs)
 		decoded, err := charmap.Windows1252.NewDecoder().Bytes(raw)
 		if err != nil {
 			return nil, fmt.Errorf("decode PowerPoint 2.0 text: %w", err)
 		}
 		text := strings.TrimSpace(ppt4LineBreaks.Replace(string(decoded)))
 		align := binary.LittleEndian.Uint16(data[offset+26:])
-		styles := ppt2TextParagraphStyles(raw, align)
+		styles, levels := ppt2TextParagraphStyles(raw, align, runs)
 		paragraphs := ppt4TextParagraphs(raw, text, characters, styles, charmap.Windows1252)
-		blocks = append(blocks, ppt2TextBlock{text: text, paragraphs: paragraphs})
+		blocks = append(blocks, ppt2TextBlock{text: text, paragraphs: paragraphs, levels: levels})
 		if cursor <= offset {
 			return nil, malformed("PowerPoint 2.0 text zone did not advance")
 		}
@@ -479,7 +488,7 @@ func (d *ppt2Deck) textBlocks(zoneID int, palette []byte) ([]ppt2TextBlock, erro
 	return blocks, nil
 }
 
-func ppt2TextParagraphStyles(raw []byte, align uint16) []ppt4ParagraphStyle {
+func ppt2TextParagraphStyles(raw []byte, align uint16, runs []byte) ([]ppt4ParagraphStyle, []uint16) {
 	var styles []ppt4ParagraphStyle
 	start := 0
 	for i := 0; i < len(raw); i++ {
@@ -495,5 +504,31 @@ func ppt2TextParagraphStyles(raw []byte, align uint16) []ppt4ParagraphStyle {
 	if start < len(raw) {
 		styles = append(styles, ppt4ParagraphStyle{count: uint32(len(raw) - start), alignment: align})
 	}
-	return styles
+	var coverage int
+	for pos := 0; pos < len(runs); pos += 6 {
+		coverage += int(binary.LittleEndian.Uint16(runs[pos:]))
+		if coverage > len(raw) {
+			return styles, nil
+		}
+	}
+	if coverage != len(raw) {
+		return styles, nil
+	}
+	levels := make([]uint16, len(styles))
+	var paragraphStart, runStart int
+	for i := range styles {
+		for len(runs) != 0 {
+			runEnd := runStart + int(binary.LittleEndian.Uint16(runs))
+			if runEnd > paragraphStart {
+				levels[i] = binary.LittleEndian.Uint16(runs[2:])
+				if alignment := binary.LittleEndian.Uint16(runs[4:]); alignment <= AlignJustify {
+					styles[i].alignment = alignment
+				}
+				break
+			}
+			runStart, runs = runEnd, runs[6:]
+		}
+		paragraphStart += int(styles[i].count)
+	}
+	return styles, levels
 }

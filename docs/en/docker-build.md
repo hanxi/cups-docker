@@ -80,6 +80,8 @@ On a feature branch, run the native Go tests, browser printing and upload consen
 
 The sections below track legacy-format details, including Excel 3D and multi-axis combination charts, some effects and embedded objects in early PowerPoint, and pagination of mixed fonts, columns, and footnotes in legacy Word. OFD files with unembedded specialist fonts can use replacement glyphs. Native/WASM checks verify agreement between runtimes. Layout fidelity is checked separately against independent reference PDFs. Web Lite remains in preview until the browser layout checks pass.
 
+The local rehearsal for candidate commit `b8600ae` built all three amd64 images and exercised the bridged Compose deployment. Web converted a test text file to PDF and submitted it to a virtual PDF queue in standalone CUPS. After switching to Lite, the test confirmed rejection of the source text and submission of a prepared PDF. Both amd64 FPKs passed package structure and SHA-256 checks. The arm64 FPK builds and checks remain for CI. Installation, upgrades, and peripheral printing still require fnOS hardware on both architectures.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

@@ -567,7 +567,7 @@ func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) 
 		}
 	}
 	if box.Tile != nil {
-		if err := l.drawOfficeTile(box.Image, *box.Tile, x, y, w, h, 1/scale, legacyppt.ErrUnsupportedLayout); err != nil {
+		if err := l.drawLegacyShapeTile(box, x, y, scale); err != nil {
 			return err
 		}
 	} else if !box.Image.Empty() {
@@ -628,21 +628,22 @@ func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) 
 	return nil
 }
 
+func (l *layout) drawLegacyShapeTile(box legacyppt.Element, x, y, scale float64) error {
+	if box.Tile.Mask != nil && box.Kind != legacyppt.Rectangle {
+		points := legacyShapeClipPoints(box, x, y)
+		if len(points) < 3 {
+			return legacyppt.ErrUnsupportedLayout
+		}
+		l.pdf.SaveGraphicsState()
+		defer l.pdf.RestoreGraphicsState()
+		l.pdf.ClipPolygon(points)
+	}
+	return l.drawOfficeTile(box.Image, *box.Tile, x, y, box.Width, box.Height, 1/scale, legacyppt.ErrUnsupportedLayout)
+}
+
 func (l *layout) drawLegacyShapeGradient(box legacyppt.Element, x, y float64) error {
 	if box.Kind != legacyppt.Rectangle {
-		points := legacyPrimitivePoints(box.Kind, x, y, box.Width, box.Height)
-		if box.Kind == 0 && len(box.Paths) == 1 {
-			for _, segment := range box.Paths[0].Segments {
-				switch segment.Op {
-				case slidegeom.MoveTo, slidegeom.LineTo:
-					p := segment.Points[0]
-					points = append(points, gopdf.Point{X: x + p.X*box.Width, Y: y + p.Y*box.Height})
-				case slidegeom.ClosePath:
-				default:
-					return legacyppt.ErrUnsupportedLayout
-				}
-			}
-		}
+		points := legacyShapeClipPoints(box, x, y)
 		if len(points) < 3 {
 			return legacyppt.ErrUnsupportedLayout
 		}
@@ -654,6 +655,24 @@ func (l *layout) drawLegacyShapeGradient(box legacyppt.Element, x, y float64) er
 		return l.drawRectangularFill(box.Rectangular, x, y, box.Width, box.Height)
 	}
 	return l.drawLinearFill(box.Gradient, x, y, box.Width, box.Height)
+}
+
+func legacyShapeClipPoints(box legacyppt.Element, x, y float64) []gopdf.Point {
+	if box.Kind != 0 || len(box.Paths) != 1 {
+		return legacyPrimitivePoints(box.Kind, x, y, box.Width, box.Height)
+	}
+	points := make([]gopdf.Point, 0, len(box.Paths[0].Segments))
+	for _, segment := range box.Paths[0].Segments {
+		switch segment.Op {
+		case slidegeom.MoveTo, slidegeom.LineTo:
+			p := segment.Points[0]
+			points = append(points, gopdf.Point{X: x + p.X*box.Width, Y: y + p.Y*box.Height})
+		case slidegeom.ClosePath:
+		default:
+			return nil
+		}
+	}
+	return points
 }
 
 func (l *layout) drawLegacySlideGeometry(kind uint16, style legacyppt.ShapeStyle, x, y, w, h float64) {

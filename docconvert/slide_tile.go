@@ -17,6 +17,11 @@ func (l *layout) drawSlideTile(bg *legacyppt.Background) error {
 }
 
 func (l *layout) drawOfficeTile(picture officeart.Picture, tile officeart.TileFill, x, y, w, h, coordinateScale float64, unsupported error) error {
+	if tile.Mask != nil {
+		step := 6 / coordinateScale // Eight pixels at 96 DPI.
+		page := officeMaskTilePage(*tile.Mask, tile, w, h, step, step)
+		return l.drawImage(localImage{vector: page}, x, y, &gopdf.Rect{W: w, H: h})
+	}
 	if len(picture.Raster) == 0 {
 		return fmt.Errorf("%w: Office tiles from vector images", unsupported)
 	}
@@ -42,19 +47,7 @@ func (l *layout) drawOfficeTile(picture officeart.Picture, tile officeart.TileFi
 	var page []byte
 	mask, monochrome := monochromeTile(img.Image)
 	if tile.Pattern && monochrome {
-		var cell bytes.Buffer
-		writeTileColor(&cell, tile.Back)
-		fmt.Fprintf(&cell, "0 0 %.8f %.8f re f\n", tw, th)
-		writeTileColor(&cell, tile.Foreground)
-		for y, row := range mask {
-			for x := range 8 {
-				if row&(1<<x) != 0 {
-					fmt.Fprintf(&cell, "%.8f %.8f %.8f %.8f re\n", float64(x)*tw/8, float64(7-y)*th/8, tw/8, th/8)
-				}
-			}
-		}
-		cell.WriteString("f\n")
-		page = officeart.VectorTilePage(w, h, tw, th, &cell)
+		page = officeMaskTilePage(mask, tile, w, h, tw, th)
 	} else {
 		page, err = officeart.ImageTilePage(w, h, tw, th, img.Image)
 		if err != nil {
@@ -62,6 +55,22 @@ func (l *layout) drawOfficeTile(picture officeart.Picture, tile officeart.TileFi
 		}
 	}
 	return l.drawImage(localImage{vector: page}, x, y, &gopdf.Rect{W: w, H: h})
+}
+
+func officeMaskTilePage(mask [8]byte, tile officeart.TileFill, w, h, tw, th float64) []byte {
+	var cell bytes.Buffer
+	writeTileColor(&cell, tile.Back)
+	fmt.Fprintf(&cell, "0 0 %.8f %.8f re f\n", tw, th)
+	writeTileColor(&cell, tile.Foreground)
+	for y, row := range mask {
+		for x := range 8 {
+			if row&(1<<x) != 0 {
+				fmt.Fprintf(&cell, "%.8f %.8f %.8f %.8f re\n", float64(x)*tw/8, float64(7-y)*th/8, tw/8, th/8)
+			}
+		}
+	}
+	cell.WriteString("f\n")
+	return officeart.VectorTilePage(w, h, tw, th, &cell)
 }
 
 func tileDimension(value int32, unit, fallback float64) float64 {

@@ -14,6 +14,57 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+func TestLegacySlideNativePatternClipsToPolygon(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.width, l.height = 96, 96
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	shape := legacyppt.Element{
+		Width: 48, Height: 48, Transform: slidegeom.Translate(12, 12),
+		Tile: &legacyppt.TileFill{Pattern: true, Mask: &[8]byte{255, 255, 255, 255}, Foreground: 0xff, Back: 0xff00},
+		Paths: []slidegeom.Path{{Segments: []slidegeom.Segment{
+			{Op: slidegeom.MoveTo},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{X: 1}}},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{Y: 1}}},
+			{Op: slidegeom.ClosePath},
+		}}},
+	}
+	if err := l.drawLegacySlideElement(shape, nil); err != nil {
+		t.Fatal(err)
+	}
+	var result, rendered bytes.Buffer
+	if err := l.write(&result); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(result.Bytes(), []byte("/Subtype /Image")) || !bytes.Contains(result.Bytes(), []byte("/PatternType 1")) {
+		t.Fatal("expected a vector tiling pattern in the PDF")
+	}
+	if _, err := RenderPDFPagePNG(ctx, bytes.NewReader(result.Bytes()), int64(result.Len()), &rendered, 1, 96); err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(&rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pixel := range []struct {
+		x, y int
+		want color.NRGBA
+	}{
+		{20, 17, color.NRGBA{R: 255, A: 255}},
+		{20, 22, color.NRGBA{G: 255, A: 255}},
+		{68, 68, color.NRGBA{R: 255, G: 255, B: 255, A: 255}},
+	} {
+		if got := color.NRGBAModel.Convert(img.At(pixel.x, pixel.y)); got != pixel.want {
+			t.Errorf("pixel (%d, %d) = %v, want %v", pixel.x, pixel.y, got, pixel.want)
+		}
+	}
+}
+
 func TestLegacySlideTilesAndSlideFill(t *testing.T) {
 	red := color.NRGBA{R: 255, A: 255}
 	green := color.NRGBA{G: 255, A: 255}

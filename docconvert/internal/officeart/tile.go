@@ -12,6 +12,7 @@ import (
 // TileFill describes a repeating OfficeArt image or two-color mask.
 type TileFill struct {
 	Pattern          bool
+	Mask             *[8]byte // Native two-color rows, with bit 0 at the left.
 	Foreground, Back uint32
 	Width, Height    int32
 	SizeMode         uint32

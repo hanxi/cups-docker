@@ -351,7 +351,7 @@ func TestWindowsPowerPoint3PaintUsesSchemeAndSequentialFormatRecords(t *testing.
 	formats := make([]byte, 60)
 	le.PutUint16(formats[30:], 0xfffb) // -5, halfway to black.
 	le.PutUint16(formats[50:], 10)     // +10, white.
-	got := ppt4FrameAndTextElements(frames, formats, nil, 0, 0, palette, le, 3, nil, nil)
+	got := ppt4FrameAndTextElements(frames, formats, nil, nil, 0, 0, palette, le, 3, nil, nil)
 	if len(got) != 2 || got[0].Gradient == nil || got[1].Rectangular == nil {
 		t.Fatalf("expected linear and rectangular fills, got %+v", got)
 	}
@@ -389,7 +389,7 @@ func TestPowerPoint4MasterUsesInsetFramesAndExpandsPrintableFields(t *testing.T)
 		},
 		{Text: "Unowned prompt", Bounds: ppt4TextBox{left: 5, top: 55, width: 90, height: 10}},
 	}
-	elements := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, nil, be, 4, nil, &[2]uint16{0, 0xffff})
+	elements := ppt4FrameAndTextElements(frames, nil, nil, blocks, 0, 0, nil, be, 4, nil, &[2]uint16{0, 0xffff})
 	if len(elements) != 1 || elements[0].Text != footerText {
 		t.Fatalf("expected the inset footer by itself, got %+v", elements)
 	}
@@ -412,7 +412,7 @@ func TestPowerPoint3WindowsLineUsesItsPenAndStoredEndpoints(t *testing.T) {
 	for i, value := range []uint16{800, 640, 400, 640} {
 		binary.LittleEndian.PutUint16(frame[4+2*i:], value)
 	}
-	lines := ppt4FrameAndTextElements(frame, nil, nil, 10, 20,
+	lines := ppt4FrameAndTextElements(frame, nil, nil, nil, 10, 20,
 		[]byte{0, 0, 0, 0, 0x90, 0x40, 0x20, 1}, binary.LittleEndian, 3, nil, nil)
 	if len(lines) != 1 || lines[0].Line == nil {
 		t.Fatalf("expected a Windows PowerPoint 3 line, got %+v", lines)
@@ -452,6 +452,66 @@ func TestMacPowerPoint4CorpusKeepsLineFrames(t *testing.T) {
 		if count != expected {
 			t.Errorf("slide %d has %d line frames, want %d", slide.Number, count, expected)
 		}
+	}
+}
+
+func TestPowerPoint34PolygonRecordsStayAlignedWithFrames(t *testing.T) {
+	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			words := func(values ...int16) []byte {
+				data := make([]byte, 2*len(values))
+				for i, value := range values {
+					order.PutUint16(data[2*i:], uint16(value))
+				}
+				return data
+			}
+			record := func(kind int16) []byte {
+				coordinates := []int16{-20, -30, 180, 70, 0, -30, 180, 20, 0, 70}
+				if order == binary.BigEndian {
+					for i := 0; i < len(coordinates); i += 2 {
+						coordinates[i], coordinates[i+1] = coordinates[i+1], coordinates[i]
+					}
+				}
+				return append(words(3, kind), words(coordinates...)...)
+			}
+			data := append(record(1), record(0)...)
+			frames := make([]byte, 2*ppt4FrameSize)
+			for i := range 2 {
+				frame := frames[i*ppt4FrameSize:]
+				if order == binary.BigEndian {
+					order.PutUint16(frame, 2<<13|3<<10|1<<6)
+					copy(frame[4:], words(160, 80, 480, 720)) // Top, left, bottom, right.
+				} else {
+					order.PutUint16(frame, 2|3<<3|1<<6)
+					copy(frame[4:], words(80, 160, 720, 480))
+				}
+				frame[12], frame[13], frame[14] = 9, 1, 2
+				frame[15], frame[17] = 2, 2
+			}
+			palette := []byte{0, 0, 0, 0, 255, 0, 0, 1, 0, 0, 255, 1}
+			elements := ppt4FrameAndTextElements(frames, nil, data, nil, 5, 10, palette, order, 4, nil, nil)
+			if len(elements) != 2 || len(elements[0].Paths) != 1 || len(elements[1].Paths) != 1 {
+				t.Fatalf("expected two vector paths, got %+v", elements)
+			}
+			closed, open := elements[0], elements[1]
+			if closed.Width != 80 || closed.Height != 40 || closed.Transform.X != 15 || closed.Transform.Y != 30 ||
+				closed.Paths[0].Segments[0].Points[0].X != .1 || len(closed.Paths[0].Segments) != 4 ||
+				closed.Tile == nil || closed.Tile.Mask == nil || (*closed.Tile.Mask)[0] != 0x11 {
+				t.Fatalf("incorrect pattern or closed polygon geometry: %+v", closed)
+			}
+			if !open.Paths[0].NoFill || len(open.Paths[0].Segments) != 3 || open.Tile != nil ||
+				!open.Style.Stroked || open.Style.StrokeWidth != 2 || open.Style.Stroke != 0xff0000 {
+				t.Fatalf("incorrect open polygon geometry or paint: %+v", open)
+			}
+			visible := ppt4FrameAndTextElements(frames, nil, data, nil, 5, 10, palette, order, 4, nil, &[2]uint16{0, 0xffff})
+			if len(visible) != 1 || len(visible[0].Paths) != 1 || !visible[0].Paths[0].NoFill {
+				t.Fatalf("skipping a frame shifted its following polygon: %+v", visible)
+			}
+			truncated := ppt4FrameAndTextElements(frames, nil, data[:len(data)-1], nil, 5, 10, palette, order, 4, nil, nil)
+			if len(truncated) != 1 || len(truncated[0].Paths) != 1 || truncated[0].Paths[0].NoFill {
+				t.Fatalf("truncated polygon affected the complete record: %+v", truncated)
+			}
+		})
 	}
 }
 
@@ -575,7 +635,7 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
 		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
-	got := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, palette, binary.LittleEndian, 4, nil, nil)
+	got := ppt4FrameAndTextElements(frames, nil, nil, blocks, 0, 0, palette, binary.LittleEndian, 4, nil, nil)
 	if len(got) != 3 || got[0].Text != "title" || got[1].TextBox != nil || got[2].Text != "shape label" {
 		t.Fatalf("frame elements = %#v, want the title followed by the shape and its label", got)
 	}

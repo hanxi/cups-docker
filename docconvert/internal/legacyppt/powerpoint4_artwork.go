@@ -12,10 +12,11 @@ const ppt4FrameSize = 32
 
 // ppt4FrameAndTextElements joins the positioned text blocks back to their
 // frames and emits supported basic frames in their recorded drawing order.
-func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, version uint32, picture func(uint16) officeart.Picture, masterPlaceholders *[2]uint16) []Element {
+func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, version uint32, picture func(uint16) officeart.Picture, masterPlaceholders *[2]uint16) []Element {
 	used := make([]bool, len(blocks))
 	var elements []Element
 	mac := order == binary.BigEndian
+	polygons := ppt4PolygonStream{data: polygonData}
 	formatSize, formatFlag := 26, byte(4)
 	if version == 3 {
 		formatSize = 20
@@ -34,11 +35,15 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 				tone = &value
 				formats = formats[formatSize:]
 			}
+			var polygon []slidegeom.Path
+			if frameType == 2 {
+				polygon = polygons.next(order)
+			}
 			frameIndex := uint16(offset / ppt4FrameSize)
 			if masterPlaceholders != nil && (frameIndex == masterPlaceholders[0] || frameIndex == masterPlaceholders[1]) {
 				continue
 			}
-			if frameType != 0 && frameType != 1 {
+			if frameType > 2 {
 				continue
 			}
 			hasText := order.Uint16(frame[2:])&1 != 0
@@ -90,6 +95,11 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
 				}
 			}
+			if frameType == 2 {
+				kind, paths, degrees, flipH, ok = 0, polygon, 0, false, len(polygon) != 0
+				stroke, visible := ppt4Stroke(frame, order, version, palette)
+				style.Stroke, style.Stroked, style.StrokeWidth, style.StrokeDashes = stroke.Stroke, visible, stroke.StrokeWidth, stroke.StrokeDashes
+			}
 			frameStart := len(elements)
 			if hasText {
 				for index, block := range blocks {
@@ -104,7 +114,13 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 			}
 			var gradient *LinearGradient
 			var rectangular *RectangularGradient
-			if fillMode == 4 {
+			var tile *TileFill
+			fillable := frameType != 2 || len(paths) != 0 && !paths[0].NoFill
+			if !fillable {
+				style.Filled = false
+			} else if fillMode == 3 {
+				tile = ppt4Pattern(frame, palette)
+			} else if fillMode == 4 {
 				if color, valid := ppt4PaletteColor(palette, uint16(fillIndex)); valid {
 					gradient, rectangular = ppt4FrameGradient(frame[12], color, tone)
 					if gradient == nil && rectangular == nil {
@@ -112,10 +128,10 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 					}
 				}
 			}
-			if ok && (style.Filled || style.Stroked || gradient != nil || rectangular != nil) {
+			if ok && (style.Filled || style.Stroked || tile != nil || gradient != nil || rectangular != nil) {
 				item := Element{
 					Kind: kind, Width: width, Height: height, Style: style, Paths: paths,
-					Gradient: gradient, Rectangular: rectangular,
+					Gradient: gradient, Rectangular: rectangular, Tile: tile,
 					Transform: slidegeom.Shape(slidegeom.Rect{X: originX + left, Y: originY + top, W: width, H: height}, degrees, flipH, false),
 				}
 				elements = append(elements, item)

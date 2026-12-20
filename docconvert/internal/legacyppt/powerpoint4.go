@@ -184,7 +184,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 					return nil, false
 				}
 				placeholders := [2]uint16{readU16(masterContent, 14), readU16(masterContent, 16)}
-				master = ppt4FrameAndTextElements(zone(readU32(masterContent, 4)), zone(readU32(masterContent, 30)),
+				master = ppt4FrameAndTextElements(zone(readU32(masterContent, 4)), zone(readU32(masterContent, 30)), zone(readU32(masterContent, 34)),
 					blocks, originX, originY, masterPalette, file.order, version, picture, &placeholders)
 			}
 		}
@@ -233,7 +233,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			page.Background = &Background{Color: color}
 		}
 		formats := zone(readU32(content, 30))
-		page.Elements = ppt4FrameAndTextElements(frameZone, formats, blocks, originX, originY, colorScheme, file.order, version, picture, nil)
+		page.Elements = ppt4FrameAndTextElements(frameZone, formats, zone(readU32(content, 34)), blocks, originX, originY, colorScheme, file.order, version, picture, nil)
 		if mac && (textID != 0 && len(textZone) < 14 || !structured && len(textZone) > 14) {
 			return nil, false
 		}

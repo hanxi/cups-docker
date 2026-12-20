@@ -78,6 +78,12 @@ func ReadNamed(ctx context.Context, data []byte, filename string) ([]Section, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if len(data) >= 2 {
+		switch binary.LittleEndian.Uint16(data) {
+		case flatWord1Signature, flatWord2Signature:
+			return readFlatWord(ctx, data, filename)
+		}
+	}
 	container, err := cfb.Open(data)
 	if err != nil {
 		return nil, err

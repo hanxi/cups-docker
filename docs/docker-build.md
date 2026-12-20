@@ -84,7 +84,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 1. 固定候选提交，运行 Go 文档库、原生/WASM 对照、完整版与 Lite 服务端和前端测试。
 2. 针对同一提交手动运行 `Build and Push Docker images`，保持 `publish` 关闭。工作流验证 Compose 配置、Web/CUPS/Web Lite 三种镜像在 amd64、arm64、arm/v7 的构建，以及 amd64 的浏览器和 CUPS 打印联调。
-3. 针对同一提交手动运行 `Build and Release Binaries`，下载 `fnos-candidate-<尝试次数>`。解包后，运行 `sha256sum -c cups-web-fnos-checksums.txt` 校验 amd64 和 arm64 的 Web、CUPS 四个 FPK 及其提交记录，再将 `cups-web-fnos-commit.txt` 中的提交与镜像验收记录比对。使用同一批包做真机安装、升级、USB 打印、局域网 IPP 和 AirPrint 验收。 [飞牛安装与构建](fnos.md)
+3. 推送候选提交到 `feature/pure-go-document-conversion` 后，`Build and Release Binaries` 自动构建飞牛候选包。也可以在目标分支手动运行该工作流。下载 `fnos-candidate-<尝试次数>` 并解包，运行 `sha256sum -c cups-web-fnos-checksums.txt` 校验 amd64 和 arm64 的 Web、CUPS 四个 FPK 及其提交记录，再将 `cups-web-fnos-commit.txt` 中的提交与镜像验收记录比对。使用同一批包做真机安装、升级、USB 打印、局域网 IPP 和 AirPrint 验收。 [飞牛安装与构建](fnos.md)
 4. 交接时保留候选提交、两条工作流的运行记录和 FPK 校验结果。将版式差异按样本文件、页码、参考 PDF 和参考环境记录，候选构建与打印联调可先完成。Web Lite 在浏览器版式验收通过后进入正式发行，Web 与 CUPS 走现有的版本标签流程。
 
 本地已完成三种镜像的跨架构构建、amd64 浏览器到 CUPS 联调，以及 amd64 和 arm64 FPK 的结构校验。各项验证对应的提交在下方列出。交接候选仍需在同一提交上汇总 GitHub Actions 结果，并补齐两种架构的飞牛真机验收。

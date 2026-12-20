@@ -149,7 +149,10 @@ jobs:
 
   fnos:
     name: Build fnOS ${{ matrix.variant }} (${{ matrix.arch }})
-    if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.ref == 'refs/heads/master' || github.ref_type == 'tag' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/feature/pure-go-document-conversion'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     needs: test-docconvert
     strategy:
@@ -168,6 +171,7 @@ jobs:
           VARIANT: ${{ matrix.variant }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          FNOS_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/pure-go-document-conversion' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y imagemagick
@@ -190,7 +194,7 @@ jobs:
           package="$RUNNER_TEMP/fnos-artifacts/cups-web-fnos-$VARIANT-$ARCH.fpk"
           sudo env TMPDIR="$TMPDIR" PYTHONDONTWRITEBYTECODE=1 python3 integrations/fnos/smoke.py "$package" \
             --variant "$VARIANT" --arch "$ARCH" --version "$version" --check-upgrade
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$FNOS_CANDIDATE" == true ]]; then
             commit="$(git rev-parse HEAD)"
             test "$commit" = "$GITHUB_SHA"
             cd "$RUNNER_TEMP/fnos-artifacts"
@@ -208,7 +212,7 @@ jobs:
 
   fnos-candidate:
     name: Collect fnOS candidate packages
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/pure-go-document-conversion'
     needs: fnos
     runs-on: ubuntu-latest
     steps:

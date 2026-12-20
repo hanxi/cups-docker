@@ -61,7 +61,6 @@ func (d *document) chpx(fc uint32) []byte {
 // chpxRun also reports the exclusive file offset of the run. Empty
 // property lists still have a boundary in the FKP.
 func (d *document) chpxRun(fc uint32) ([]byte, uint32) {
-	const fkpDataEnd = fkpSize - 1
 	n := (len(d.bteChpx) - 4) / 8
 	if n < 1 {
 		return nil, 0
@@ -77,7 +76,11 @@ func (d *document) chpxRun(fc uint32) ([]byte, uint32) {
 	if offset+fkpSize > uint64(len(d.stream)) {
 		return nil, 0
 	}
-	fkp := d.stream[offset : offset+fkpSize]
+	return chpxOnFormattingPage(d.stream[offset:offset+fkpSize], fc)
+}
+
+func chpxOnFormattingPage(fkp []byte, fc uint32) ([]byte, uint32) {
+	const fkpDataEnd = fkpSize - 1
 	runs := int(fkp[fkpDataEnd])
 	indexEnd := 4 * (runs + 1)
 	if indexEnd+runs > fkpDataEnd {

@@ -77,8 +77,9 @@ func (d *document) fontLineHeightScale(font uint16) float64 {
 }
 
 type wordCharacterProperties struct {
-	size uint16 // Half-points.
-	font uint16 // One-based ASCII font index. Zero leaves it unspecified.
+	size     uint16 // Half-points.
+	font     uint16 // One-based ASCII font index. Zero leaves it unspecified.
+	emphasis byte
 }
 
 func scanWordFontSize(group []byte, styles []wordStyle, base uint16) uint16 {
@@ -131,6 +132,9 @@ func (d *document) characterRunAt(cp int, base wordCharacterProperties) (wordCha
 	p, ok := d.pieceAt(cp)
 	if !ok {
 		return base, cp + 1
+	}
+	if d.flatParagraphStyles != nil {
+		return d.flatCharacterRunAt(cp, p, base)
 	}
 	if len(d.bteChpx) < 12 {
 		return base, p.cpEnd

@@ -143,9 +143,11 @@ type document struct {
 	// btePapx is the PlcfBtePapx: fcs (n+1) and page numbers (n) of the
 	// paragraph-property FKPs. Nil when unavailable (Word 6/95, or a file
 	// without one), in which case rowEnd reports !ok.
-	bteFc               []uint32
-	btePn               []uint32
-	flatParagraphStyles *[256]paraProps
+	bteFc                []uint32
+	btePn                []uint32
+	flatParagraphStyles  *[256]paraProps
+	flatWord1            bool
+	flatChpFc, flatChpPn []uint32
 
 	floating    map[int]FloatingPicture
 	textboxes   []textBoxRange
@@ -604,6 +606,7 @@ type paraProps struct {
 	list                      listProperties
 	fontSize                  uint16 // half-points
 	font                      uint16 // One-based ASCII font index.
+	emphasis                  byte
 }
 
 // paraPropsAt returns the properties of the paragraph containing index i.

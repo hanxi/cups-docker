@@ -178,12 +178,12 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		if font == 0 {
 			font = d.defaultFont
 		}
-		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font})
+		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font, emphasis: props.emphasis})
 	}
 	putText := func(i int, content string) {
 		if !runSeen || i >= endOfRun {
 			character, endOfRun = resolveCharacter(i)
-			face = d.fontFace(character.font)
+			face = d.characterFace(character)
 			scale := d.fontLineHeightScale(character.font)
 			if !runSeen {
 				singleLineScale = scale

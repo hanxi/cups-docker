@@ -92,7 +92,15 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 仓库中的 Excel 3 和 Excel 4 样例通过原生 Go 与生产 WASM 的逐页对照，页面尺寸、可搜索文字和 72 DPI 渲染一致。另用 [Apache OpenOffice 的 BIFF2 单元格样例](https://www.openoffice.org/sc/testdocs/)完成同样检查，可从上游下载样例后用上述命令复现。BIFF2–4 已读取基本打印设置，仍需与原程序输出比较排版。PowerPoint 2.0 和 3.0 仍缺可纳入仓库的真实回归样例。
 
-早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、行距、段前段后间距及分页设置。页眉页脚支持制表位。字符样式、复杂段落样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，恢复段落分页设置后，原生 Go 和生产 WASM 均输出 13 页可搜索 PDF，逐页对照一致。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
+早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、行距、段前段后间距及分页设置。页眉页脚支持制表位。字符保留混合字号、粗体和斜体，字体使用转换器的替代字体。原字体外观、字符颜色、复杂段落样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 14 页可搜索 PDF，逐页对照一致。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
+
+以下 OPF 样例的链接固定到同一个上游提交。打开链接下载原文件，再通过上面的 `check-parity` 命令复测。
+
+| 样例 | Go 与 WASM 验证结果 |
+| --- | --- |
+| [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，14 页均可搜索，逐页一致。 |
+| [Reviews.xls](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Access/Reviews.xls) | Excel XLS，6 页均可搜索，逐页一致。 |
+| [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，两份文件均在原生 Go 解析旧版流头时失败。 |
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 

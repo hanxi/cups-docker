@@ -214,11 +214,56 @@ func TestFlatWordParagraphStyleInheritance(t *testing.T) {
 	sheet = append(sheet, normal...)
 	sheet = append(sheet, child...)
 	sheet = append(sheet, 2, 0, 0, 222, 1, 0) // Style 1 is based on Normal.
-	styles, err := flatWordParaStyles(sheet)
+	styles, err := flatWordParaStyles(sheet, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := styles[1]; p.alignment != "right" || p.spacing.after != 100 || !p.spacing.hasAfter {
 		t.Fatalf("unexpected inherited style: %+v", p)
+	}
+}
+
+func TestFlatWordCharacterRunsKeepFontSizeAndEmphasis(t *testing.T) {
+	const body = "Bold plain\r\n"
+	le := binary.LittleEndian
+	data := make([]byte, 2*fkpSize)
+	copy(data[flatWordHeaderSize:], body)
+	le.PutUint16(data, flatWord2Signature)
+	le.PutUint16(data[2:], 45)
+	le.PutUint32(data[fib6FcMin:], flatWordHeaderSize)
+	le.PutUint32(data[fib6FcMac:], flatWordHeaderSize+uint32(len(body)))
+	le.PutUint32(data[fib6CcpText:], uint32(len(body)))
+
+	fkp := data[fkpSize:]
+	le.PutUint32(fkp, flatWordHeaderSize)
+	le.PutUint32(fkp[4:], flatWordHeaderSize+4)
+	le.PutUint32(fkp[8:], flatWordHeaderSize+uint32(len(body)))
+	fkp[12], fkp[511] = 200, 2
+	copy(fkp[400:], []byte{8, 1, 0, 4, 0, 0, 0, 40, 0})
+	le.PutUint32(data[0xa0:], uint32(len(data)))
+	le.PutUint16(data[0xa4:], 10)
+	bins := make([]byte, 10)
+	le.PutUint32(bins, flatWordHeaderSize)
+	le.PutUint32(bins[4:], flatWordHeaderSize+uint32(len(body)))
+	le.PutUint16(bins[8:], 1)
+
+	sections, err := Read(t.Context(), append(data, bins...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := sections[0].Blocks[0]
+	if block.Text != "Bold plain" || len(block.FontSizes) != 2 ||
+		block.FontSizes[0] != (FontSizeRun{End: 4, Size: 20, Face: DejaVuSansBold}) ||
+		block.FontSizes[1].Face != DefaultFont {
+		t.Fatalf("unexpected runs: %+v", block)
+	}
+}
+
+func TestFlatWord1CharacterPropertiesToggleInheritedEmphasis(t *testing.T) {
+	base := wordCharacterProperties{size: 24, font: 1, emphasis: 3}
+	delta := []byte{1, 0x18, 2, 0, 36}
+	want := wordCharacterProperties{size: 36, font: 3, emphasis: 2}
+	if got := applyFlatWordCharacter(delta, true, base); got != want {
+		t.Fatalf("character properties = %+v, want %+v", got, want)
 	}
 }

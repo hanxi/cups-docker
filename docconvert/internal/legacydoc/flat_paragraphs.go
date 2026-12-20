@@ -9,37 +9,17 @@ import (
 )
 
 func (d *document) readFlatParagraphs(data []byte) error {
-	bins, err := flatWordTable(data, 0xa6)
+	var err error
+	d.bteFc, d.btePn, err = flatWordFormattingPages(data, 0xa6)
 	if err != nil {
 		return err
-	}
-	if len(bins) != 0 {
-		if len(bins) < 10 || (len(bins)-4)%6 != 0 {
-			return fmt.Errorf("%w: invalid early Word paragraph page table", extraction.ErrMalformedDocument)
-		}
-		le := binary.LittleEndian
-		n := (len(bins) - 4) / 6
-		d.bteFc, d.btePn = make([]uint32, n+1), make([]uint32, n)
-		for i := range d.bteFc {
-			d.bteFc[i] = le.Uint32(bins[4*i:])
-			if i > 0 && d.bteFc[i] < d.bteFc[i-1] {
-				return fmt.Errorf("%w: unordered early Word paragraph page table", extraction.ErrMalformedDocument)
-			}
-		}
-		for i := range d.btePn {
-			pn := uint32(le.Uint16(bins[4*(n+1)+2*i:]))
-			if pn == 0 || int(pn+1)*fkpSize > len(data) {
-				return fmt.Errorf("%w: invalid early Word paragraph page", extraction.ErrMalformedDocument)
-			}
-			d.btePn[i] = pn
-		}
 	}
 
 	sheet, err := flatWordTable(data, 0x5e)
 	if err != nil {
 		return err
 	}
-	d.flatParagraphStyles, err = flatWordParaStyles(sheet)
+	d.flatParagraphStyles, err = flatWordParaStyles(sheet, d.flatWord1)
 	return err
 }
 
@@ -98,7 +78,7 @@ func (d *document) flatParagraphAt(cp int) (paraProps, error) {
 
 // The old style sheet has parallel Pascal arrays. Only the paragraph
 // array and base-style links affect these paragraph properties.
-func flatWordParaStyles(data []byte) (*[256]paraProps, error) {
+func flatWordParaStyles(data []byte, word1 bool) (*[256]paraProps, error) {
 	resolved := new([256]paraProps)
 	for _, style := range []byte{242, 243} { // Footer and Header.
 		resolved[style].tabs = []TabStop{{4320, TabCenter}, {8640, TabRight}}
@@ -113,7 +93,7 @@ func flatWordParaStyles(data []byte) (*[256]paraProps, error) {
 	}
 	standard := byte(le.Uint16(data))
 	data = data[2:]
-	var paragraphs []byte
+	var characters, paragraphs []byte
 	for i := range 3 {
 		if len(data) < 2 {
 			return nil, bad
@@ -121,6 +101,9 @@ func flatWordParaStyles(data []byte) (*[256]paraProps, error) {
 		n := int(le.Uint16(data))
 		if n < 2 || n > len(data) {
 			return nil, bad
+		}
+		if i == 1 {
+			characters = data[2:n]
 		}
 		if i == 2 {
 			paragraphs = data[2:n]
@@ -134,7 +117,22 @@ func flatWordParaStyles(data []byte) (*[256]paraProps, error) {
 	if count > 256 || len(data)-2 < 2*count {
 		return nil, bad
 	}
-	var groups [256][]byte
+	var characterGroups, groups [256][]byte
+	for i := 0; len(characters) > 0; i++ {
+		if i >= 256 {
+			return nil, bad
+		}
+		n := int(characters[0])
+		characters = characters[1:]
+		if n == 255 {
+			continue
+		}
+		if n > len(characters) {
+			return nil, bad
+		}
+		characterGroups[byte(i)-standard] = characters[:n]
+		characters = characters[n:]
+	}
 	for i := 0; len(paragraphs) > 0; i++ {
 		if i >= 256 {
 			return nil, bad
@@ -175,7 +173,12 @@ func flatWordParaStyles(data []byte) (*[256]paraProps, error) {
 			p.spacing = parent.spacing
 			p.pagination = parent.pagination
 			p.alignment = parent.alignment
+			p.fontSize, p.font, p.emphasis = parent.fontSize, parent.font, parent.emphasis
 		}
+		ch := applyFlatWordCharacter(characterGroups[style], word1, wordCharacterProperties{
+			size: p.fontSize, font: p.font, emphasis: p.emphasis,
+		})
+		p.fontSize, p.font, p.emphasis = ch.size, ch.font, ch.emphasis
 		var err error
 		resolved[style], err = readFlatParaSprms(p, groups[style])
 		state[style] = 2

@@ -44,7 +44,7 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	if first < flatWordHeaderSize || last < first || uint64(last) > uint64(len(data)) || storyEnd > 16<<20 {
 		return nil, fmt.Errorf("%w: invalid flat Word text bounds", extraction.ErrMalformedDocument)
 	}
-	doc := document{filename: printableFileBase(filename), stream: data, word6: true,
+	doc := document{filename: printableFileBase(filename), stream: data, word6: true, flatWord1: version == 33,
 		word6Text: oldTextEncoding{codePage: word6LocaleEncoding(le.Uint16(data[fib6Lid:]))}}
 	if flags&flagComplex != 0 {
 		offset := le.Uint32(data[clxSlot:])
@@ -72,6 +72,9 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 		doc.pieces = []piece{{cpEnd: int(storyEnd), fc: int(first), compressed: true}}
 	}
 	if err := doc.readRegions(int(count), int(footnotes), int(headers), 0, 0, 0); err != nil {
+		return nil, err
+	}
+	if err := doc.readFlatCharacters(data); err != nil {
 		return nil, err
 	}
 	if err := doc.readFlatParagraphs(data); err != nil {

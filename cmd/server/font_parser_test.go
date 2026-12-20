@@ -35,6 +35,9 @@ func TestParseFontMetadata_NotoSansSCAsset(t *testing.T) {
 	if meta.Format != "TTF" && meta.Format != "OTF" {
 		t.Errorf("expected format TTF or OTF, got %q", meta.Format)
 	}
+	if meta.PostScript != "NotoSansSC-Regular" {
+		t.Errorf("expected the bundled Regular face, got PostScript=%q", meta.PostScript)
+	}
 }
 
 func TestParseFontMetadata_SyntheticTTF(t *testing.T) {

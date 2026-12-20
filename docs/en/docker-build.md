@@ -98,6 +98,8 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 
 A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
 
+The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. The green italics and curly apostrophe spacing still need review. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

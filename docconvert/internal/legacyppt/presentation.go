@@ -152,6 +152,9 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 		scheme := d.slideColors(container)
 		textStyles := d.slideTextMaster(container)
 		masters := d.masterChain(container)
+		if err := d.inheritShapePaint(ctx, masters, shapes); err != nil {
+			return nil, fmt.Errorf("slide %d shape style: %w", index+1, err)
+		}
 		footer := d.footerForSlide(container, index, masters, now)
 		slide.Elements, err = d.masterArtwork(ctx, masters, footer, textStyles)
 		if err != nil {

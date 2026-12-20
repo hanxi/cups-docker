@@ -259,6 +259,57 @@ func (d *deck) masterDrawing(ctx context.Context, master record) ([]shape, error
 	return shapes, nil
 }
 
+func (d *deck) inheritShapePaint(ctx context.Context, masters []record, shapes []shape) error {
+	if len(masters) == 0 {
+		return nil
+	}
+	var byID map[uint32]*shape
+	for i := range shapes {
+		s := &shapes[i]
+		if !s.hasPaintMaster() || s.fillDefined && s.strokeDefined {
+			continue
+		}
+		if byID == nil {
+			byID = make(map[uint32]*shape)
+			for _, record := range masters {
+				masterShapes, err := d.masterDrawing(ctx, record)
+				if err != nil {
+					return err
+				}
+				for i := range masterShapes {
+					byID[masterShapes[i].shapeID] = &masterShapes[i]
+				}
+			}
+		}
+		fillKnown, strokeKnown := s.fillDefined, s.strokeDefined
+		id := s.masterID
+		for range len(masters) {
+			master := byID[id]
+			if master == nil {
+				break
+			}
+			inherited := master.hasPaintMaster()
+			if !fillKnown && (master.fillDefined || !inherited) {
+				s.style.Filled = master.style.Filled
+				fillKnown = true
+			}
+			if !strokeKnown && (master.strokeDefined || !inherited) {
+				s.style.Stroked = master.style.Stroked
+				strokeKnown = true
+			}
+			if fillKnown && strokeKnown || !inherited {
+				break
+			}
+			id = master.masterID
+		}
+	}
+	return nil
+}
+
+func (s shape) hasPaintMaster() bool {
+	return s.masterID != 0 && s.flags&flagHaveMaster != 0
+}
+
 func (d *deck) masterArtwork(ctx context.Context, masters []record, footer slideFooter, styles slideTextStyles) ([]Element, error) {
 	if !footer.masterShapes {
 		return nil, nil

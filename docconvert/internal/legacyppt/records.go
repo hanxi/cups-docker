@@ -104,10 +104,11 @@ const (
 	shapePictureFrame = 75
 	shapeTextBox      = 202
 
-	flagDeleted = 1 << 3
-	flagOLE     = 1 << 4
-	flagFlipH   = 1 << 6
-	flagFlipV   = 1 << 7
+	flagDeleted    = 1 << 3
+	flagOLE        = 1 << 4
+	flagHaveMaster = 1 << 5
+	flagFlipH      = 1 << 6
+	flagFlipV      = 1 << 7
 
 	// CurrentUserAtom header tokens.
 	tokenPlain     = 0xE391C05F
@@ -340,6 +341,7 @@ type shape struct {
 	path               officeart.Freeform
 	kind               uint16
 	flags              uint32
+	shapeID, masterID  uint32
 	picture            pictureRef
 	printPicture       pictureRef
 	fillType           uint32
@@ -359,6 +361,8 @@ type shape struct {
 	adjustments        [2]int32
 	adjustmentPresent  [2]bool
 	style              ShapeStyle
+	fillDefined        bool
+	strokeDefined      bool
 	line               lineProperties
 	unsupportedArtwork bool
 }
@@ -493,6 +497,7 @@ func parseShape(c record, outline []text) (shape, error) {
 	for _, r := range records {
 		if r.typ == rtArtFSP && len(r.body) >= 8 {
 			s.kind = r.instance
+			s.shapeID = binary.LittleEndian.Uint32(r.body)
 			s.flags = binary.LittleEndian.Uint32(r.body[4:])
 		}
 	}
@@ -504,6 +509,7 @@ func parseShape(c record, outline []text) (shape, error) {
 	}
 	s.style.Fill = 0xffffff
 	s.style.StrokeWidth = 1
+	var hasPrimaryOptions bool
 	for _, r := range records {
 		switch r.typ {
 		case rtArtFSPGR:
@@ -518,6 +524,7 @@ func parseShape(c record, outline []text) (shape, error) {
 				s.client = longAnchor(r.body, true)
 			}
 		case 0xF00B: // OfficeArtFOPT
+			hasPrimaryOptions = true
 			if err := s.readProperties(r); err != nil {
 				return shape{}, err
 			}
@@ -536,6 +543,11 @@ func parseShape(c record, outline []text) (shape, error) {
 				}
 			}
 		}
+	}
+	if s.kind == Rectangle && s.placeholder != 0 && s.text != nil && !hasPrimaryOptions {
+		// An unstyled text placeholder is transparent. Rectangle defaults
+		// would otherwise draw a visible frame around its text.
+		s.style.Filled, s.style.Stroked = false, false
 	}
 	return s, nil
 }
@@ -625,6 +637,7 @@ func (s *shape) setProperty(id uint16, value uint32) {
 		s.style.StrokeWidth = float64(value) / 12700
 	case 0x01bf:
 		if value&(1<<20) != 0 {
+			s.fillDefined = true
 			s.style.Filled = value&(1<<4) != 0
 		}
 		// Explicit fill bounds need a separate gradient coordinate system.
@@ -633,8 +646,11 @@ func (s *shape) setProperty(id uint16, value uint32) {
 		}
 	case 0x01ff:
 		if value&(1<<19) != 0 {
+			s.strokeDefined = true
 			s.style.Stroked = value&(1<<3) != 0
 		}
+	case 0x0301: // hspMaster, the format source for unspecified properties.
+		s.masterID = value
 	}
 }
 

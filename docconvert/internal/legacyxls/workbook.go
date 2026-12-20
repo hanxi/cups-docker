@@ -435,8 +435,8 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 	}
 }
 
-// standardFontDigitAdvance uses the metrics shared by these Office fonts and
-// their Liberation substitutes, regardless of the font used to draw the PDF.
+// standardFontDigitAdvance uses known digit metrics for legacy workbook
+// fonts and their substitutes, independent of the font used to draw the PDF.
 func standardFontDigitAdvance(data []byte, biff8 bool) float64 {
 	count := int(data[0])
 	data = data[1:]
@@ -468,6 +468,9 @@ func standardFontDigitAdvance(data []byte, biff8 bool) float64 {
 		return 1024.0 / 2048
 	case "courier new", "liberation mono":
 		return 1229.0 / 2048
+	case "ms sans serif", "dejavu sans":
+		// Use DejaVu Sans metrics for the legacy Windows bitmap font.
+		return 1303.0 / 2048
 	default:
 		return 0
 	}

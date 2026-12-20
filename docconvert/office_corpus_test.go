@@ -45,7 +45,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "testEXCEL_5.xls", minTextChars: 1},
 		{file: "testEXCEL_95.xls", minTextChars: 1},
 		{file: "SampleSS.xls", searchable: "Test spreadsheet"},
-		{file: "reviews.xls", pages: 6, minTextChars: 1},
+		{file: "reviews.xls", pages: 12, searchable: "Reference"},
 		{file: "SimpleChart.xls", searchable: "1/1/2000"},
 		{file: "44010-TwoCharts.xls", pages: 3, minTextChars: 1},
 		{file: "SimpleScatterChart.xls", minTextChars: 1},

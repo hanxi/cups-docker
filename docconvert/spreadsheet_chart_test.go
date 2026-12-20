@@ -216,6 +216,32 @@ func TestScatterChartNumericAxisTicks(t *testing.T) {
 	}
 }
 
+func TestStackedLineAndAreaUseCumulativeBands(t *testing.T) {
+	values := func(a, b, c float64) []sheetplot.ChartValue {
+		return []sheetplot.ChartValue{{Number: a, Valid: true}, {Number: b, Valid: true}, {Number: c, Valid: true}}
+	}
+	chart := sheetplot.Chart{Kind: sheetplot.LineChart, Stacked: true, Series: []sheetplot.ChartSeries{
+		{Values: values(10, 15, 0)}, {Values: values(15, -5, 0)}, {Values: values(5, 10, 0)},
+	}}
+	plots, _, _ := chartPlotValues(chart, 3)
+	if !slices.Equal(plots[1].starts, []float64{10, 15, 0}) || !slices.Equal(plots[2].ends, []float64{30, 20, 0}) {
+		t.Fatalf("stacked line points should use signed totals: %+v", plots)
+	}
+	chart.Kind, chart.Percent = sheetplot.AreaChart, true
+	plots, low, high := chartPlotValues(chart, 3)
+	if low != 0 || high != 1 || math.Abs(plots[2].ends[0]-1) > 1e-10 ||
+		math.Abs(plots[2].ends[1]-1) > 1e-10 || plots[2].ends[2] != 0 ||
+		math.Abs(plots[2].starts[0]-5.0/6) > 1e-10 || math.Abs(plots[2].starts[1]-2.0/3) > 1e-10 {
+		t.Fatalf("area bands should start at the previous cumulative share: %+v, range %g..%g", plots, low, high)
+	}
+	chart.Percent, chart.EmptyCells = false, "span"
+	chart.Series[0].Values[1] = sheetplot.ChartValue{}
+	plots, _, _ = chartPlotValues(chart, 3)
+	if plots[1].starts[1] != 5 || chart.Series[0].Values[1].Valid {
+		t.Fatalf("the missing contribution should be interpolated before stacking: %+v", plots)
+	}
+}
+
 func TestSpreadsheetLogScatterUsesPowerTicksAndPositivePoints(t *testing.T) {
 	for _, path := range []string{"testdata/legacy/LogScatter.xls", "testdata/office/Log2Scatter.xlsx"} {
 		t.Run(filepath.Base(path), func(t *testing.T) {

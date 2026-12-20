@@ -90,6 +90,7 @@ type chartXMLSeries struct {
 
 type chartXMLAxis struct {
 	Position chartXMLValue   `xml:"axPos"`
+	Between  chartXMLValue   `xml:"crossBetween"`
 	Labels   chartXMLValue   `xml:"tickLblPos"`
 	Title    chartXMLText    `xml:"title>tx"`
 	Major    *chartXMLNumber `xml:"majorUnit"`
@@ -229,6 +230,9 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 			chart.XAxis, chart.XTitle = scale, label
 		} else {
 			chart.YAxis, chart.YTitle = scale, label
+			if chart.Stacked && (chart.Kind == sheetplot.LineChart || chart.Kind == sheetplot.AreaChart) {
+				chart.CategoriesOnTicks = axis.Between.Value == "midCat"
+			}
 		}
 	}
 	for i, group := range groups {
@@ -286,13 +290,12 @@ func (g chartXMLGroup) plotType() (sheetplot.Chart, error) {
 		chart.Stacked = g.Group.Value == "stacked" || g.Group.Value == "percentStacked"
 		chart.Percent = g.Group.Value == "percentStacked"
 	case "lineChart", "areaChart":
-		if g.Group.Value == "stacked" || g.Group.Value == "percentStacked" {
-			return chart, fmt.Errorf("%w: stacked XLSX line or area chart", sheetplot.ErrUnsupported)
-		}
 		chart.Kind = sheetplot.LineChart
 		if g.XMLName.Local == "areaChart" {
 			chart.Kind = sheetplot.AreaChart
 		}
+		chart.Percent = g.Group.Value == "percentStacked"
+		chart.Stacked = g.Group.Value == "stacked" || chart.Percent
 	case "pieChart", "doughnutChart":
 		chart.Kind = sheetplot.PieChart
 		if g.XMLName.Local == "doughnutChart" {

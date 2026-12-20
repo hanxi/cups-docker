@@ -437,14 +437,25 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 	plots := make([]plotSeries, len(chart.Series))
 	positive, negative := make([]float64, count), make([]float64, count)
 	totalsPositive, totalsNegative := make([]float64, count), make([]float64, count)
+	stackedTrace := chart.Stacked && (chart.Kind == sheetplot.LineChart || chart.Kind == sheetplot.AreaChart)
+	for i, series := range chart.Series {
+		if stackedTrace {
+			series.Values = stackedChartValues(series.Values, count, chart.EmptyCells)
+		}
+		plots[i] = plotSeries{series: series, starts: make([]float64, len(series.Values)), ends: make([]float64, len(series.Values))}
+	}
 	if chart.Percent {
-		for _, series := range chart.Series {
-			for i, value := range series.Values {
+		for _, plot := range plots {
+			for i, value := range plot.series.Values {
 				if !value.Valid {
 					continue
 				}
-				totalsPositive[i] += max(0, value.Number)
-				totalsNegative[i] += min(0, value.Number)
+				if stackedTrace {
+					totalsPositive[i] += math.Abs(value.Number)
+				} else {
+					totalsPositive[i] += max(0, value.Number)
+					totalsNegative[i] += min(0, value.Number)
+				}
 			}
 		}
 	}
@@ -452,11 +463,14 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 	if chart.YAxis.LogBase == 0 && (chart.Kind == sheetplot.ColumnChart || chart.Kind == sheetplot.BarChart || chart.Kind == sheetplot.AreaChart) {
 		minY, maxY = 0, 0
 	}
-	for i, series := range chart.Series {
+	if stackedTrace && chart.Percent && chart.YAxis.LogBase == 0 {
+		minY, maxY = 0, 1
+	}
+	for i, plot := range plots {
+		series := plot.series
 		if chart.YAxis.LogBase == 0 && (series.Kind == sheetplot.ColumnChart || series.Kind == sheetplot.AreaChart) {
 			minY, maxY = min(minY, 0), max(maxY, 0)
 		}
-		plots[i] = plotSeries{series: series, starts: make([]float64, len(series.Values)), ends: make([]float64, len(series.Values))}
 		for j, value := range series.Values {
 			if !value.Valid || !chart.YAxis.Accepts(value.Number) ||
 				chart.XY() && chart.XAxis.LogBase != 0 && (j >= len(series.X) || !series.X[j].Valid || !chart.XAxis.Accepts(series.X[j].Number)) {
@@ -464,7 +478,11 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 			}
 			v := value.Number
 			if chart.Percent {
-				if v > 0 {
+				if stackedTrace {
+					if total := totalsPositive[j]; total != 0 {
+						v = math.Abs(v) / total
+					}
+				} else if v > 0 {
 					v /= totalsPositive[j]
 				} else if v < 0 {
 					v /= -totalsNegative[j]
@@ -472,7 +490,7 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 			}
 			var start float64
 			if chart.Stacked || chart.Percent {
-				if v < 0 {
+				if v < 0 && !stackedTrace {
 					start = negative[j]
 					negative[j] += v
 				} else {
@@ -480,8 +498,12 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 					positive[j] += v
 				}
 			}
-			plots[i].starts[j], plots[i].ends[j] = start, start+v
-			minY, maxY = min(minY, start+v), max(maxY, start+v)
+			end := start + v
+			if stackedTrace && chart.Percent {
+				start, end = min(start, 1), min(end, 1)
+			}
+			plots[i].starts[j], plots[i].ends[j] = start, end
+			minY, maxY = min(minY, end), max(maxY, end)
 		}
 	}
 	if math.IsInf(minY, 0) {
@@ -626,10 +648,7 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 			if i < len(categories) {
 				label = categories[i]
 			}
-			position := (float64(i) + .5) / float64(count)
-			if chart.XAxis.Reverse {
-				position = 1 - position
-			}
+			position := chartCategoryPosition(chart, i, count)
 			if horizontal {
 				y := plot.y + position*plot.h
 				if err := l.chartText(label, area.x, y-4, labelWidth-3, 7, "right"); err != nil {
@@ -638,7 +657,11 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 			} else {
 				x := plot.x + position*plot.w
 				w := plot.w * float64(skipBy) / float64(count)
-				if err := l.chartText(label, x-w/2, plot.y+plot.h+2, w, 7, "center"); err != nil {
+				left := x - w/2
+				if chart.CategoriesOnTicks {
+					left = max(area.x, min(left, area.x+area.w-w))
+				}
+				if err := l.chartText(label, left, plot.y+plot.h+2, w, 7, "center"); err != nil {
 					return err
 				}
 			}
@@ -731,25 +754,31 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY chartScale, dates *chartDateScale, series plotSeries, count int) {
 	kind := chart.Kind
 	var run []gopdf.Point
+	var bases []gopdf.Point
 	flush := func() {
 		if kind == sheetplot.AreaChart && len(run) > 1 {
-			base := plot.y + (1-axisY.baseline())*plot.h
-			shape := append(run, gopdf.Point{X: run[len(run)-1].X, Y: base}, gopdf.Point{X: run[0].X, Y: base}, run[0])
-			l.pdf.Polygon(shape, "F")
+			if chart.Stacked {
+				for i := len(bases) - 1; i >= 0; i-- {
+					run = append(run, bases[i])
+				}
+				l.pdf.Polygon(append(run, run[0]), "F")
+			} else {
+				base := plot.y + (1-axisY.baseline())*plot.h
+				shape := append(run, gopdf.Point{X: run[len(run)-1].X, Y: base}, gopdf.Point{X: run[0].X, Y: base}, run[0])
+				l.pdf.Polygon(shape, "F")
+			}
 		}
 		run = run[:0]
+		bases = bases[:0]
 	}
 	for i, value := range series.series.Values {
-		if !value.Valid || !chart.YAxis.Accepts(value.Number) {
+		if !value.Valid || !chart.YAxis.Accepts(series.ends[i]) {
 			if chart.EmptyCells != "span" {
 				flush()
 			}
 			continue
 		}
-		x := (float64(i) + .5) / float64(count)
-		if chart.XAxis.Reverse {
-			x = 1 - x
-		}
+		x := chartCategoryPosition(chart, i, count)
 		if dates != nil {
 			date, ok := chartDateValue(series.series, i)
 			if !ok {
@@ -768,7 +797,7 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 			}
 			x = axisX.unit(series.series.X[i].Number)
 		}
-		point := gopdf.Point{X: plot.x + x*plot.w, Y: plot.y + (1-axisY.unit(value.Number))*plot.h}
+		point := gopdf.Point{X: plot.x + x*plot.w, Y: plot.y + (1-axisY.unit(series.ends[i]))*plot.h}
 		if kind == sheetplot.ScatterChart {
 			if !chart.HideScatterMarkers {
 				l.pdf.RectFromUpperLeftWithStyle(point.X-2, point.Y-2, 4, 4, "F")
@@ -785,6 +814,24 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 			l.pdf.RectFromUpperLeftWithStyle(point.X-1, point.Y-1, 2, 2, "F")
 		}
 		run = append(run, point)
+		if kind == sheetplot.AreaChart && chart.Stacked {
+			base := axisY.baseline()
+			if chart.YAxis.Accepts(series.starts[i]) {
+				base = axisY.unit(series.starts[i])
+			}
+			bases = append(bases, gopdf.Point{X: point.X, Y: plot.y + (1-base)*plot.h})
+		}
 	}
 	flush()
+}
+
+func chartCategoryPosition(chart sheetplot.Chart, index, count int) float64 {
+	position := (float64(index) + .5) / float64(count)
+	if chart.CategoriesOnTicks && count > 1 {
+		position = float64(index) / float64(count-1)
+	}
+	if chart.XAxis.Reverse {
+		return 1 - position
+	}
+	return position
 }

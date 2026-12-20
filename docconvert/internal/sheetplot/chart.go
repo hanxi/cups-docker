@@ -32,6 +32,7 @@ type Chart struct {
 	DrawOrder                   int
 	Series                      []ChartSeries
 	Stacked, Percent, Legend    bool
+	CategoriesOnTicks           bool
 	LegendPosition              *ChartLegendPosition
 	LinkScatterPoints           bool
 	HideScatterMarkers          bool

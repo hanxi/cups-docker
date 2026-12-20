@@ -42,6 +42,8 @@ type chartSourceSeries struct {
 	bubbleSizes int
 	color       [3]uint8
 	hasColor    bool
+	fill        [3]uint8
+	hasFill     bool
 	markers     bool
 }
 
@@ -64,6 +66,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 	seriesStyleDepth := -1
 	legendVertical := false
 	var categoryFlags uint16
+	var blanks byte
 	cacheRecords := 0
 	var title string
 	var titleSource chartSource
@@ -89,6 +92,15 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 			if result.chart.DateAxis != nil {
 				result.chart.DateAxis.Between = categoryFlags&1 != 0
+			}
+			if result.chart.Stacked && (result.chart.Kind == sheetplot.LineChart || result.chart.Kind == sheetplot.AreaChart) {
+				result.chart.CategoriesOnTicks = categoryFlags&1 == 0
+				switch blanks {
+				case 1:
+					result.chart.EmptyCells = "zero"
+				case 2:
+					result.chart.EmptyCells = "span"
+				}
 			}
 			return result, nil
 		case 0x00a1: // Setup for the chart sheet.
@@ -198,10 +210,16 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			if rec.code == 0x100a {
 				flagsAt = 10
 			}
-			if series := seriesRecord(); series != nil && !series.hasColor && len(rec.data) >= flagsAt+2 &&
+			if series := seriesRecord(); series != nil && len(rec.data) >= flagsAt+2 &&
 				le.Uint16(rec.data[flagsAt:])&1 == 0 {
-				copy(series.color[:], rec.data[:3])
-				series.hasColor = true
+				if rec.code == 0x100a && !series.hasFill && le.Uint16(rec.data[8:]) != 0 {
+					copy(series.fill[:], rec.data[:3])
+					series.hasFill = true
+				}
+				if !series.hasColor {
+					copy(series.color[:], rec.data[:3])
+					series.hasColor = true
+				}
 			}
 		case 0x1006: // DataFormat. A point index of 0xffff formats the whole series.
 			if seriesRecord() != nil && len(rec.data) >= 6 && le.Uint16(rec.data) == 0xffff {
@@ -258,6 +276,10 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x1062: // AxcExt.
 			if axis == 0 {
 				result.chart.DateAxis = decodeChartDateAxis(rec.data)
+			}
+		case 0x1044: // ShtProps.
+			if len(rec.data) >= 3 {
+				blanks = rec.data[2]
 			}
 		case 0x1015: // Legend.
 			result.chart.Legend = true
@@ -406,9 +428,6 @@ func readBIFFChartKind(chart *sheetplot.Chart, rec record) error {
 			chart.Kind = sheetplot.AreaChart
 		}
 		chart.Stacked, chart.Percent = flags&1 != 0, flags&2 != 0
-		if chart.Stacked || chart.Percent {
-			return fmt.Errorf("%w: stacked line or area chart", ErrUnsupportedLayout)
-		}
 	case 0x1019:
 		if len(rec.data) < 6 {
 			return errors.New("truncated BIFF pie chart")

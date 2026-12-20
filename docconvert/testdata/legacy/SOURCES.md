@@ -39,6 +39,10 @@ Six additional files are unchanged samples from the [OPF Format Corpus at `70d28
 
 `LogScatter.xls` 由本项目用 XlsxWriter 生成，再用 LibreOffice Calc 26.8.3.1 导出为 Excel 97 格式。两条以 10 为底的轴均跨越 1 到 1000。横坐标为 0 的数据仍保留在工作表里，图表应跳过对应的数据点。
 
+`StackedLine.xls` and `PercentStackedArea.xls` were generated with XlsxWriter and exported to Excel 97 format with LibreOffice Calc 26.8.3.1. Both contain four categories and three series with a negative contribution in the second category.
+
+`StackedLine.xls` 和 `PercentStackedArea.xls` 由本项目使用 XlsxWriter 生成，再用 LibreOffice Calc 26.8.3.1 导出为 Excel 97 格式。两份样例均有四个分类和三个系列，第二个分类含负值。
+
 The mixed-font PowerPoint fixture checks that the supplementary-plane character `𠮟` stays searchable in the PDF. Run `make test-docconvert-parity` from the repository root to compare Go and browser output.
 
 混合字体 PPT 样例验证增补平面汉字 `𠮟` 在 PDF 中仍可搜索。从仓库根目录运行 `make test-docconvert-parity` 可对照 Go 与浏览器输出。

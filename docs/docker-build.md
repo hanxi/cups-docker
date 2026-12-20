@@ -10,7 +10,14 @@ CUPS 使用 root 访问 USB 打印机及安装驱动。Compose 将 Web 放在独
 
 ### Web
 
-使用 `make docker-build-web` 构建 Web 镜像，再用 `docker compose up -d` 启动分离部署。浏览器 WASM 优先处理文档预览和打印 PDF，API 与定时任务由 Go 服务端处理。Web 镜像不包含 LibreOffice、Java、OFD JAR 或 Ghostscript；独立 CUPS 服务保留部分打印过滤器需要的 Ghostscript。
+使用 `docker compose up -d` 启动发布镜像。要验证本地构建，使用以下命令让 Compose 指向刚生成的两个本地标签。
+
+```sh
+make docker-build-web docker-build-cups
+WEB_IMAGE=cups-web:web CUPS_IMAGE=cups-web:cups docker compose up -d
+```
+
+浏览器 WASM 优先处理文档预览和打印 PDF，API 与定时任务由 Go 服务端处理。Web 镜像不包含 LibreOffice、Java、OFD JAR 或 Ghostscript。独立 CUPS 服务保留部分打印过滤器需要的 Ghostscript。
 
 ### Web Lite
 
@@ -66,6 +73,18 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 - `linux/armv7` 使用 `GOARCH=arm` + `GOARM=7`，覆盖树莓派 2/3、主流 ARM SBC 等 32 位硬浮点设备；matrix 里通过 `goarm` 字段声明，Build 步骤已把 `GOARM` 透传到 `env`（其他非 arm 目标此字段为空不生效）。
 - `linux/loong64` 依赖 `modernc.org/sqlite` ≥ `v1.34`（`v1.29.0` 尚未支持 loong64 架构）。
 - 由于全仓严格 `CGO_ENABLED=0`，新增其他 modernc 已支持的架构（`riscv64` / `s390x` / `ppc64le` 等）只需往 `build-release.yml` 的 matrix 里加一行 `goos/goarch/suffix`，无需额外工具链。
+
+## 发布验收与交接
+
+| 交付物 | 发布前验证 | 发布方式 |
+| --- | --- | --- |
+| Web 与独立 CUPS | 构建 `web-runtime` 和 `cups-runtime`，启动 Compose 分离部署，检查 Web 能发现 CUPS 队列并提交 PDF | `docker-publish.yml` 生成 `-web` 与 `-cups` 镜像 |
+| Web Lite | 构建 `web-lite-runtime`，验证三个架构的服务端二进制不超过 20 MiB，并验证上传成品 PDF 成功、上传源文档被拒绝 | 开发镜像 `dev-web-lite` |
+| 飞牛 Web 与 CUPS FPK | 从两个运行镜像分别打包，运行 `integrations/fnos/smoke.py` 校验两种架构的四个包，在飞牛设备上复验安装、升级、USB 打印及 AirPrint | `build-release.yml` 上传四个 FPK 及 SHA-256 校验文件 |
+
+开发分支先运行原生 Go、浏览器打印及上传确认、Go/WASM 回归和 Lite 接口测试。可在该分支手动运行 `build-release.yml` 构建与下载 FPK 检查产物。正式镜像和 Release 走仓库现有的版本标签流程。两类 Compose 部署见上文，飞牛从旧集成包迁移见 [飞牛安装与构建](fnos.md)。
+
+旧格式细节集中记录在下方。已知差异包括 Excel 的三维图表与多轴组合图、早期 PowerPoint 的部分母版效果和嵌入对象，以及旧 Word 混合字体、分栏和脚注的分页。OFD 文件未嵌入专用字体时可能采用替代字形。原生 Go 与 WASM 比对验证两端一致，版式与独立参考 PDF 另行对照。Web Lite 保持预览，直到浏览器版式验收通过。
 
 ## 版本管理
 
@@ -127,6 +146,8 @@ XLS 和 XLSX 的普通雷达图及填充雷达图使用矢量线条和多边形�
 XLS 和 XLSX 的二维气泡图读取横坐标、纵坐标和大小，按保存的面积或直径模式及缩放比例绘制矢量气泡。未开启负值显示时省略负值气泡，开启后以空心圆显示。Go 与 Calc 的样例均输出两页，三个可见气泡的相对直径同为 1:2:3。绝对圆径还受两端绘图区布局影响，立体光照效果仍待支持。[MS-XLS Scatter](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/25feb64b-ec3e-4c3a-9c48-8ea25e0df8b5) · [OOXML BubbleChart](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.bubblechart)
 
 XLS 和 XLSX 的数值图表可按文件保存的对数底、范围与反向设置绘制主刻度，图中跳过对数轴上的零和负值。BIFF 读取 ValueRange 中以 10 为底存储的边界，并应用扩展记录中的自定义底和边界。底数 10 的 XLS 样例与 Calc 参考均为一页，两个轴的 1、10、100、1000 主刻度以及四个可见数据点一致。底数 2 的 XLSX 在横轴保留 1、2、4、8。对数坐标轴的次刻度和交叉位置仍待支持。[MS-XLS ValueRange](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/8a75a0b4-9985-443a-a154-308516fa359a) · [OOXML LogBase](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.logbase)
+
+XLS 和 XLSX 的堆积折线图和面积图继续保留矢量和可搜索标签。普通堆积按系列顺序累加有符号值。百分比堆积以各类别的绝对值总量为分母。带负值的样例中，三个系列的累计位置与 Calc 参考一致。系列样式和日期轴上空缺值的插值仍有待完善。[MS-XLS Line](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/fec39530-4bd5-4a46-9cec-5e4ffae452c9) · [MS-XLS ShtProps](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/8de5048d-5e78-4a8d-a328-8a8293e1fe40)
 
 仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel BIFF3/4/5/8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。`PowerPoint4.pp40.ppt` 覆盖 PowerPoint 4.0 的 `PP40` 流。Go 读取头部区域目录，沿文档区和 slide list 找出各页，再从每页的文字区解析 ANSI 文字、原始矩形、跨段落的字符字号、手动换行、方案及用户调色板中的字色，以及段落对齐、行距和段前段后距；同时读取方案背景，按框顺序关联文字并绘制基本几何形状及纯色填充和描边。带阴影标记的文字输出矢量阴影，正文保留可搜索。flat PowerPoint 3.0 入口复用 3.x/4.0 zone graph，并已用公开镜像上的真实 `nii.ppt` 做过一次手工检查：原生 Go 和浏览器 WASM 均输出 23 页，逐页尺寸、文字和 72 DPI 渲染结果一致，23 页均包含可搜索文字。该样本未纳入仓库，因为来源未说明再分发许可；它仍需纳入可重复的兼容性语料验收。Windows 和 Macintosh 的 PP40 文本读取保存的字体名称、粗体和斜体。Arial 与 Times 系列分别使用 Liberation Sans 和 Liberation Serif，Arial Black 使用 DejaVu Sans 的粗体。替代字体的字宽和文字位置仍可能与参考输出不同。PowerPoint 3/4 的基本图形可按保存的配色和明暗值输出线性、对称和矩形渐变。Windows PowerPoint 3.0 的配色表使用其原始表头，`nii.ppt` 的背景、文字和渐变按保存的配色解析。PowerPoint 3/4 按幻灯片的设置继承母版配色，并在正文下绘制支持的母版图形和文字，跳过标题和正文占位提示。自动日期和时间使用同一次转换的 UTC 时间，格式为 YYYY-MM-DD 和 HH:mm。页码使用幻灯片顺序。PowerPoint 3/4 还会按原始顶点、源矩形和图形框输出封闭多边形与开放折线。纯色、渐变和双色 8×8 图案保留为矢量，图案裁切在形状内部。`nii.ppt` 的 143 个幻灯片多边形和 4 个母版多边形已在 PDF 中验证。自由轮廓的复合描边目前按总线宽输出为单线。组合图形在父组的位置依次绘制其子图形，支持嵌套，并沿用子图形保存的幻灯片坐标。牛津样例第 26 页的组内箭头先于随后的椭圆绘制。`nii.ppt` 第 9 页含有嵌套组。部分 OLE 对象预览和组级效果仍需补齐；区域图或文字记录不可读时仍保留旧的全文扫描恢复路径。Windows PowerPoint 2.0 按链接读取母版和放映顺序，保留横向页面、方案配色、文字字号和常见字形、8×8 矢量图案及受支持的 WMF 预览。安装盘中的 Columbus 样例为 11 页，首页是 Business Plan，末页是 Advantages for Spain，各页沿用母版页码。样例可从安装盘提取供本地复测。文字框读取标尺中的首行与续行缩进、段间距和左对齐、居中、右对齐、小数点制表位。Columbus 的航线清单使用了原始缩进。预算页的字段越过标尺且排不进当前行时会从左边距开始下一行，五项明细各占一行，七个金额对齐同一个小数点制表位。复杂图形和更多真实样例仍需继续验收。 [样例安装盘](https://winworldpc.com/product/powerpoint/20) 解析参考 [PowerPoint 1–4 区域格式说明](https://old-file-viewer.bobpritchett.com/docs/powerpoint-pre97-format)、[早期 PP40 结构记录](https://groups.google.com/g/sky-tone/c/OxZLj_r4RTg)和[nii.ppt 样本镜像](https://www.ftp.funet.fi/pub/doc/netinfo/isoc/charts/nii.ppt)。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
 

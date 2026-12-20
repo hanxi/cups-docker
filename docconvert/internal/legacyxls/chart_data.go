@@ -106,6 +106,9 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 			return sheetplot.Chart{}, fmt.Errorf("%w: workbook exceeds the chart data budget", ErrUnsupportedLayout)
 		}
 		item := sheetplot.ChartSeries{Name: series.text, Color: series.color, HasColor: series.hasColor, Markers: series.markers}
+		if result.Kind == sheetplot.AreaChart && series.hasFill {
+			item.Color, item.HasColor = series.fill, true
+		}
 		if series.sources[0].linked {
 			if values, err := d.readSource(pending.source, series.sources[0], 1); err == nil && len(values) == 1 && values[0].text != "" {
 				item.Name = values[0].text

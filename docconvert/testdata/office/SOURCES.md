@@ -25,3 +25,7 @@ Both projects distribute these files under Apache License 2.0. See the [license 
 `Log2Scatter.xlsx` was generated with XlsxWriter. Its scatter chart uses base two on the X axis and base ten on the Y axis. It includes one row with a zero X value that the chart should omit.
 
 `Log2Scatter.xlsx` 由本项目使用 XlsxWriter 生成。散点图的横轴以 2 为底，纵轴以 10 为底。样例中含一行横坐标为 0 的数据，图表应跳过对应的数据点。
+
+`PercentStackedArea.xlsx` was generated with XlsxWriter. It exercises percentage ticks and filled bands between successive series, including a negative contribution.
+
+`PercentStackedArea.xlsx` 由本项目使用 XlsxWriter 生成，用来验证百分比刻度以及有负值时各系列间的填充区域。

@@ -111,10 +111,13 @@ type chartXMLGroup struct {
 type chartXMLSpace struct {
 	XMLName xml.Name `xml:"chartSpace"`
 	Chart   struct {
-		Title        chartXMLText  `xml:"title>tx"`
-		DisplayEmpty chartXMLValue `xml:"dispBlanksAs"`
-		Legend       *struct{}     `xml:"legend"`
-		Plot         struct {
+		Title            chartXMLText  `xml:"title>tx"`
+		DisplayEmpty     chartXMLValue `xml:"dispBlanksAs"`
+		AutoTitleDeleted *struct {
+			Value bool `xml:"val,attr"`
+		} `xml:"autoTitleDeleted"`
+		Legend *struct{} `xml:"legend"`
+		Plot   struct {
 			Category []chartXMLAxis  `xml:"catAx"`
 			Date     []chartXMLAxis  `xml:"dateAx"`
 			Value    []chartXMLAxis  `xml:"valAx"`
@@ -123,7 +126,7 @@ type chartXMLSpace struct {
 	} `xml:"chart"`
 }
 
-func decodeXLSXChart(ctx context.Context, book *excelize.File, sheet string, data []byte, budget *int) (sheetplot.Chart, error) {
+func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, data []byte, budget *int) (sheetplot.Chart, error) {
 	var source chartXMLSpace
 	if err := xml.Unmarshal(data, &source); err != nil {
 		return sheetplot.Chart{}, err
@@ -143,7 +146,7 @@ func decodeXLSXChart(ctx context.Context, book *excelize.File, sheet string, dat
 		groups, plots = append(groups, group), append(plots, plot)
 	}
 	if seriesCount == 0 {
-		return sheetplot.Chart{}, fmt.Errorf("%w: XLSX chart has no series", ErrInvalidOfficeDocument)
+		return sheetplot.Chart{}, fmt.Errorf("%w: chart has no series", ErrInvalidOfficeDocument)
 	}
 	if seriesCount > maxXLSXChartSeries || len(groups) > maxXLSXChartSeries {
 		return sheetplot.Chart{}, ErrOfficeTooLarge
@@ -217,6 +220,10 @@ func decodeXLSXChart(ctx context.Context, book *excelize.File, sheet string, dat
 			series.Kind = plot.Kind
 			chart.Series = append(chart.Series, series)
 		}
+	}
+	if book == nil && chart.Title == "" && len(chart.Series) == 1 &&
+		source.Chart.AutoTitleDeleted != nil && !source.Chart.AutoTitleDeleted.Value {
+		chart.Title = chart.Series[0].Name
 	}
 	return chart, nil
 }

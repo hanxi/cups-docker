@@ -92,6 +92,10 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 DOCX 的西文粗体和斜体使用 Go 后端与 WASM 共用的 DejaVu Sans 字体。粗体使用单份 PDF 文字，表格和页眉里的粗体正文仍可搜索。中文和符号继续使用对应的回退字体。
 
+PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保持矢量，系列名称和分类标签仍可搜索。图表没有保存所需的数据点时会报告转换错误。
+
+使用隔离的 LibreOffice 26.8.3.1 对仓库里的 28 份 Office 样例尝试生成参考 PDF，其中 27 份可导出。页数差异集中在 `testEXCEL_4.xls`（参考 9 页、Go 20 页）和 `WithChartSheet.xlsx`（参考 10 页、Go 7 页）。`PowerPoint4.pp40.ppt` 的 87 页全部保留，但参考 PDF 提取出的部分可见文字尚未还原。`pictures.ppt` 无法通过该版本的 LibreOffice 生成参考文件。OFD 需要使用支持 OFD 的参考来源单独验收。以上对照用于发现版式问题，参考工具只在测试环境中运行。
+
 仓库内 `docconvert/testdata/legacy/` 收录 Apache POI 的 Apache-2.0 样例，覆盖 Word 6/95/97+、Excel BIFF3/4/5/8 和 PowerPoint 95/97–2003。回归测试确认每份文件可生成有效 PDF、第一页可渲染，并检查代表性正文仍可搜索；上面的 WASM 命令逐页比对原生与浏览器的页面尺寸、文字和渲染结果。样例来源与许可记录在该目录的 `SOURCES.md`。`PowerPoint4.pp40.ppt` 覆盖 PowerPoint 4.0 的 `PP40` 流。Go 读取头部区域目录，沿文档区和 slide list 找出各页，再从每页的文字区解析 ANSI 文字、原始矩形、字号、显式 RGB 与 slide palette 字色、段落对齐、行距和段后距；同时按 frame 顺序关联文字并绘制基本几何形状及纯色 palette 填充/描边。flat PowerPoint 3.0 入口复用 3.x/4.0 zone graph，并已用公开镜像上的真实 `nii.ppt` 做过一次手工检查：原生 Go 和浏览器 WASM 均输出 23 页，逐页尺寸、文字和 72 DPI 渲染结果一致，其中 22 页包含可搜索文字。该样本未纳入仓库，因为来源未说明再分发许可；它仍需纳入可重复的兼容性语料验收。PP40 仍未还原母版、嵌入图片、字体名称/样式、图案与渐变填充、标尺缩进和复杂对象关系；区域图或文字记录不可读时仍保留旧的全文扫描恢复路径。Windows PowerPoint 2.0 现在可由 Go 解析链表页序、母版引用、页面尺寸、文字区和基础帧几何；图案填充使用完整 8×8 单色掩码并以矢量平铺绘制。它仍缺少可重复的真实样本语料，且尚不支持的帧类型仍需验收。使用 PowerPoint 2.0 安装盘中的 Columbus 演示文稿做过一次手工检查，Go 输出了 11 页有效 PDF；该专有样例未提交。因此 PowerPoint 2.0 仍处于实验支持阶段，旧 PPT 的格式兼容验收尚未完成。解析参考 [PowerPoint 1–4 区域格式说明](https://old-file-viewer.bobpritchett.com/docs/powerpoint-pre97-format)、[早期 PP40 结构记录](https://groups.google.com/g/sky-tone/c/OxZLj_r4RTg)和[nii.ppt 样本镜像](https://www.ftp.funet.fi/pub/doc/netinfo/isoc/charts/nii.ppt)。
 
 仓库中的 Excel 3 和 Excel 4 样例通过原生 Go 与生产 WASM 的逐页对照，页面尺寸、可搜索文字和 72 DPI 渲染一致。另用 [Apache OpenOffice 的 BIFF2 单元格样例](https://www.openoffice.org/sc/testdocs/)完成同样检查，可从上游下载样例后用上述命令复现。BIFF2–4 已读取基本打印设置，仍需与原程序输出比较排版。PowerPoint 2.0 和 3.0 仍缺可纳入仓库的真实回归样例。

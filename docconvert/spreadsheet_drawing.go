@@ -154,7 +154,7 @@ func readSheetDrawings(ctx context.Context, files map[string]*zip.File, book *ex
 		if err != nil {
 			return err
 		}
-		chart, err := decodeXLSXChart(ctx, book, sheet, data, budget)
+		chart, err := decodeDrawingChart(ctx, book, sheet, data, budget)
 		if err != nil {
 			return fmt.Errorf("%s: %w", chartPath, err)
 		}

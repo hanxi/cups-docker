@@ -301,9 +301,10 @@ func (l *layout) pptSlide(files map[string]*zip.File, name string, printHidden b
 	decoder := xml.NewDecoder(bytes.NewReader(slide.Tree.Body))
 	fallbackY := l.height * .09
 	count := 0
+	chartBudget := maxCells
 	return l.pptShapes(decoder, targets, files, &fallbackY, &count, 0, pptPlacement{
 		points: slidegeom.Translate(0, 0), sx: 1, sy: 1,
-	}, styles, tableTheme, placeholders)
+	}, styles, tableTheme, placeholders, &chartBudget)
 }
 
 type pptPlacement struct {
@@ -342,7 +343,7 @@ func (p pptPlacement) group(t pptTransform) (pptPlacement, error) {
 	}, nil
 }
 
-func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement, styles pptTableStyleList, tableTheme func() (pptTableThemeContext, error), placeholders func() (pptPlaceholderStyles, error)) error {
+func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarget, files map[string]*zip.File, fallbackY *float64, count *int, depth int, placement pptPlacement, styles pptTableStyleList, tableTheme func() (pptTableThemeContext, error), placeholders func() (pptPlaceholderStyles, error), chartBudget *int) error {
 	if depth > slidegeom.MaxGroupDepth {
 		return ErrOfficeTooLarge
 	}
@@ -370,7 +371,7 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 		}
 		switch element.Name.Local {
 		case "grpSp":
-			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement, styles, tableTheme, placeholders); err != nil {
+			if err := l.pptShapes(decoder, targets, files, fallbackY, count, depth+1, placement, styles, tableTheme, placeholders, chartBudget); err != nil {
 				return err
 			}
 		case "grpSpPr":
@@ -428,6 +429,10 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 				if err := l.pptTable(frame, placement, style, theme); err != nil {
 					return err
 				}
+			} else if frame.Chart != nil {
+				if err := l.pptChart(frame, placement, targets, files, chartBudget); err != nil {
+					return err
+				}
 			} else if depth > 0 {
 				return fmt.Errorf("unsupported PowerPoint group member %s", element.Name.Local)
 			}
@@ -444,6 +449,29 @@ func (l *layout) pptShapes(decoder *xml.Decoder, targets map[string]packageTarge
 			}
 		}
 	}
+}
+
+func (l *layout) pptChart(frame pptGraphicFrame, placement pptPlacement, targets map[string]packageTarget, files map[string]*zip.File, budget *int) error {
+	part := targets[relatedID(frame.Chart.Attrs)].path
+	file, err := findArchivePart(files, part)
+	if err != nil {
+		return err
+	}
+	if file == nil {
+		return fmt.Errorf("%w: PowerPoint chart relationship is missing", ErrInvalidOfficeDocument)
+	}
+	data, err := readFile(l.ctx, file, maxText)
+	if err != nil {
+		return err
+	}
+	chart, err := decodeDrawingChart(l.ctx, nil, "", data, budget)
+	if err != nil {
+		return fmt.Errorf("%s: %w", part, err)
+	}
+	box := frame.Transform.box()
+	return l.drawSlideShape(placement.shapeMatrix(box, frame.Transform), box.W, box.H, 1, func(layer *layout, x, y float64) error {
+		return layer.sheetChart(chart, chartRect{x: x, y: y, w: box.W, h: box.H})
+	})
 }
 
 func rgbColor(raw string) (uint8, uint8, uint8, bool) {

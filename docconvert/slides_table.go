@@ -2,6 +2,7 @@ package docconvert
 
 import (
 	"cmp"
+	"encoding/xml"
 	"fmt"
 	"math"
 
@@ -11,6 +12,9 @@ import (
 type pptGraphicFrame struct {
 	Transform pptTransform `xml:"xfrm"`
 	Table     *pptTable    `xml:"graphic>graphicData>tbl"`
+	Chart     *struct {
+		Attrs []xml.Attr `xml:",any,attr"`
+	} `xml:"graphic>graphicData>chart"`
 }
 
 type pptTable struct {

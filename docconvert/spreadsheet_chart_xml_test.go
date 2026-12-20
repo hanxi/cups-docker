@@ -101,7 +101,7 @@ func TestXLSXSeriesUsesLiveValuesAndSparseCacheFallback(t *testing.T) {
 		<pt idx="1"><v>35</v></pt><pt idx="0"><v>99</v></pt>
 		</numCache></numRef></val></ser></barChart></plotArea></chart></chartSpace>`
 	budget := 100
-	result, err := decodeXLSXChart(t.Context(), book, "Sheet1", []byte(chart), &budget)
+	result, err := decodeDrawingChart(t.Context(), book, "Sheet1", []byte(chart), &budget)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -134,6 +134,9 @@ func (r xlsxChartValues) vector(formula string, numeric bool) ([]xlsxChartDatum,
 }
 
 func (r xlsxChartValues) cellRange(formula string) (string, cellRange, error) {
+	if r.workbook == nil {
+		return "", cellRange{}, errChartRange
+	}
 	formula = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(formula), "="))
 	name := r.owner
 	if end := strings.LastIndexByte(formula, '!'); end >= 0 {

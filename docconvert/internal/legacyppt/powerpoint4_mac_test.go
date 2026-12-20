@@ -10,6 +10,7 @@ import (
 func TestMacintoshPowerPoint4RetainsSlideGeometryAndText(t *testing.T) {
 	be := binary.BigEndian
 	textZone := make([]byte, 14+58)
+	textZone[16] = 0x41 // Macintosh encoding for wrap and vertical center.
 	for i, coord := range []uint16{160, 240, 640, 1040} {
 		be.PutUint16(textZone[22+i*2:], coord)
 	}
@@ -114,6 +115,9 @@ func TestMacintoshPowerPoint4RetainsSlideGeometryAndText(t *testing.T) {
 	}
 	if elements[1].Text != "Café" || elements[1].TextBox == nil {
 		t.Fatalf("Macintosh text = %+v", elements[1])
+	}
+	if box := elements[1].TextBox; box.NoWrap || box.Anchor != 1 {
+		t.Fatalf("Macintosh text block uses the wrong layout: %+v", box)
 	}
 	if len(elements[2].Image.Vector) == 0 || len(elements[2].Image.Raster) != 0 {
 		t.Fatalf("Macintosh QuickDraw picture did not produce vector PDF")

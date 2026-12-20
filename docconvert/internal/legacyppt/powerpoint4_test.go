@@ -129,6 +129,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 		zone = append(zone, make([]byte, 60)...)
 		binary.LittleEndian.PutUint16(zone[start:], 4)
 		binary.LittleEndian.PutUint16(zone[start+2:], 3)
+		zone[start+4] = 0x80 // Bottom anchored and no automatic wrapping.
 		for i, value := range bounds {
 			binary.LittleEndian.PutUint16(zone[start+10+i*2:], uint16(value*8))
 		}
@@ -177,6 +178,9 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	}
 	if p := got[0].Paragraphs[0]; p.LeftMargin != 14 || p.FirstMargin != 12 {
 		t.Fatalf("Windows text block uses the wrong ruler: %+v", p)
+	}
+	if box := ppt4TextElement(got[0]).TextBox; !box.NoWrap || box.Anchor != 2 {
+		t.Fatalf("Windows text block uses the wrong layout: %+v", box)
 	}
 }
 

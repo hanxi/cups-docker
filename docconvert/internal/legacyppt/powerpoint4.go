@@ -261,6 +261,8 @@ type ppt4TextBlock struct {
 	Text       string
 	Bounds     ppt4TextBox
 	Paragraphs []TextParagraph
+	noWrap     bool
+	anchor     uint32
 }
 
 type ppt4CharacterStyle struct {
@@ -369,9 +371,19 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 			return nil, false, nil
 		}
 		paragraphs := ppt4TextParagraphs(zone[offset+preambleSize:textEnd], text, characterStyles, paragraphStyles, codepage)
+		flags := zone[offset+rulerOffset+2]
+		wrap, anchor := flags&2 != 0, uint32(flags>>6)
+		if mac {
+			wrap, anchor = flags&0x40 != 0, uint32(flags&3)
+		}
+		if anchor > 2 {
+			anchor = 0
+		}
 		blocks = append(blocks, ppt4TextBlock{
 			Text: text, Bounds: ppt4TextBox{left: originX + math.Min(left, right), top: originY + math.Min(top, bottom), width: boxWidth, height: boxHeight},
 			Paragraphs: paragraphs,
+			noWrap:     !wrap,
+			anchor:     anchor,
 		})
 		if len(blocks) > maxBlocks {
 			return nil, false, fmt.Errorf("%w: PowerPoint 4.0 text block budget exceeded", ErrUnsupportedLayout)
@@ -541,7 +553,7 @@ func ppt4TextElement(block ppt4TextBlock) Element {
 		paragraphs = ppt4TextParagraphs(nil, block.Text, nil, nil, charmap.Windows1252)
 	}
 	return Element{
-		Text: block.Text, TextBox: &TextBox{AllowOverflow: true, Paragraphs: paragraphs},
+		Text: block.Text, TextBox: &TextBox{AllowOverflow: true, NoWrap: block.noWrap, Anchor: block.anchor, Paragraphs: paragraphs},
 		Kind: shapeTextBox, Width: block.Bounds.width, Height: block.Bounds.height,
 		Transform: slidegeom.Translate(block.Bounds.left, block.Bounds.top),
 	}

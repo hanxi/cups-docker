@@ -437,6 +437,21 @@ func TestMacPowerPoint4CorpusKeepsLineFrames(t *testing.T) {
 	if len(slides) != 38 {
 		t.Fatalf("got %d slides, want 38", len(slides))
 	}
+	// The arrow is stored at frame 38, but its group is frame 11.
+	// It must paint before the ellipse at frame 12.
+	arrow, ellipse := -1, -1
+	for index, item := range slides[25].Elements {
+		x, y := item.Transform.X, item.Transform.Y
+		if item.Kind == Line && x == 154.875 && y == 136 {
+			arrow = index
+		}
+		if item.Kind == Ellipse && x == 289.375 && y == 223.875 {
+			ellipse = index
+		}
+	}
+	if arrow < 0 || ellipse < 0 || arrow >= ellipse {
+		t.Fatalf("group arrow and following ellipse painted at positions %d and %d", arrow, ellipse)
+	}
 	for offset, expected := range []int{12, 9, 23, 15} {
 		slide := slides[25+offset]
 		count := 0

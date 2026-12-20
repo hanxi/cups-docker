@@ -25,7 +25,16 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 		formatFlag = 0x20
 	}
 	if len(frames)%ppt4FrameSize == 0 && len(frames)/ppt4FrameSize <= 16384 {
+		paint := ppt4GroupPaintOrder(frames, order, version)
+		var starts []int
+		if paint != nil {
+			starts = make([]int, len(paint)+1)
+		}
 		for offset := 0; offset < len(frames); offset += ppt4FrameSize {
+			frameIndex := offset / ppt4FrameSize
+			if starts != nil {
+				starts[frameIndex] = len(elements)
+			}
 			frame := frames[offset : offset+ppt4FrameSize]
 			frameType, fillMode := ppt4FramePaintKind(frame, order, version)
 			var tone *int16
@@ -39,8 +48,7 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 			if frameType == 2 {
 				polygon = polygons.next(order)
 			}
-			frameIndex := uint16(offset / ppt4FrameSize)
-			if masterPlaceholders != nil && (frameIndex == masterPlaceholders[0] || frameIndex == masterPlaceholders[1]) {
+			if masterPlaceholders != nil && (uint16(frameIndex) == masterPlaceholders[0] || uint16(frameIndex) == masterPlaceholders[1]) {
 				continue
 			}
 			if frameType > 2 {
@@ -149,6 +157,14 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 				copy(elements[frameStart:], elements[frameStart+1:])
 				elements[len(elements)-1] = text
 			}
+		}
+		if starts != nil {
+			starts[len(paint)] = len(elements)
+			reordered := make([]Element, 0, len(elements))
+			for _, frame := range paint {
+				reordered = append(reordered, elements[starts[frame]:starts[frame+1]]...)
+			}
+			elements = reordered
 		}
 	}
 	if masterPlaceholders != nil {

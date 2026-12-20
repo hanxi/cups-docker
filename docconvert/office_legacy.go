@@ -531,14 +531,17 @@ func (l *layout) drawShapeSlideFill(box legacyppt.Element, bg *legacyppt.Backgro
 	if bg == nil {
 		bg = &legacyppt.Background{Color: 0xffffff}
 	}
-	corners := []gopdf.Point{{}, {X: box.Width}, {X: box.Width, Y: box.Height}, {Y: box.Height}}
-	for i, p := range corners {
-		x, y := box.Transform.Apply(p.X, p.Y)
-		corners[i] = gopdf.Point{X: x, Y: y}
+	points := legacyPrimitivePoints(box.Kind, 0, 0, box.Width, box.Height)
+	if len(points) < 3 {
+		return legacyppt.ErrUnsupportedLayout
+	}
+	for i, point := range points {
+		x, y := box.Transform.Apply(point.X, point.Y)
+		points[i] = gopdf.Point{X: x, Y: y}
 	}
 	l.pdf.SaveGraphicsState()
 	defer l.pdf.RestoreGraphicsState()
-	l.pdf.ClipPolygon(corners)
+	l.pdf.ClipPolygon(points)
 	if bg.Tile != nil || !bg.Image.Empty() ||
 		bg.Gradient != nil && translucentGradient(bg.Gradient.Stops) ||
 		bg.Rectangular != nil && translucentGradient(bg.Rectangular.Stops) {

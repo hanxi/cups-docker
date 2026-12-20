@@ -22,10 +22,13 @@ func TestLegacySlideTilesAndSlideFill(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		mask       bool
+		kind       uint16
 		top, lower color.NRGBA
+		corner     color.NRGBA
 	}{
-		{"vector mask", true, red, green},
-		{"bitmap texture", false, red, white},
+		{"vector mask", true, legacyppt.Rectangle, red, green, red},
+		{"bitmap texture", false, legacyppt.Rectangle, red, white, red},
+		{"oval mask", true, legacyppt.Ellipse, red, green, blue},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tile := image.NewNRGBA(image.Rect(0, 0, 8, 8))
@@ -82,7 +85,7 @@ func TestLegacySlideTilesAndSlideFill(t *testing.T) {
 				t.Fatal(err)
 			}
 			l.drawLegacySlideGeometry(legacyppt.Rectangle, legacyppt.ShapeStyle{Filled: true, Fill: 0xff0000}, 0, 0, 18, 18)
-			box := legacyppt.Element{Width: 6, Height: 6, Transform: slidegeom.Translate(6, 6)}
+			box := legacyppt.Element{Kind: tc.kind, Width: 6, Height: 6, Transform: slidegeom.Translate(6, 6)}
 			if err := l.drawShapeSlideFill(box, bg); err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +105,7 @@ func TestLegacySlideTilesAndSlideFill(t *testing.T) {
 				want color.NRGBA
 			}{
 				{33, 1, tc.top}, {33, 6, tc.lower}, {33, 9, tc.top},
-				{4, 9, blue}, {9, 9, tc.top}, {9, 13, tc.lower},
+				{4, 9, blue}, {8, 8, tc.corner}, {11, 9, tc.top}, {11, 13, tc.lower},
 			} {
 				if got := color.NRGBAModel.Convert(img.At(pixel.x, pixel.y)); got != pixel.want {
 					t.Errorf("pixel (%d, %d) = %v, want %v", pixel.x, pixel.y, got, pixel.want)

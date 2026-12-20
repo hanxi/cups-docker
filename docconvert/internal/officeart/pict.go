@@ -40,7 +40,13 @@ func pictPDF(data []byte) ([]byte, error) {
 			if p.clipped {
 				p.content.WriteString("Q\n")
 			}
-			return drawingPage(float64(p.frame.Dx()), float64(p.frame.Dy()), &p.content, "", p.images), nil
+			var resources string
+			var extra []string
+			if len(p.text.used) != 0 {
+				resources = p.text.resources(5 + len(p.images))
+				extra = []string{pictRomanUnicodeStream}
+			}
+			return drawingPage(float64(p.frame.Dx()), float64(p.frame.Dy()), &p.content, resources, p.images, extra...), nil
 		}
 		if err := p.execute(op); err != nil {
 			return nil, fmt.Errorf("PICT opcode 0x%04x: %w", op, err)
@@ -76,6 +82,7 @@ type pictDecoder struct {
 	pen              image.Point
 	origin           image.Point
 	lastRect         image.Rectangle
+	text             pictText
 }
 
 func openPICT(data []byte) (*pictDecoder, error) {
@@ -189,6 +196,8 @@ func (p *pictDecoder) execute(op uint16) error {
 			p.fillPattern = pattern
 		}
 		return nil
+	case 0x03, 0x04, 0x05, 0x06, 0x0d, 0x10, 0x28, 0x29, 0x2a, 0x2b, 0x2c:
+		return p.textOpcode(op)
 	case 0x07, 0x0c:
 		b, err := p.take(4)
 		if err != nil {
@@ -237,6 +246,9 @@ func (p *pictDecoder) execute(op uint16) error {
 		p.rectPath(rect)
 		p.finishPath(op & 7)
 		return nil
+	case 0x50, 0x51, 0x52, 0x54, 0x58, 0x59, 0x5a, 0x5c,
+		0x60, 0x61, 0x62, 0x64, 0x68, 0x69, 0x6a, 0x6c:
+		return p.ovalOrArc(op)
 	case 0x81, 0x82, 0x84:
 		rects, err := p.region()
 		if err != nil {
@@ -365,7 +377,9 @@ func (p *pictDecoder) line(op uint16) error {
 
 func (p *pictDecoder) setPaint(verb uint16) error {
 	pattern := p.penPattern
-	if verb <= 1 && p.penMode != 0 && p.penMode != 8 {
+	// With a solid black pattern, patOr makes every covered pixel black.
+	blackOverlay := p.penMode == 9 && pattern == pictSolid && p.foreground == (pictColor{})
+	if verb <= 1 && p.penMode != 0 && p.penMode != 8 && !blackOverlay {
 		return fmt.Errorf("%w: unsupported QuickDraw pen mode", ErrUnsupportedImage)
 	}
 	switch verb {

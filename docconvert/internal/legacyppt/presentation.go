@@ -203,7 +203,7 @@ func (d *deck) element(s shape, scheme []byte, styles slideTextStyles, values sl
 				item.Tile = &TileFill{}
 			}
 			item.Style.Filled = false
-		case s.kind == Rectangle && s.fillType == 9:
+		case solidPrimitive(s.kind) && s.fillType == 9:
 			if s.gradient.opacity != 65536 {
 				return Element{}, fmt.Errorf("%w: background fill opacity", ErrUnsupportedLayout)
 			}

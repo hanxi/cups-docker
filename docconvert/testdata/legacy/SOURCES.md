@@ -14,6 +14,17 @@ The Apache POI project distributes its work under Apache License 2.0. The accomp
 
 Apache POI 项目按 Apache License 2.0 发布。随附的 `LICENSE-APACHE-POI.txt` 和 `NOTICE-APACHE-POI.txt` 保留其许可与声明。样例文档未作修改，仅用于文档转换回归验证。`PowerPoint4.pp40.ppt` 是 Apache POI 的 `pp40only.ppt` 样例，用于覆盖 PowerPoint 4.0 `PP40` 流。
 
+Four additional files are unchanged samples from the [OPF Format Corpus at `70d283ca8c79cf1c991328c0a0b2fcdb09efb19a`](https://github.com/ross-spencer/opf-format-corpus/tree/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples). The [upstream readme](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/README.md) documents the [CC0 1.0 terms](https://creativecommons.org/publicdomain/zero/1.0/) and Chris Rusbridge’s dedication for the PowerPoint samples.
+
+另外四份原始样例取自上面链接固定的 OPF Format Corpus 提交，文件内容未作修改。上游说明记录了 CC0 1.0 条款和 Chris Rusbridge 对 PowerPoint 样例的 CC0 声明。
+
+| Local file / 本地文件 | Path under `format-corpus/office-examples/` / 上游相对路径 |
+| --- | --- |
+| `newsslid.doc` | `Old-Word-file/NEWSSLID.DOC` |
+| `reviews.xls` | `Old-Access/Reviews.xls` |
+| `ecdl-paris.ppt` | `powerpoint4-mac/ecdl paris.ppt` |
+| `unc-oxford.ppt` | `powerpoint4-mac/unc- oxford.ppt` |
+
 The mixed-font PowerPoint fixture checks that the supplementary-plane character `𠮟` stays searchable in the PDF. Run `make test-docconvert-parity` from the repository root to compare Go and browser output.
 
 混合字体 PPT 样例验证增补平面汉字 `𠮟` 在 PDF 中仍可搜索。从仓库根目录运行 `make test-docconvert-parity` 可对照 Go 与浏览器输出。

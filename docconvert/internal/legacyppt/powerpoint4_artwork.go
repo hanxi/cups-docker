@@ -12,7 +12,7 @@ const ppt4FrameSize = 32
 
 // ppt4FrameAndTextElements joins the positioned text blocks back to their
 // frames and emits supported basic frames in their recorded drawing order.
-func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, version uint32, picture func(uint16) officeart.Picture) []Element {
+func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, version uint32, picture func(uint16) officeart.Picture, masterPlaceholders *[2]uint16) []Element {
 	used := make([]bool, len(blocks))
 	var elements []Element
 	mac := order == binary.BigEndian
@@ -33,6 +33,10 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 				value := int16(order.Uint16(formats[10:]))
 				tone = &value
 				formats = formats[formatSize:]
+			}
+			frameIndex := uint16(offset / ppt4FrameSize)
+			if masterPlaceholders != nil && (frameIndex == masterPlaceholders[0] || frameIndex == masterPlaceholders[1]) {
+				continue
 			}
 			if frameType != 1 {
 				continue
@@ -83,7 +87,8 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 			frameStart := len(elements)
 			if hasText {
 				for index, block := range blocks {
-					if used[index] || block.Text == "" || !ppt4FrameMatchesText(block.Bounds, originX+left, originY+top, width, height) {
+					if used[index] || block.Text == "" ||
+						!ppt4FrameMatchesText(block.Bounds, originX+left, originY+top, width, height, masterPlaceholders != nil) {
 						continue
 					}
 					elements = append(elements, ppt4TextElement(block))
@@ -123,6 +128,10 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 				elements[len(elements)-1] = text
 			}
 		}
+	}
+	if masterPlaceholders != nil {
+		// Unowned master text can include title and body prompts.
+		return elements
 	}
 	for index, block := range blocks {
 		if !used[index] && block.Text != "" {
@@ -187,8 +196,13 @@ func ppt4FrameGradient(pattern byte, color uint32, tone *int16) (*LinearGradient
 	}
 }
 
-func ppt4FrameMatchesText(box ppt4TextBox, left, top, width, height float64) bool {
+func ppt4FrameMatchesText(box ppt4TextBox, left, top, width, height float64, allowInset bool) bool {
 	const tolerance = 0.125
+	if allowInset && box.width <= width+tolerance && box.height <= height+tolerance {
+		// Master text rectangles store the usable area inside the frame.
+		return math.Abs(box.left+box.width/2-left-width/2) <= tolerance &&
+			math.Abs(box.top+box.height/2-top-height/2) <= tolerance
+	}
 	return math.Abs(box.left-left) <= tolerance && math.Abs(box.top-top) <= tolerance &&
 		math.Abs(box.width-width) <= tolerance && math.Abs(box.height-height) <= tolerance
 }

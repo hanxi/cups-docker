@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/hanxi/cups-web/docconvert/internal/officebinary"
@@ -350,7 +351,7 @@ func TestWindowsPowerPoint3PaintUsesSchemeAndSequentialFormatRecords(t *testing.
 	formats := make([]byte, 60)
 	le.PutUint16(formats[30:], 0xfffb) // -5, halfway to black.
 	le.PutUint16(formats[50:], 10)     // +10, white.
-	got := ppt4FrameAndTextElements(frames, formats, nil, 0, 0, palette, le, 3, nil)
+	got := ppt4FrameAndTextElements(frames, formats, nil, 0, 0, palette, le, 3, nil, nil)
 	if len(got) != 2 || got[0].Gradient == nil || got[1].Rectangular == nil {
 		t.Fatalf("expected linear and rectangular fills, got %+v", got)
 	}
@@ -366,6 +367,44 @@ func TestWindowsPowerPoint3PaintUsesSchemeAndSequentialFormatRecords(t *testing.
 	}
 }
 
+func TestPowerPoint4MasterUsesInsetFramesAndExpandsPrintableFields(t *testing.T) {
+	be := binary.BigEndian
+	frames := make([]byte, 2*ppt4FrameSize)
+	for i := range 2 {
+		f := frames[i*ppt4FrameSize:]
+		be.PutUint16(f, 1<<13)
+		f[2] = 0x80
+		be.PutUint16(f[4:], uint16(i*240))
+		be.PutUint16(f[8:], uint16(i*240+160))
+		be.PutUint16(f[10:], 800)
+	}
+	const footerText = "Édité ## // ::"
+	blocks := []ppt4TextBlock{
+		{Text: "Master title prompt", Bounds: ppt4TextBox{left: 5, top: 5, width: 90, height: 10}},
+		{
+			Text: footerText, Bounds: ppt4TextBox{left: 5, top: 35, width: 90, height: 10},
+			Paragraphs: []TextParagraph{{
+				Text: footerText, Runs: []TextRun{{End: len("Édité ##"), FontFamily: "Times"}, {End: len(footerText), FontFamily: "Arial"}},
+			}},
+		},
+		{Text: "Unowned prompt", Bounds: ppt4TextBox{left: 5, top: 55, width: 90, height: 10}},
+	}
+	elements := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, nil, be, 4, nil, &[2]uint16{0, 0xffff})
+	if len(elements) != 1 || elements[0].Text != footerText {
+		t.Fatalf("expected the inset footer by itself, got %+v", elements)
+	}
+	got := EarlyMasterFields(elements[0], 123, time.Date(2026, 12, 20, 9, 30, 0, 0, time.UTC))
+	const printed = "Édité 123 2026-12-20 09:30"
+	runs := got.TextBox.Paragraphs[0].Runs
+	if got.Text != printed || !got.TextBox.NoWrap || len(runs) != 2 ||
+		runs[0].End != len("Édité 123") || runs[0].FontFamily != "Times" || runs[1].End != len(printed) {
+		t.Fatalf("unexpected expanded footer: %q, runs %+v", got.Text, runs)
+	}
+	if elements[0].TextBox.Paragraphs[0].Text != footerText {
+		t.Fatal("expansion changed the shared master")
+	}
+}
+
 func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/legacy/PowerPoint4.pp40.ppt")
 	if err != nil {
@@ -377,6 +416,20 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	}
 	if len(slides) != 87 {
 		t.Fatalf("got %d slides from the PP40 slide list, want 87", len(slides))
+	}
+	var withMaster int
+	for _, slide := range slides {
+		if len(slide.MasterElements) != 0 {
+			withMaster++
+		}
+		for _, element := range slide.MasterElements {
+			if element.Text != "" {
+				t.Fatalf("slide %d includes a master prompt %q", slide.Number, element.Text)
+			}
+		}
+	}
+	if withMaster != 86 {
+		t.Fatalf("got %d slides with master artwork, want 86", withMaster)
 	}
 	positionedText := false
 	vectorArtwork := 0
@@ -472,7 +525,7 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
 		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
-	got := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, palette, binary.LittleEndian, 4, nil)
+	got := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, palette, binary.LittleEndian, 4, nil, nil)
 	if len(got) != 3 || got[0].Text != "title" || got[1].TextBox != nil || got[2].Text != "shape label" {
 		t.Fatalf("frame elements = %#v, want the title followed by the shape and its label", got)
 	}

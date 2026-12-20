@@ -169,6 +169,26 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		pictureMain := zone(readU32(document, 74))
 		picture = ppt4MacPictureReader(ctx, zone(readU32(pictureMain, 0)), zone)
 	}
+	originX, originY := -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom)
+	var master []Element
+	var masterPalette []byte
+	if masterID := readU32(document, 42); masterID != 0 && masterID != rootID {
+		masterRecord := zone(masterID)
+		if len(masterRecord) >= 32 {
+			masterContent := zone(readU32(masterRecord, 8))
+			if len(masterContent) >= 38 {
+				masterPalette = ppt4SlideColors(schemeTable, readU16(masterContent, 20), zone, userColors, file.order, version)
+				text := zone(readU32(masterContent, 0))
+				blocks, _, err := ppt4StructuredTextBlocks(ctx, text, originX, originY, masterPalette, fonts, file.order)
+				if err != nil {
+					return nil, false
+				}
+				placeholders := [2]uint16{readU16(masterContent, 14), readU16(masterContent, 16)}
+				master = ppt4FrameAndTextElements(zone(readU32(masterContent, 4)), zone(readU32(masterContent, 30)),
+					blocks, originX, originY, masterPalette, file.order, version, picture, &placeholders)
+			}
+		}
+	}
 	slides := make([]Slide, 0, count)
 	for index := 0; index < count; index++ {
 		if err := ctx.Err(); err != nil {
@@ -189,21 +209,31 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		textZone := zone(textID)
 		frameZone := zone(frameID)
 		colorScheme := ppt4SlideColors(schemeTable, readU16(content, 20), zone, userColors, file.order, version)
+		showMaster, inheritScheme := content[18]&1 != 0, content[18]&2 != 0
+		if mac {
+			showMaster, inheritScheme = content[18]&0x80 != 0, content[18]&0x40 != 0
+		}
+		if inheritScheme && len(masterPalette) != 0 {
+			colorScheme = masterPalette
+		}
 		blocks := []ppt4TextBlock(nil)
 		structured := false
 		var err error
 		if len(textZone) > 0 {
-			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, fonts, file.order)
+			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, originX, originY, colorScheme, fonts, file.order)
 			if err != nil {
 				return nil, false
 			}
 		}
 		page := Slide{Number: index + 1, Width: width, Height: height}
+		if showMaster {
+			page.MasterElements = master
+		}
 		if color, ok := ppt4PaletteColor(colorScheme, 0); ok {
 			page.Background = &Background{Color: color}
 		}
 		formats := zone(readU32(content, 30))
-		page.Elements = ppt4FrameAndTextElements(frameZone, formats, blocks, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, file.order, version, picture)
+		page.Elements = ppt4FrameAndTextElements(frameZone, formats, blocks, originX, originY, colorScheme, file.order, version, picture, nil)
 		if mac && (textID != 0 && len(textZone) < 14 || !structured && len(textZone) > 14) {
 			return nil, false
 		}

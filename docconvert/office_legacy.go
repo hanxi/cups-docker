@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"time"
 
 	"github.com/signintech/gopdf"
 
@@ -485,6 +486,7 @@ func (l *layout) legacySlides(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
 	for _, slide := range slides {
 		l.width, l.height = slide.Width, slide.Height
 		if err := l.page(); err != nil {
@@ -493,6 +495,12 @@ func (l *layout) legacySlides(ctx context.Context, data []byte) error {
 		if bg := slide.Background; bg != nil {
 			if err := l.drawLegacySlideBackground(bg); err != nil {
 				return fmt.Errorf("slide %d background: %w", slide.Number, err)
+			}
+		}
+		for j, inherited := range slide.MasterElements {
+			box := legacyppt.EarlyMasterFields(inherited, slide.Number, now)
+			if err := l.drawLegacySlideElement(box, slide.Background); err != nil {
+				return fmt.Errorf("slide %d master shape %d (type %d): %w", slide.Number, j+1, box.Kind, err)
 			}
 		}
 		for j, box := range slide.Elements {

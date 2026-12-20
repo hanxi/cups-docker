@@ -29,6 +29,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		sheetArtwork bool
 	}{
 		{file: "word2.doc", searchable: "PARTICIPANTS LIST", pages: 4},
+		{file: "newsslid.doc", pages: 14, minTextChars: 1},
 		{file: "Word6.doc", searchable: "quick brown fox"},
 		{file: "Word95.doc", searchable: "Paragraph 2"},
 		{file: "SampleDoc.doc", searchable: "I am a test document"},
@@ -44,6 +45,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "testEXCEL_5.xls", minTextChars: 1},
 		{file: "testEXCEL_95.xls", minTextChars: 1},
 		{file: "SampleSS.xls", searchable: "Test spreadsheet"},
+		{file: "reviews.xls", pages: 6, minTextChars: 1},
 		{file: "SimpleChart.xls", searchable: "1/1/2000"},
 		{file: "44010-TwoCharts.xls", pages: 3, minTextChars: 1},
 		{file: "SimpleScatterChart.xls", minTextChars: 1},
@@ -56,6 +58,8 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "bullets.ppt", searchable: "text placeholder"},
 		{file: "pictures.ppt"},
 		{file: "PowerPoint4.pp40.ppt", searchable: "COMMUNITY ORGANISATIONS", pages: 87},
+		{file: "ecdl-paris.ppt", pages: 16, minTextChars: 1},
+		{file: "unc-oxford.ppt", pages: 38, searchable: "Chris Rusbridge: Electronic Libraries Program (eLib)"},
 		{file: "WithMaster.ppt", pages: 2, minTextChars: 1},
 		{file: "backgrounds.ppt", pages: 4},
 		{file: "table_test.ppt", pages: 1},

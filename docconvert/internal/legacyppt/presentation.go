@@ -55,10 +55,11 @@ type ShapeStyle struct {
 }
 
 type Slide struct {
-	Number        int
-	Width, Height float64
-	Background    *Background
-	Elements      []Element
+	Number         int
+	Width, Height  float64
+	Background     *Background
+	MasterElements []Element // Inherited artwork, drawn before Elements.
+	Elements       []Element
 }
 
 // Read returns printable slide geometry, text boxes, and embedded pictures.

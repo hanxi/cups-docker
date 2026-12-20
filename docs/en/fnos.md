@@ -60,3 +60,5 @@ The Web FPK uses pure Go document processing and contains no LibreOffice, Java, 
 `smoke.py` checks the runtime archive and lifecycle scripts and runs the packaged configuration validation hook with default ports, invalid ports, and Web Unix socket settings. An installation and upgrade rehearsal in temporary Linux directories used simulated runtimes and reused each package's persistent directory. Test data at the Web database and CUPS queue configuration paths was retained.
 
 Test on both fnOS architectures running version 1.2.1200 or later. Cover offline installation, separate start, stop and upgrade, printing from Web, USB printers, LAN IPP, AirPrint and A4 paper.
+
+The current build uses `fnpack build --nosign`. The packaging tool marks its output as a local debugging package. SHA-256 verifies file integrity. Confirm installation and signature requirements on the target fnOS version before release.

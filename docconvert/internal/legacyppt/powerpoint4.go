@@ -231,9 +231,10 @@ type ppt4TextBlock struct {
 }
 
 type ppt4CharacterStyle struct {
-	count uint32
-	size  float64
-	color TextColor
+	count  uint32
+	size   float64
+	color  TextColor
+	shadow bool
 }
 
 type ppt4ParagraphStyle struct {
@@ -357,6 +358,7 @@ func ppt4CharacterStyleFromRecord(record, colorScheme []byte, order binary.ByteO
 	fontSize := order.Uint16(record[6:8])
 	style := ppt4CharacterStyle{
 		count: order.Uint32(record), size: float64(fontSize),
+		shadow: order.Uint16(record[8:10])&0x10 != 0,
 	}
 	rgb, ok := ppt4PaletteColor(colorScheme, order.Uint16(record[10:12]))
 	style.color = TextColor{RGB: rgb, Set: ok}
@@ -409,7 +411,9 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 						end := min(runEnd, charEnd) - charStart
 						end = min(end, uint64(len(paragraphRaw)))
 						if end > start && offsets[end] > offsets[start] {
-							paragraph.Runs = append(paragraph.Runs, TextRun{End: offsets[end], Size: character.size, Color: character.color})
+							paragraph.Runs = append(paragraph.Runs, TextRun{
+								End: offsets[end], Size: character.size, Color: character.color, Shadow: character.shadow,
+							})
 						}
 					}
 					if runEnd > charEnd {
@@ -419,7 +423,8 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 					runStart = runEnd
 				}
 				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) &&
-					!paragraph.Runs[0].Color.Set && (paragraph.Runs[0].Size == 0 || paragraph.Runs[0].Size == paragraph.FontSize) {
+					!paragraph.Runs[0].Color.Set && !paragraph.Runs[0].Shadow &&
+					(paragraph.Runs[0].Size == 0 || paragraph.Runs[0].Size == paragraph.FontSize) {
 					paragraph.Runs = nil
 				}
 				paragraphs = append(paragraphs, paragraph)
@@ -439,11 +444,17 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 	}
 	paragraphs := make([]TextParagraph, 0, strings.Count(text, "\n")+1)
 	fontSize := float64(18)
-	if len(characters) == 1 && characters[0].count == uint32(len(raw)) && characters[0].size > 0 {
-		fontSize = characters[0].size
+	var character ppt4CharacterStyle
+	if len(characters) == 1 {
+		character = characters[0]
+		if character.size > 0 {
+			fontSize = character.size
+		}
 	}
 	for _, paragraph := range strings.Split(text, "\n") {
-		paragraphs = append(paragraphs, TextParagraph{Text: paragraph, FontSize: fontSize})
+		paragraphs = append(paragraphs, TextParagraph{
+			Text: paragraph, FontSize: fontSize, Color: character.color, Shadow: character.shadow,
+		})
 	}
 	return paragraphs
 }

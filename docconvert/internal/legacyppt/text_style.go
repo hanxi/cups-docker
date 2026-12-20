@@ -27,6 +27,7 @@ type TextParagraph struct {
 	FontSize                   float64
 	FontFamily                 string
 	FontStyle                  uint16
+	Shadow                     bool
 	Color                      TextColor
 	Runs                       []TextRun
 	Alignment                  uint16
@@ -67,6 +68,7 @@ type TextRun struct {
 	FontFamily string
 	FontStyle  uint16
 	Color      TextColor
+	Shadow     bool
 }
 
 type TextColor struct {

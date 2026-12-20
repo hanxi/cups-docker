@@ -17,6 +17,7 @@ type legacySlideTextLine struct {
 	x, y, size, height float64
 	useBaseline        bool
 	color              legacyppt.TextColor
+	shadow             bool
 }
 
 func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legacyppt.Background) error {
@@ -76,9 +77,15 @@ func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legac
 	for _, line := range lines {
 		// A hanging indent may put the marker outside the shape's form.
 		extent = max(extent, -2*line.x)
+		if line.shadow {
+			extent = max(extent, 4*scale)
+		}
 	}
 	return l.drawSlideShape(box.Transform, box.Width, formHeight, extent, func(layer *layout, x, y float64) error {
 		if err := layer.legacySlideArtwork(box, x, y, scale); err != nil {
+			return err
+		}
+		if err := layer.drawLegacySlideTextShadows(lines, x, y+shift, 2*scale); err != nil {
 			return err
 		}
 		return layer.drawLegacyTextLines(lines, box.TextColor, x, y+shift)
@@ -241,14 +248,14 @@ func (l *layout) measureLegacySlideTextAtScale(box legacyppt.Element, scale, fon
 				lineHeight = max(lineHeight, marker.height)
 			}
 			baseline := y + lineHeight*.8
-			mixedSize := false
+			useBaseline := false
 			for _, part := range parts {
-				mixedSize = mixedSize || part.size != maxSize
+				useBaseline = useBaseline || part.size != maxSize || part.shadow
 			}
 			if hasMarker {
 				marker.x += extra
 				marker.y, marker.height = y, lineHeight
-				if mixedSize {
+				if useBaseline {
 					marker.y, marker.useBaseline = baseline, true
 				}
 				plan = append(plan, marker)
@@ -260,7 +267,7 @@ func (l *layout) measureLegacySlideTextAtScale(box legacyppt.Element, scale, fon
 				}
 				offset += len(part.text)
 				part.x, part.y, part.height = x+extra+part.x+float64(gap)*gapWidth, y, lineHeight
-				if mixedSize {
+				if useBaseline {
 					part.y, part.useBaseline = baseline, true
 				}
 				plan = append(plan, part)
@@ -317,11 +324,11 @@ func legacySlideFontSize(size, scale float64) float64 {
 func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64) (string, []legacyppt.TextRun) {
 	if len(p.Runs) == 0 {
 		text := l.printableOfficeTextWithFallbackTabs(p.Text, true, true)
-		if legacySlideFontFace(p.FontFamily, p.FontStyle) == legacydoc.DefaultFont || text == "" {
+		if text == "" || !p.Shadow && legacySlideFontFace(p.FontFamily, p.FontStyle) == legacydoc.DefaultFont {
 			return text, nil
 		}
 		return text, []legacyppt.TextRun{{End: len(text), Size: legacySlideFontSize(p.FontSize, scale),
-			FontFamily: p.FontFamily, FontStyle: p.FontStyle, Color: p.Color}}
+			FontFamily: p.FontFamily, FontStyle: p.FontStyle, Color: p.Color, Shadow: p.Shadow}}
 	}
 	var body strings.Builder
 	var runs []legacyppt.TextRun
@@ -336,7 +343,7 @@ func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64)
 		run.Size = legacySlideFontSize(run.Size, scale)
 		run.End = body.Len()
 		if n := len(runs); n > 0 && runs[n-1].Size == run.Size && runs[n-1].Color == run.Color &&
-			runs[n-1].FontFamily == run.FontFamily && runs[n-1].FontStyle == run.FontStyle {
+			runs[n-1].FontFamily == run.FontFamily && runs[n-1].FontStyle == run.FontStyle && runs[n-1].Shadow == run.Shadow {
 			runs[n-1].End = run.End
 		} else {
 			runs = append(runs, run)
@@ -447,6 +454,7 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 				return nil, 0, 0, err
 			}
 			segment.x, segment.size, segment.color = width, size, run.Color
+			segment.shadow = run.Shadow
 			parts = append(parts, segment)
 			width += advance
 		}

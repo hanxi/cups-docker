@@ -112,6 +112,7 @@ type slidePathStyle struct {
 	join, cap    int
 	dashes       []float64
 	transparency float64
+	nonZeroFill  bool
 }
 
 func legacyPathColor(value uint32) *[3]uint8 {
@@ -174,6 +175,8 @@ func (l *layout) drawSlidePaths(paths []slidegeom.Path, style slidePathStyle, x,
 		switch {
 		case fill && stroke:
 			contents.WriteString("B*\n")
+		case fill && style.nonZeroFill:
+			contents.WriteString("f\n")
 		case fill:
 			contents.WriteString("f*\n")
 		case stroke:

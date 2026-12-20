@@ -8,11 +8,71 @@ import (
 	"testing"
 
 	"github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
 	"github.com/hanxi/cups-web/docconvert/internal/officeart"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestLegacySlideTextShadowIsVectorAndDoesNotDuplicateSearchText(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const title = "Answer 9"
+	box := legacyppt.Element{
+		Text: title, TextColor: 0x000099, Width: 300, Height: 80,
+		Transform: slidegeom.Translate(36, 36),
+		TextBox: &legacyppt.TextBox{Paragraphs: []legacyppt.TextParagraph{{
+			Text: title, FontSize: 38,
+			Runs: []legacyppt.TextRun{{End: len(title), Size: 38, Shadow: true}},
+		}}},
+	}
+	if err := l.drawLegacySlideElement(box, nil); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageText, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(strings.Fields(pageText.Text), " ") != title {
+		t.Fatalf("expected one searchable title, got %q", pageText.Text)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shadows int
+	for _, item := range list.Items {
+		if path, ok := item.(*displaylist.Path); ok && path.Fill != nil && len(path.Segments) > 3 {
+			shadows++
+		}
+	}
+	if shadows == 0 {
+		t.Fatal("expected filled vector glyph outlines in the shadow")
+	}
+	if images, err := page.Images(ctx); err != nil || len(images) != 0 {
+		t.Fatalf("expected vector-only shadow, got %d images and error %v", len(images), err)
+	}
+}
 
 func TestLegacyDiamondGradientClipsToShape(t *testing.T) {
 	ctx := t.Context()

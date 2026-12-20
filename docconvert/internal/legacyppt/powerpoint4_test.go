@@ -356,6 +356,9 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 		for _, paragraph := range element.TextBox.Paragraphs {
 			if expected, ok := want[paragraph.Text]; ok && len(paragraph.Runs) > 0 &&
 				paragraph.Runs[0].Color == (TextColor{RGB: expected, Set: true}) {
+				if paragraph.Runs[0].Shadow != (paragraph.Text == "Answer 9") {
+					t.Errorf("unexpected shadow flag on %q", paragraph.Text)
+				}
 				delete(want, paragraph.Text)
 			}
 		}

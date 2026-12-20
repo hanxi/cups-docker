@@ -43,6 +43,10 @@ var supportedScanModes = map[string]bool{
 	"Lineart": true,
 }
 
+// 逐页扫描的页数上限,防止无限调用子进程。pages 是通用可选参数,
+// 不按 --source / 机型判定;ADF 等能一次调用收多页的后端走能力探测直出。
+const maxScanPages = 50
+
 // ------------------------------------------------------------------
 // GET /api/scan/devices  —— 列出可用扫描设备
 // ------------------------------------------------------------------
@@ -159,6 +163,7 @@ type scanJobRequest struct {
 	Source     string `json:"source"`
 	Format     string `json:"format"`
 	Filename   string `json:"filename"` // 可选,用户自定义文件名(不含扩展)
+	Pages      int    `json:"pages"`    // 可选,逐页换纸合成多页 PDF 的页数(0/缺省=1)
 }
 
 func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +196,11 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if !supportedScanFormats[format] {
 		writeJSONError(w, http.StatusBadRequest, "format 只支持 png / jpeg / pdf")
+		return
+	}
+	pages, err := normalizeScanPages(req.Pages, format)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	dpi, err := parseResolution(req.Resolution)
@@ -236,6 +246,7 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		Resolution: dpi,
 		Source:     source,
 		Format:     format,
+		Pages:      pages,
 		Filename:   filename,
 		StoredPath: filename, // 相对 scanDir
 		Status:     scanStatusRunning,
@@ -258,9 +269,10 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 	outputPath := filepath.Join(scanDir, filename)
 
 	runFn := func(runCtx context.Context, job *scanJob) (int64, error) {
-		return runScanPipeline(runCtx, job.logBuf, device, mode, dpi, source, format, outputPath)
+		return runScanPipelineWithPages(runCtx, job.logBuf, device, mode, dpi, source, format, outputPath, pages,
+			func(done, total int) { updateScanJobProgress(job, done, total) })
 	}
-	job := registerScanJob(recordID, sess.UserID, device, mode, dpi, source, format, outputPath, filename, runFn)
+	job := registerScanJob(recordID, sess.UserID, device, mode, dpi, source, format, pages, outputPath, filename, runFn)
 
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{
 		"jobId":    job.id,
@@ -269,14 +281,41 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// runScanPipeline 是真正的扫描 pipeline。
-//
-//   - png / jpeg: 直接让 scanimage 一次出图。
-//   - pdf:       后端在 -A 里自报支持 --format=pdf 时一次调用直出(可含多页),
-//     否则回退「临时 PNG → img2pdf 无损嵌入合成」,最后删 PNG。
+// scanProgressFunc 上报已完成页数;total 由实际走的路径决定(直出算一次)。
+type scanProgressFunc func(done, total int)
+
+// normalizeScanPages 校验可选的逐页页数,0/缺省归一化为 1。
+func normalizeScanPages(pages int, format string) (int, error) {
+	if pages < 0 || pages > maxScanPages {
+		return 0, fmt.Errorf("pages 只支持 1..%d", maxScanPages)
+	}
+	if pages == 0 {
+		pages = 1
+	}
+	if pages > 1 && format != "pdf" {
+		return 0, fmt.Errorf("多页扫描只支持 PDF 输出")
+	}
+	return pages, nil
+}
+
+// runScanPipeline 是不带逐页参数的入口,行为等价于 pages=1。
 //
 // 所有子进程都走 exec.CommandContext(变参),没有 shell,无注入面。
 func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string) (int64, error) {
+	return runScanPipelineWithPages(ctx, logBuf, device, mode, dpi, source, format, outputPath, 1, nil)
+}
+
+// runScanPipelineWithPages 是真正的扫描 pipeline。
+//
+//   - png / jpeg: 直接让 scanimage 一次出图。
+//   - pdf:       后端在 -A 里自报支持 --format=pdf 时一次调用直出(可含多页),
+//     这条路径不走循环以免断流;否则按 pages 发起多次独立 scanimage 调用出临时 PNG,
+//     再由 img2pdf 一次合成(参数顺序即页序),最后删临时 PNG。
+func runScanPipelineWithPages(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string,
+	pages int, progress scanProgressFunc) (int64, error) {
+	if pages < 1 {
+		pages = 1
+	}
 	switch format {
 	case "png", "jpeg":
 		if err := runScanimage(ctx, logBuf, device, mode, dpi, source, format, outputPath); err != nil {
@@ -293,19 +332,38 @@ func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode strin
 			if err := runScanimage(ctx, logBuf, device, mode, dpi, source, "pdf", outputPath); err != nil {
 				return 0, err
 			}
+			if progress != nil {
+				progress(1, 1)
+			}
 			break
 		}
-		tmpPNG := outputPath + ".tmp.png"
-		if err := runScanimage(ctx, logBuf, device, mode, dpi, source, "png", tmpPNG); err != nil {
-			_ = os.Remove(tmpPNG)
-			return 0, err
+		// 逐页换纸本来就是多次独立调用,与 ADF 一次连接收 N 页不是一回事。
+		// 临时文件统一 defer 清理,覆盖取消/超时/中途失败。
+		tmpPNGs := make([]string, 0, pages)
+		for i := 1; i <= pages; i++ {
+			tmpPNGs = append(tmpPNGs, fmt.Sprintf("%s.tmp-%d.png", outputPath, i))
 		}
-		if err := runImg2pdfPNG2PDF(ctx, logBuf, tmpPNG, outputPath); err != nil {
-			_ = os.Remove(tmpPNG)
+		defer func() {
+			for _, p := range tmpPNGs {
+				_ = os.Remove(p)
+			}
+		}()
+		for i, tmpPNG := range tmpPNGs {
+			if pages > 1 {
+				fmt.Fprintf(logBuf, "note: 逐页扫描第 %d/%d 页,换好纸后继续\n", i+1, pages)
+			}
+			if err := runScanimage(ctx, logBuf, device, mode, dpi, source, "png", tmpPNG); err != nil {
+				_ = os.Remove(outputPath)
+				return 0, err
+			}
+			if progress != nil {
+				progress(i+1, pages)
+			}
+		}
+		if err := runImg2pdfPNGs2PDF(ctx, logBuf, tmpPNGs, outputPath); err != nil {
 			_ = os.Remove(outputPath)
 			return 0, err
 		}
-		_ = os.Remove(tmpPNG)
 	default:
 		return 0, fmt.Errorf("不支持的 format: %s", format)
 	}
@@ -452,7 +510,7 @@ func limitScanDimensionMM(opt ScanOption, limit float64) (string, bool) {
 	return strconv.FormatFloat(limit, 'f', -1, 64), true
 }
 
-// runImg2pdfPNG2PDF 用 img2pdf 把 PNG 无损嵌入 PDF 容器。
+// runImg2pdfPNG2PDF 用 img2pdf 把单张 PNG 无损嵌入 PDF 容器。
 //
 // 此前走 gs -sDEVICE=pdfwrite,但 Ghostscript 输入只支持 PostScript / PDF,
 // 读不了任何位图:PNG 二进制被按 PostScript 语法解析,必然报
@@ -460,7 +518,14 @@ func limitScanDimensionMM(opt ScanOption, limit float64) (string, bool) {
 // 是专为「图片 → PDF」设计的工具,不重新编码、无损嵌入。
 // MVP 阶段不做 OCR,产物为无文字层的光栅 PDF,与原设计意图一致。
 func runImg2pdfPNG2PDF(ctx context.Context, logBuf *scanBuffer, pngPath, pdfPath string) error {
-	args := []string{pngPath, "-o", pdfPath}
+	return runImg2pdfPNGs2PDF(ctx, logBuf, []string{pngPath}, pdfPath)
+}
+
+// runImg2pdfPNGs2PDF 按传入顺序把多张 PNG 合成一个多页 PDF。img2pdf 的
+// 输入参数顺序就是页序,不按文件名排序。
+func runImg2pdfPNGs2PDF(ctx context.Context, logBuf *scanBuffer, pngPaths []string, pdfPath string) error {
+	args := append([]string{}, pngPaths...)
+	args = append(args, "-o", pdfPath)
 	cmd := exec.CommandContext(ctx, "img2pdf", args...)
 	cmd.Stdout = logBuf
 	cmd.Stderr = logBuf
@@ -534,6 +599,7 @@ type scanRecordResponse struct {
 	Format     string `json:"format"`
 	Filename   string `json:"filename"`
 	SizeBytes  int64  `json:"sizeBytes"`
+	Pages      int    `json:"pages,omitempty"`
 	Status     string `json:"status"`
 	ErrMsg     string `json:"errMsg,omitempty"`
 	CreatedAt  string `json:"createdAt"`
@@ -556,6 +622,7 @@ func mapScanRecord(rec store.ScanRecord) scanRecordResponse {
 		Format:     rec.Format,
 		Filename:   rec.Filename,
 		SizeBytes:  rec.SizeBytes,
+		Pages:      rec.Pages,
 		Status:     rec.Status,
 		ErrMsg:     rec.ErrMsg,
 		CreatedAt:  rec.CreatedAt,

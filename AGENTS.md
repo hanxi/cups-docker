@@ -153,7 +153,7 @@ cups-web/
 | POST | `/api/print-records/{id}/reprint` | 重打参数预填 |
 | GET | `/api/scan/devices` | 列出扫描仪(`scanimage -L`) |
 | GET | `/api/scan/options?device=<name>` | 列出设备参数(`scanimage -A`,MVP 关心 mode/resolution/source/format) |
-| POST | `/api/scan/jobs` | 提交扫描任务(异步)→ `202 {jobId, recordId, filename}` |
+| POST | `/api/scan/jobs` | 提交扫描任务(异步)→ `202 {jobId, recordId, filename}`;可选 `pages`(逐页换纸合成多页 PDF) |
 | GET | `/api/scan/jobs/{id}` | 轮询扫描任务状态 + 增量日志 |
 | DELETE | `/api/scan/jobs/{id}` | 取消运行中的扫描任务 |
 | GET | `/api/scan/records` | 扫描记录(admin 可用 `?username=` 过滤) |
@@ -174,8 +174,9 @@ cups-web/
 
 - **改走 `scanimage` 子进程,不用 hplip 的 `hp-scan`**:hp-scan 依赖容器内 HPLIP daemon,即使补启 `dbus-daemon --system --fork` 仍报 `SANE: Error during device I/O (code=9)`。Debian 标准 SANE 栈(`sane-utils` + `libsane-hpaio`)在同宿主同硬件已验证可用。
 - 与驱动任务不同,扫描**允许并发**——scanimage 无 apt/dpkg 全局锁,同一台扫描仪的独占由 SANE 后端负责。
-- 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程。
+- 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程;逐页任务每多一页加 1 分钟预算,封顶 30 分钟。
 - PDF 走**能力探测分流**:`runScanPipeline` 先跑 `scanimage -A` 看后端是否自报 `--format` 含 `pdf`(枚举行如 `--format png|jpeg|pdf [png]`),支持就一次 `--format=pdf` 直出(可含多页),否则回退「临时 PNG → img2pdf 无损嵌入」并清理 PNG(issue #114 从 gs 改过来,gs 读不了位图)。不按设备名/来源做特例,后端不报 format 就沿用既有路径;能力探测失败也回退。
+- **可选 `pages`(逐页换纸)**:`1..50`,`0`/缺省按 1 处理,多页只允许 PDF 输出。回退分支循环 N 次独立 `scanimage` 出临时 PNG,再用 `img2pdf` 一次合成,输入参数顺序就是页序(不按文件名排序),日志逐页提示换纸,临时 PNG 统一 defer 清理(取消/超时/中途失败都覆盖)。能力探测直出分支**不走循环**,那是一条连接收多页的路径,拆开会断流。任务视图报 `pagesDone`/`pagesTotal`,`scan_records.pages` 存请求页数。`pages` 是通用可选参数,**不按 `--source`/机型判定**。
 - 内存态任务表保留 1 小时,过期只删内存条目,不动 `scan_records` 表与磁盘文件——那属于用户可见资产。
 - 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`;AIO 镜像里 `docker-compose.yml` 设为 `/scans` 并挂 `./.scans` 持久卷)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
 - 命令行注入面:device 名先经 `scanimage -L` 白名单校验,resolution 走 `strconv.Atoi` 环回,mode/format 白名单(Color/Gray/Lineart × png/jpeg/pdf),全部走变参 `exec.CommandContext` 无 shell。
@@ -346,6 +347,7 @@ SQLite，`WAL` + `foreign_keys`；迁移在 `store.go::migrate()` 中用幂等 S
 | `format` | TEXT | png / jpeg / pdf |
 | `filename` / `stored_path` | TEXT | 相对 `SCAN_DIR` |
 | `size_bytes` | INTEGER | 产物大小,失败为 0 |
+| `pages` | INTEGER | 请求的页数,缺省 1;逐页扫描的历史展示用 |
 | `status` | TEXT | `running` / `succeeded` / `failed` / `cancelled` |
 | `err_msg` | TEXT | 失败原因 |
 | `created_at` / `finished_at` | TEXT | RFC3339 UTC |

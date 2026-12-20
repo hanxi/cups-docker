@@ -14,6 +14,8 @@ var notoSansSCFont []byte
 
 const pdfTextFontFamily = "NotoSansSC"
 
+func printFontBytes() []byte { return notoSansSCFont }
+
 func setPdfTextFont(pdf *gofpdf.Fpdf, size float64) error {
 	if len(notoSansSCFont) == 0 {
 		return errors.New("embedded font is missing")

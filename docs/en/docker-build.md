@@ -20,6 +20,8 @@ The Lite executable omits the print-upload conversion paths for Office, OFD, ima
 
 Web and Web Lite prepare plain-text files and Quick Text Print locally in the browser. Preview and printing use the same searchable PDF. The full edition asks before uploading text after local conversion fails. Server APIs and scheduled jobs use the same Go layout function.
 
+Web Lite prepares single-photo and multi-photo PDFs in the browser. It supports 1, 2, 4, 6, or 9 photos per sheet, plus rotation, inversion, compression, fill cropping, borderless layout, and EXIF capture dates. Preview, printing, and the print record use the same prepared PDF. The full edition keeps the source photos in print history so users can change the layout when reprinting. Both editions use the same Go photo layout library.
+
 ### Web-Only Image
 
 `make docker-build-web` builds `web-runtime`. BuildKit runs only the stages the selected target needs, so Web skips `cups-builder` and does not run a CUPS service.

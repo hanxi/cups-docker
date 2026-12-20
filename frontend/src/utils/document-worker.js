@@ -30,6 +30,21 @@ export async function convertTextLocally(file, width, height, signal) {
   return new Blob([result.data], { type: 'application/pdf' })
 }
 
+export async function convertPhotosLocally(files, options, rotations, signal) {
+  signal.throwIfAborted()
+  if (files.length < 1 || files.length > 100 || files.reduce((total, file) => total + file.size, 0) > 64 * 1024 * 1024) {
+    throw new Error('Photos exceed the browser processing size limit')
+  }
+  const photos = []
+  for (const [index, file] of files.entries()) {
+    const bytes = await file.arrayBuffer()
+    signal.throwIfAborted()
+    photos.push({ bytes, rotation: rotations?.[index] || 0 })
+  }
+  const result = await runDocumentWorker({ task: 'photos', files: photos, options }, photos.map(photo => photo.bytes), signal)
+  return new Blob([result.data], { type: 'application/pdf' })
+}
+
 export async function renderPDFPageLocally(file, page, signal) {
   const result = await processDocument(file, { task: 'renderPDF', page }, signal)
   return { image: new Blob([result.data], { type: 'image/png' }), count: result.pages }

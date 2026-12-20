@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import { computed, nextTick, ref } from 'vue'
 import { isOfficeFile, isOFDFile } from '../../utils/file.js'
+import { isPhotoFile } from '../../utils/photo-upload.js'
 
 function setupComponent(name, props, globals = {}, emit = () => {}) {
   const { descriptor } = parse(readFileSync(new URL(name, import.meta.url), 'utf8'))
@@ -20,7 +21,7 @@ function setupComponent(name, props, globals = {}, emit = () => {}) {
 
 test('Office and OFD files labeled as images still use document batch printing', () => {
   const events = []
-  const state = setupComponent('./FileUpload.vue', {}, { isOfficeFile, isOFDFile },
+  const state = setupComponent('./FileUpload.vue', {}, { isOfficeFile, isOFDFile, isPhotoFile },
     (...args) => events.push(args))
   const photo = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })
   for (const name of ['report.doc', 'budget.xls', 'slides.ppt', 'invoice.ofd']) {

@@ -26,6 +26,7 @@ import (
 	"cups-web/internal/store"
 	goipp "github.com/OpenPrinting/goipp"
 	"github.com/gorilla/mux"
+	"github.com/hanxi/cups-web/docconvert/photopdf"
 	rscpdf "rsc.io/pdf"
 )
 
@@ -91,12 +92,12 @@ func TestPhotoDateEXIF(t *testing.T) {
 				want = "2024-02-29"
 			}
 			for _, data := range [][]byte{testPhotoJPEG(nil, tiff), testPhotoPNG(pngBytes.Bytes(), tiff)} {
-				if got := readPhotoDate(bytes.NewReader(data)); got != want {
+				if got := photopdf.ReadDate(bytes.NewReader(data)); got != want {
 					t.Fatalf("%s %s got=%q want=%q", order, date, got, want)
 				}
 				// Every truncated container must be safe to parse.
 				for n := 0; n < len(data); n++ {
-					readPhotoDate(bytes.NewReader(data[:n]))
+					photopdf.ReadDate(bytes.NewReader(data[:n]))
 				}
 			}
 		}
@@ -111,7 +112,7 @@ func TestPhotoDateEXIF(t *testing.T) {
 	} {
 		b := testPhotoTIFF(binary.LittleEndian, "2026:10:03 00:00:00")
 		mutate(b)
-		if got := photoDateFromTIFF(b); got != "" {
+		if got := photopdf.ReadDate(bytes.NewReader(testPhotoJPEG(nil, b))); got != "" {
 			t.Fatalf("malformed EXIF gave %s", got)
 		}
 	}

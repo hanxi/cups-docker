@@ -87,6 +87,10 @@ self.onmessage = async ({ data }) => {
         : self.cupsWebPreparePDF(input, data.mode)
     } else if (data.task === 'scalePDF') {
       result = self.cupsWebScalePDF(input, data.percent)
+    } else if (data.task === 'photos') {
+      const font = data.options.photoDate ? await loadOfficeFont() : new Uint8Array()
+      const files = data.files.map(({ bytes, rotation }) => ({ bytes: new Uint8Array(bytes), rotation }))
+      result = self.cupsWebConvertPhotos(files, data.options, font)
     } else if (data.task === 'text') {
       result = self.cupsWebConvertText(input, await loadOfficeFont(), data.width, data.height)
     } else if (data.task === 'renderPDF') {

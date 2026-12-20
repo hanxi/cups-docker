@@ -10,7 +10,7 @@
         @drop.prevent="onDrop"
         @click="fileInput.click()"
       >
-        <input ref="fileInput" type="file" class="hidden" :multiple="!webLite" :accept="liteFileAccept" @change="onFileChange" />
+        <input ref="fileInput" type="file" class="hidden" multiple :accept="liteFileAccept" @change="onFileChange" />
         <div v-if="!selectedFile && !displayName">
           <!-- 移动端：单行紧凑 -->
           <div class="flex sm:hidden items-center justify-center gap-2 text-sm text-muted py-1">
@@ -106,6 +106,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import { isPhotoFile } from '../../utils/photo-upload'
 import { ref, computed } from 'vue'
 import { formatFileSize } from '../../utils/format'
 import { isOfficeFile, isOFDFile } from '../../utils/file'
@@ -136,7 +137,7 @@ const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-select
 
 const liteFileAccept = computed(() => {
   if (!props.webLite) return undefined
-  const formats = '.pdf,.ofd,.docx,.xlsx,.pptx,.txt,.md,.html,text/*'
+  const formats = '.pdf,.ofd,.docx,.xlsx,.pptx,.txt,.md,.html,text/*,.jpg,.jpeg,.png,.gif,.heic,.heif'
   return props.localLegacyOffice ? formats + ',.doc,.xls,.ppt' : formats
 })
 const supportedFormatsLabel = computed(() => {
@@ -155,13 +156,12 @@ const fileInput = ref(null)
 
 function handleFiles(files) {
   if (!files || files.length === 0) return
-  if (files.length === 1 || props.webLite) {
+  if (files.length === 1) {
     emit('file-selected', files[0])
     return
   }
   const arr = Array.from(files)
-  const allImages = arr.every(f => !isOfficeFile(f) && !isOFDFile(f) &&
-    (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)))
+  const allImages = arr.every(f => !isOfficeFile(f) && !isOFDFile(f) && isPhotoFile(f))
   if (allImages) {
     emit('files-selected', arr)
   } else {

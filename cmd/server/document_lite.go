@@ -40,6 +40,8 @@ func setPdfTextFont(*gofpdf.Fpdf, float64) error {
 	return errLiteNativeConversion
 }
 
+func printFontBytes() []byte { return nil }
+
 func applyWatermarkToPDF(string, string) (string, func(), error) {
 	return "", nil, errLiteNativeConversion
 }

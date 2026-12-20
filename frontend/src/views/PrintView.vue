@@ -416,7 +416,7 @@ import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
 import { isOfficeFile, isOFDFile } from '../utils/file'
-import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertTextLocally, preparePDFLocally, scalePDFLocally } from '../utils/document-worker'
+import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, scalePDFLocally } from '../utils/document-worker'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload'
 import FileUpload from '../components/print/FileUpload.vue'
 import IdCardUpload from '../components/print/IdCardUpload.vue'
@@ -758,12 +758,15 @@ const isImageKind = computed(() =>
   (isPhotoFile(selectedFile.value) && !isSourceDocument(selectedFile.value))
 )
 const isTextKind = computed(() => isTextFile(selectedFile.value))
+const litePhotosReady = computed(() => !webLite || !isImageKind.value ||
+  (isMultiImage.value ? selectedImages.value : [selectedFile.value]).every(file => !isHeicImage(file)))
 // 黑白反转仅对图片转 PDF 且黑白模式有效
 const isInvertible = computed(() => isImageKind.value && !isColor.value)
 // 切换到非「图片+黑白」场景时重置反转，避免彩色时残留反色
 watch(isInvertible, (v) => { if (!v) invert.value = false })
 function invalidatePhotoPreview() {
   if (!isImageKind.value) return
+  if (webLite) localConversion?.abort()
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
@@ -777,7 +780,7 @@ function invalidatePhotoPreview() {
   previewUrl.value = url
   previewType.value = 'image'
 }
-watch([compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
+watch([invert, compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
 // Only fill changes the photo layout; the other modes share the existing fit PDF.
 watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, () => printScaling.value === 'fill'], () => {
   if (printMode.value === 'standard' && isImageKind.value) {
@@ -793,7 +796,7 @@ watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, (
   previewType.value = 'text'
 }, { flush: 'sync' })
 const canPrint = computed(() => {
-  if (initializing.value || !printer.value) return false
+  if (initializing.value || !printer.value || !litePhotosReady.value) return false
   if (printMode.value === 'standard') {
     return !!pdfBlob.value || !!selectedFile.value || isMultiImage.value || batchFiles.value.length > 0
   }
@@ -825,9 +828,10 @@ function onPrinterSelect(val) {
   if (!initializing.value) loadPrinterInfo()
 }
 const canConvert = computed(() => {
+  if (!litePhotosReady.value) return false
   if (isMultiImage.value) return !converting.value && !converted.value
   return !!selectedFile.value && !converting.value &&
-    (webLite ? (isTextKind.value || isOFDFile(selectedFile.value) || !!browserOfficeFormat(selectedFile.value, localLegacyOffice)) && !converted.value
+    (webLite ? (isImageKind.value || isTextKind.value || isOFDFile(selectedFile.value) || !!browserOfficeFormat(selectedFile.value, localLegacyOffice)) && !converted.value
       : isSourceDocument(selectedFile.value) || selectedFile.value.type !== 'application/pdf')
 })
 
@@ -972,7 +976,7 @@ function clearFile() {
 function processFile(f) {
   const sourceDocument = isSourceDocument(f)
   const pdf = !sourceDocument && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
-  if (webLite && !pdf && !isTextFile(f) && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
+  if (webLite && !pdf && !isTextFile(f) && !isPhotoFile(f) && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
     toast.add({ title: t(localLegacyOffice ? 'ui.web_lite_supported_legacy_formats' : 'ui.web_lite_supported_formats'), color: 'warning' })
     return
   }
@@ -1102,13 +1106,13 @@ function processMultipleImages(files) {
   }
 
   if (hasHeic) {
-    const heicBatch = arr
+    const heicBatch = selectedImages.value
     arr.forEach((f, idx) => {
       if (!isHeicImage(f)) return
       heicBlobToJpegBlob(f)
         .then(jpegFile => {
           // 若用户在转码期间已切换/清空文件，则丢弃结果
-          if (selectedImages.value !== heicBatch) return
+          if (selectedImages.value !== heicBatch || selectedImages.value[idx] !== f) return
           selectedImages.value[idx] = jpegFile
           imageThumbnails.value[idx] = URL.createObjectURL(jpegFile)
           // 若之前没有可用预览，此时用第一张已就绪的
@@ -1122,7 +1126,7 @@ function processMultipleImages(files) {
           }
         })
         .catch(err => {
-          if (selectedImages.value !== heicBatch) return
+          if (selectedImages.value !== heicBatch || selectedImages.value[idx] !== f) return
           toast.add({
             title: t('ui.could_not_decode_heic', { p0: f.name }),
             description: err.message,
@@ -1186,13 +1190,17 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
     try {
       let fileToSend = file
       const document = isSourceDocument(file)
+      const photo = !document && isPhotoFile(file)
       let browserPDF
       if (document || isTextFile(file)) {
         browserPDF = document ? await prepareBrowserDocument(file) : await prepareTextPDF(file)
         if (version !== imageConversionVersion) break
         if (!browserPDF) continue
+      } else if (webLite && photo) {
+        browserPDF = await preparePhotoPDF([file], [], scaling)
+        if (version !== imageConversionVersion) break
+        if (!browserPDF) continue
       }
-      const photo = !document && isPhotoFile(file)
       if (browserPDF instanceof Blob) {
         fileToSend = new File([browserPDF], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       } else if (browserPDF === 'upload' || file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name) && !photo) {
@@ -1226,12 +1234,12 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
         fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       }
 
-      let effectiveScaling = scaling
+      let effectiveScaling = webLite && photo && scaling === 'fill' ? 'none' : scaling
       if (percent !== 100) {
         const controller = new AbortController()
         batchScale = controller
         try {
-          if (photo) {
+          if (photo && !webLite) {
             if (!photoPreparationApproved) {
               if (!window.confirm(t('ui.pdf_scale_prepare_upload'))) continue
               photoPreparationApproved = true
@@ -1257,7 +1265,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       }
 
       const form = new FormData()
-      if (photo && percent === 100) appendPhotoUploads(form, [file])
+      if (photo && !webLite && percent === 100) appendPhotoUploads(form, [file])
       else form.append('file', fileToSend, fileToSend.name)
       if (forceAllowFallback || allowFontFallback.value) form.append('allow_font_fallback', 'true')
       form.append('printer', printer.value)
@@ -1276,7 +1284,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       if (mirror.value) form.append('mirror', 'true')
       form.append('compress_images', String(compressImages.value))
       if (invert.value) form.append('invert', 'true')
-      form.append('photo_date_watermark', String(dateEnabled && percent === 100))
+      form.append('photo_date_watermark', String(!webLite && dateEnabled && percent === 100))
       if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
       if (numberUp.value > 1) {
         form.append('number_up', String(numberUp.value))
@@ -1344,6 +1352,30 @@ async function convertImagesToPdfViaServer(files, orient, pSize, name, rotations
   const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
   if (!resp.ok) throw new Error(await readError(resp))
   return resp.blob()
+}
+
+async function preparePhotoPDF(files, rotations, scaling = printScalingParam.value) {
+  const paper = paperSize.value
+  const { width, height } = paperDimensions(paper) || paperDimensions('A4')
+  const options = {
+    width, height, paper, orientation: orientation.value, perPage: files.length > 1 ? imagesPerPage.value : 1,
+    borderless: !!driverOptions.value.pageSize?.borderless, fill: scaling === 'fill',
+    invert: invert.value, compress: compressImages.value, photoDate: photoDateWatermark.value
+  }
+  const controller = new AbortController()
+  localConversion = controller
+  try {
+    const photos = []
+    for (const file of files) {
+      photos.push(isHeicImage(file) ? await heicBlobToJpegBlob(file) : file)
+      controller.signal.throwIfAborted()
+    }
+    return await convertPhotosLocally(photos, options, rotations, controller.signal)
+  } catch (error) {
+    if (!controller.signal.aborted) throw error
+  } finally {
+    if (localConversion === controller) localConversion = undefined
+  }
 }
 
 // 通过后端 /api/convert 将文本文件转成 PDF（使用后端内嵌中文字体，避免 jsPDF 中文乱码）。
@@ -1434,7 +1466,11 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
   try {
     const f = selectedFile.value
     let blob
-    if (isMultiImage.value) {
+    if (webLite && isImageKind.value) {
+      blob = isMultiImage.value
+        ? await preparePhotoPDF([...selectedImages.value], [...imageRotations.value])
+        : await preparePhotoPDF([f], [])
+    } else if (isMultiImage.value) {
       blob = await convertImagesToPdfViaServer(
         selectedImages.value, orientation.value, paperSize.value, downloadName.value || '合并图片.pdf',
         imageRotations.value, invert.value
@@ -1563,7 +1599,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
     printing.value = true
     try {
       if (!pdfBlob.value) {
-        if (isImageKind.value && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
+        if (isImageKind.value && !webLite && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
         await convertToPdf(forceAllowFallback)
       }
       const base = pdfBlob.value
@@ -1588,7 +1624,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
       printing.value = false
     }
   } else {
-    if (!pdfBlob.value && (isSourceDocument(selectedFile.value) || isTextKind.value)) {
+    if (!pdfBlob.value && (isSourceDocument(selectedFile.value) || isTextKind.value || webLite && isImageKind.value)) {
       const source = selectedFile.value
       await convertToPdf(forceAllowFallback)
       if (source !== selectedFile.value || sourceVersion !== imageConversionVersion ||
@@ -1596,7 +1632,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
     }
   }
 
-  const photos = !printPDF && isImageKind.value
+  const photos = !webLite && !printPDF && isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
   const convertedFile = printPDF || pdfBlob.value
@@ -1623,11 +1659,12 @@ async function uploadAndPrint(forceAllowFallback = false) {
   form.append('paper_type', paperType.value)
   form.append('driver_options', JSON.stringify(driverOptions.value))
   if (mediaSource.value && mediaSource.value !== 'auto') form.append('media_source', mediaSource.value)
-  form.append('print_scaling', printPDF ? 'none' : printScalingParam.value)
+  const fillPrepared = webLite && isImageKind.value && printScalingParam.value === 'fill'
+  form.append('print_scaling', printPDF || fillPrepared ? 'none' : printScalingParam.value)
   if (pageRange.value.trim()) form.append('page_range', pageRange.value.trim())
   if (pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
   if (mirror.value) form.append('mirror', 'true')
-  form.append('photo_date_watermark', String(photoDateWatermark.value))
+  form.append('photo_date_watermark', String(!webLite && photoDateWatermark.value))
   if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
   if (numberUp.value > 1) {
     form.append('number_up', String(numberUp.value))

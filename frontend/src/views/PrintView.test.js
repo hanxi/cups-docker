@@ -258,6 +258,83 @@ test('print settings are remembered after printing and restored per printer (iss
   }
 })
 
+test('Lite prepares single, combined and batch photos locally', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'lite-photo-print-view-test' }).content
+  for (const mode of ['single-preview', 'combined-direct', 'batch']) {
+    const requests = []
+    let converted = 0
+    const prepared = new Blob(['%PDF prepared photos'], { type: 'application/pdf' })
+    const photos = [
+      new File(['one'], 'one.jpg', { type: 'image/jpeg' }),
+      new File(['two'], 'two.png', { type: 'image/png' })
+    ]
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController,
+      appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
+      useToast: () => ({ add: () => {} }),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      __CUPS_WEB_LITE__: true,
+      browserOfficeFormat: () => '',
+      paperDimensions: () => ({ width: 102, height: 152 }),
+      convertPhotosLocally: async (files, options, rotations, signal) => {
+        const expectedFiles = mode === 'combined-direct' ? photos : [photos[converted]]
+        assert.deepEqual(Array.from(files), expectedFiles)
+        assert.equal(options.perPage, mode === 'combined-direct' ? 2 : 1)
+        assert.equal(options.orientation, 'landscape')
+        assert.equal(options.fill, true)
+        assert.equal(options.compress, true)
+        assert.equal(options.photoDate, true)
+        assert.equal(signal.aborted, false)
+        assert.deepEqual(Array.from(rotations), mode === 'combined-direct' ? [0, 90] : [])
+        converted++
+        return prepared
+      },
+      apiFetch: async (url, options) => {
+        requests.push({ url, options })
+        return { ok: true, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
+      }
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printer.value = 'ipp://localhost:631/printers/test'
+      state.orientation.value = 'landscape'
+      state.printScaling.value = 'fill'
+      state.compressImages.value = true
+      state.photoDateWatermark.value = true
+      if (mode === 'batch') {
+        state.batchFiles.value = photos
+      } else if (mode === 'combined-direct') {
+        state.processMultipleImages(photos)
+        state.setImagesPerPage(2)
+        state.rotateImage(1, 90)
+      } else {
+        state.processFile(photos[0])
+        await state.convertToPdf()
+        assert.equal(state.pdfBlob.value, prepared)
+      }
+      await state.uploadAndPrint()
+      const prints = requests.filter(request => request.url === '/api/print')
+      assert.equal(prints.length, mode === 'batch' ? 2 : 1)
+      assert.equal(converted, prints.length)
+      assert.equal(requests.filter(request => request.url === '/api/convert').length, 0)
+      for (const { options: { body } } of prints) {
+        assert.equal(body.get('file').type, 'application/pdf')
+        assert.equal(await body.get('file').text(), await prepared.text())
+        assert.equal(body.getAll('files').length, 0)
+        assert.equal(body.get('print_scaling'), 'none')
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
 test('text preview and printing share a PDF in Web and Lite', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'text-print-view-test' }).content

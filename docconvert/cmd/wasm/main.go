@@ -20,6 +20,7 @@ func main() {
 	js.Global().Set("cupsWebPreparePDF", js.FuncOf(preparePDF))
 	js.Global().Set("cupsWebScalePDF", js.FuncOf(scalePDF))
 	js.Global().Set("cupsWebConvertText", js.FuncOf(convertText))
+	js.Global().Set("cupsWebConvertPhotos", js.FuncOf(convertPhotos))
 	js.Global().Set("cupsWebComposeDocuments", js.FuncOf(composeDocuments))
 	js.Global().Set("cupsWebRenderPDFPage", js.FuncOf(renderPDFPage))
 	select {}

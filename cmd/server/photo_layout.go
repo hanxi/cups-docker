@@ -4,11 +4,12 @@ import (
 	"math"
 	"os"
 
+	"github.com/hanxi/cups-web/docconvert/photopdf"
 	"github.com/phpdave11/gofpdf"
 	rscpdf "rsc.io/pdf"
 )
 
-const photoFillLayoutKeyword = "cups-web:photo-layout:fill:v1"
+const photoFillLayoutKeyword = photopdf.FillMarker
 
 func newPhotoPDF(orientation, paperSize string) *gofpdf.Fpdf {
 	return gofpdf.NewCustom(&gofpdf.InitType{

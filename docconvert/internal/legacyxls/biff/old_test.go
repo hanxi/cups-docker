@@ -65,3 +65,21 @@ func TestReadOldDetectsOnlyOldBOF(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOldFormulaSpecialValues(t *testing.T) {
+	stream := oldRec(0x0409, []byte{0, 0, 0x10, 0})
+	for i, entry := range []struct{ kind, value byte }{{1, 1}, {2, 7}, {3, 0}} {
+		formula := make([]byte, 14)
+		formula[2] = byte(i)
+		copy(formula[6:], []byte{entry.kind, 0, entry.value, 0, 0, 0, 0xff, 0xff})
+		stream = append(stream, oldRec(0x0406, formula)...)
+	}
+	stream = append(stream, oldRec(0x000a, nil)...)
+	sink := new(oldTestSink)
+	if matched, err := ReadOld(t.Context(), stream, sink); err != nil || !matched {
+		t.Fatalf("matched=%v err=%v", matched, err)
+	}
+	if len(sink.cells) != 3 || sink.cells[0] != "TRUE" || sink.cells[1] != "#DIV/0!" || sink.cells[2] != "" {
+		t.Fatalf("unexpected cached values: %q", sink.cells)
+	}
+}

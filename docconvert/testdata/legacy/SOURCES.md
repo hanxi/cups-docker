@@ -5,7 +5,7 @@ These unchanged binary samples come from Apache POI's `test-data/document`, `tes
 | File | Upstream path |
 | --- | --- |
 | `Word6.doc`, `Word95.doc`, `SampleDoc.doc`, `Lists.doc`, `PngPicture.doc` | `test-data/document/` |
-| `testEXCEL_5.xls`, `testEXCEL_95.xls`, `SampleSS.xls`, `SimpleChart.xls`, `SimpleWithImages.xls`, `SimpleWithPrintArea.xls` | `test-data/spreadsheet/` |
+| `testEXCEL_3.xls`, `testEXCEL_4.xls`, `testEXCEL_5.xls`, `testEXCEL_95.xls`, `SampleSS.xls`, `SimpleChart.xls`, `SimpleWithImages.xls`, `SimpleWithPrintArea.xls` | `test-data/spreadsheet/` |
 | `PPT95.ppt`, `SampleShow.ppt`, `basic_test_ppt_file.ppt`, `bullets.ppt`, `pictures.ppt`, `pp40only.ppt` (stored as `PowerPoint4.pp40.ppt`) | `test-data/slideshow/` |
 
 The Apache POI project distributes its work under Apache License 2.0. The accompanying `LICENSE-APACHE-POI.txt` and `NOTICE-APACHE-POI.txt` preserve its license and notice. These sample documents are included unchanged and are used only for conversion regression checks. `PowerPoint4.pp40.ppt` is Apache POI's `pp40only.ppt` fixture and exercises a PowerPoint 4.0 `PP40` stream.

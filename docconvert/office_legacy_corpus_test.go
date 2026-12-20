@@ -30,6 +30,8 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "SampleDoc.doc", searchable: "I am a test document"},
 		{file: "Lists.doc", searchable: "different lists"},
 		{file: "PngPicture.doc", searchable: "quick brown fox"},
+		{file: "testEXCEL_3.xls", searchable: "California"},
+		{file: "testEXCEL_4.xls", searchable: "Year 2000"},
 		{file: "testEXCEL_5.xls", minTextChars: 1},
 		{file: "testEXCEL_95.xls", minTextChars: 1},
 		{file: "SampleSS.xls", searchable: "Test spreadsheet"},

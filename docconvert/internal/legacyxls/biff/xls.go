@@ -165,6 +165,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			continue
 		}
 		row, col, value, emit := 0, 0, "", false
+		numeric := false
 		if version == 2 {
 			if len(d) >= 4 {
 				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
@@ -191,20 +192,18 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				}
 			case 5:
 				if len(d) >= 9 {
-					value = strconv.FormatBool(d[7] != 0)
+					value = boolText(d[7] != 0)
 					if d[8] != 0 {
-						value = fmt.Sprintf("#ERR%d", d[7])
+						value = errorText(d[7])
 					}
 					emit = true
 				}
 			case 6:
 				if len(d) >= 15 {
-					if isCachedString(d[13:15]) {
-						p := [2]int{row, col}
-						pending = &p
-					} else {
-						value = formatOldNumber(d[7:15])
-						emit = true
+					value, emit, numeric = oldFormulaValue(d[7:15])
+					pending = nil
+					if !emit {
+						pending = &[2]int{row, col}
 					}
 				}
 			case 7:
@@ -231,7 +230,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				}
 			case 0x027e:
 				if len(d) >= 10 {
-					value = formatRK(binary.LittleEndian.Uint32(d[6:]))
+					value = strconv.FormatFloat(decodeRK(binary.LittleEndian.Uint32(d[6:])), 'f', -1, 64)
 					emit = true
 				}
 			case 0x0204:
@@ -245,20 +244,18 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				}
 			case 0x0205:
 				if len(d) >= 8 {
-					value = strconv.FormatBool(d[6] != 0)
+					value = boolText(d[6] != 0)
 					if d[7] != 0 {
-						value = fmt.Sprintf("#ERR%d", d[6])
+						value = errorText(d[6])
 					}
 					emit = true
 				}
 			case 0x0206, 0x0406:
 				if len(d) >= 14 {
-					if isCachedString(d[12:14]) {
-						p := [2]int{row, col}
-						pending = &p
-					} else {
-						value = formatOldNumber(d[6:14])
-						emit = true
+					value, emit, numeric = oldFormulaValue(d[6:14])
+					pending = nil
+					if !emit {
+						pending = &[2]int{row, col}
 					}
 				}
 			case 0x0207:
@@ -278,7 +275,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			if row > 16383 || col > 255 {
 				continue
 			}
-			if err := sink.Cell(row, col, value, CellFormat{Numeric: rid == 2 || rid == 3 || rid == 0x0203 || rid == 0x027e}); err != nil {
+			if err := sink.Cell(row, col, value, CellFormat{Numeric: numeric || rid == 2 || rid == 3 || rid == 0x0203 || rid == 0x027e}); err != nil {
 				return true, err
 			}
 		}
@@ -286,23 +283,27 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 	return true, nil
 }
 
-func isCachedString(r []byte) bool { return len(r) >= 2 && r[0] == 0xff && r[1] == 0xff }
+// oldFormulaValue returns false for emit when the value is in a STRING record.
+func oldFormulaValue(result []byte) (value string, emit, numeric bool) {
+	if binary.LittleEndian.Uint16(result[6:]) != 0xffff {
+		return formatOldNumber(result), true, true
+	}
+	switch result[0] {
+	case 0:
+		return "", false, false
+	case 1:
+		return boolText(result[2] != 0), true, false
+	case 2:
+		return errorText(result[2]), true, false
+	default:
+		return "", true, false
+	}
+}
+
 func formatOldNumber(b []byte) string {
 	return strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 'f', -1, 64)
 }
-func formatRK(v uint32) string {
-	var n float64
-	if v&2 != 0 {
-		n = float64(int32(v) >> 2)
-	} else {
-		bits := uint64(v&0xfffffffc) << 32
-		n = math.Float64frombits(bits)
-	}
-	if v&1 != 0 {
-		n /= 100
-	}
-	return strconv.FormatFloat(n, 'f', -1, 64)
-}
+
 func decodeOldText(b []byte, cp uint16) string {
 	s, err := cfb.CodePageDecoder(cp).Bytes(b)
 	if err != nil {

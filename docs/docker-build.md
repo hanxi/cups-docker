@@ -86,6 +86,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 交接时，对同一候选分支手动运行 `Build and Release Binaries` 和 `Build and Push Docker images`。前者生成 amd64 和 arm64 的 Web、CUPS 四个 FPK 及校验文件，后者保持 `publish` 关闭即可验证三种镜像和三个架构。
 
+候选分支先通过自动化构建和打印联调，再用同一批 FPK 做飞牛真机验收。已知版式差异可继续记录，候选包的构建和联调可以同步进行。浏览器版式验收通过后再将 Web Lite 纳入正式发行。交接时保留候选提交、构建记录、四个 FPK 的校验结果，以及需要真机或参考 PDF 复验的项目。
+
 推送镜像前，`docker-publish.yml` 用 amd64 构建运行 `scripts/release/smoke-split.sh`。它通过桥接 Compose 启动独立 CUPS，检查 Web 和 Web Lite 提供 gzip 压缩的 WASM 资源，验证 Web 转换文本后提交 PDF，再验证 Lite 拒绝原文档并向同一 CUPS 队列提交成品 PDF。
 
 同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。PDF.js 还会独立读取提交的 PDF，检查可搜索文字。PDF 修复测试验证文字和矢量描边得到保留，并验证取消图像版时预览保留原件，确认后才生成图像版。版式仍按独立参考 PDF 验收。
@@ -100,7 +102,9 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 候选提交 `9ea78c1` 的 Web、Web Lite 和独立 CUPS 镜像均完成 `linux/arm/v7` 构建。Web 和 Web Lite 在 QEMU 中启动，版本接口和 gzip 压缩的 WASM 资源响应正常。Lite 的 32 位 ARM 可执行文件为 15,138,978 字节，低于 20 MiB 上限。独立 CUPS 的 32 位 `cupsd` 在 QEMU 中通过 `cupsd -t` 配置检查。
 
-收尾时以 `6db83d2` 复建 amd64 Web Lite，运行镜像内的 Go 可执行文件为 15,667,362 字节，约 14.94 MiB。
+交接候选 `c3b6dc6` 通过 Go 文档库测试、完整版和 Lite 服务端测试及 95 项前端测试。60 份文档样本的 372 页通过原生 Go 与浏览器 WASM 的一致性检查，PDF 水印、修复和图像版也各通过一页。该提交重建了三个 amd64 镜像，Web 与 CUPS 的 amd64 FPK 通过结构和 SHA-256 校验。Web Lite 的 amd64、arm64 和 arm/v7 可执行文件分别为 15,667,362、14,745,762 和 15,138,978 字节。
+
+同一候选通过桥接 Compose 与无头 Chromium 145 的打印联调。完整版的原文档回退经过用户确认，Lite 拒绝服务端接收源文档，八份浏览器转换产物的 14 页预览与实际提交给 CUPS 的可搜索 PDF 一致。矢量修复和图像版确认也通过联调。
 
 候选提交 `eeb745f` 的 Web Lite 生产构建在无头 Chromium 159 中验证了 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 各一个仓库样本，共 14 页。转换在浏览器内完成，每份 PDF 均能渲染预览并提取文字。使用模拟打印队列捕获请求，确认每次提交的 PDF 与预览 PDF 的 SHA-256 相同，且没有上传原文档。五个样本需确认布局可能变化。
 

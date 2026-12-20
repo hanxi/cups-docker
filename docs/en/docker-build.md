@@ -80,6 +80,8 @@ On a feature branch, run the native Go tests, browser printing and upload consen
 
 For handoff, manually run `Build and Release Binaries` and `Build and Push Docker images` on the same candidate branch. The first produces all four amd64 and arm64 Web and CUPS FPKs with checksums. Keep `publish` off in the second to verify the three images across all three architectures.
 
+Run the automated builds and print integration checks first, then use the same FPK builds for verification on fnOS hardware. Candidate builds and integration checks can proceed while known layout differences are tracked. Promote Web Lite to a stable release after browser layout acceptance. Record the candidate commit, build results, checksums for all four FPKs, and any checks pending on hardware or against reference PDFs.
+
 Before pushing images, `docker-publish.yml` runs `scripts/release/smoke-split.sh` with the amd64 builds. It starts standalone CUPS with bridged Compose and checks that Web and Web Lite serve gzip-compressed WASM. It verifies that Web converts text and submits the PDF, then verifies that Lite rejects the source document and submits the prepared PDF to the same CUPS queue.
 
 The workflow also opens one DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT fixture in the Lite print page using headless Chromium. It checks that the preview renders, the printed page count matches, the submitted PDF bytes match the preview, and the browser makes no file uploads to other API endpoints. PDF.js independently checks that the submitted PDFs contain searchable text. The PDF repair test verifies that repair preserves text and a vector stroke, and that declining the image-only PDF leaves the original preview intact. It then verifies that approval produces an image-only PDF. Layout acceptance still uses independent reference PDFs.
@@ -94,7 +96,9 @@ The Web, Web Lite, and standalone CUPS images for candidate commit `5552cb6` all
 
 The Web, Web Lite, and standalone CUPS images for candidate commit `9ea78c1` built for `linux/arm/v7`. Web and Web Lite started in QEMU and served the version endpoint and gzip-compressed WASM asset. The 32-bit ARM Lite executable measured 15,138,978 bytes, below the 20 MiB limit. The standalone image's 32-bit `cupsd` passed its configuration check with `cupsd -t` in QEMU.
 
-The handoff rebuild of amd64 Web Lite from `6db83d2` produced a Go executable of 15,667,362 bytes, approximately 14.94 MiB, in the runtime image.
+Handoff candidate `c3b6dc6` passed the Go document library tests, the full and Lite server tests, and 95 frontend tests. Native Go and browser WASM matched across 372 pages from 60 document fixtures, along with one page each for PDF watermarking, repair, and image-only output. All three amd64 images rebuilt, and the amd64 Web and CUPS FPKs passed structure and SHA-256 checks. The Web Lite executables measured 15,667,362 bytes on amd64, 14,745,762 on arm64, and 15,138,978 on arm/v7.
+
+The same candidate passed print integration checks with bridged Compose and headless Chromium 145. Full Web required confirmation before uploading the original, and the Lite server rejected source documents. The previews for eight browser-converted fixtures totaling 14 pages matched the searchable PDFs submitted to CUPS. Vector repair and image-only confirmation also passed.
 
 The production Web Lite build for candidate commit `eeb745f` ran in headless Chromium 159 against one repository fixture each for DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT, totaling 14 pages. The browser converted the documents, rendered each PDF preview, and extracted text. Captured requests to a simulated print queue contained PDFs with the same SHA-256 as the previews, and the original documents were not uploaded. Five fixtures required confirmation of possible layout changes.
 

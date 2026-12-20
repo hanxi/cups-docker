@@ -44,8 +44,9 @@ type chartSourceSeries struct {
 }
 
 type chartSource struct {
-	reference []byte
-	linked    bool
+	reference          []byte
+	linked             bool
+	useOwnNumberFormat bool
 }
 
 func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, standalone bool) (pendingChart, error) {
@@ -199,6 +200,12 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x104e: // IFmtRecord: label number format within the axis.
 			if axis == 0 && axisDepth >= 0 && depth == axisDepth+1 && len(rec.data) == 2 {
 				result.dateFormat = le.Uint16(rec.data)
+			}
+		case 0x089e: // CrtMlFrt: extended category-axis properties.
+			if axis == 0 && axisDepth >= 0 && depth == axisDepth+1 && result.chart.DateAxis != nil {
+				if format := readChartDateFormat(rec.data, data, offset); format != "" {
+					result.chart.DateAxis.LabelFormat = format
+				}
 			}
 		case 0x101f: // ValueRange.
 			if len(rec.data) < 42 || axis < 0 || axis > 1 {
@@ -388,7 +395,9 @@ func readChartSource(data []byte) (int, chartSource, error) {
 	if size > len(data)-8 || data[1] > 2 {
 		return 0, chartSource{}, errors.New("invalid BIFF chart source")
 	}
-	return int(data[0]), chartSource{reference: data[8 : 8+size], linked: data[1] == 2}, nil
+	return int(data[0]), chartSource{
+		reference: data[8 : 8+size], linked: data[1] == 2, useOwnNumberFormat: le.Uint16(data[2:])&1 != 0,
+	}, nil
 }
 
 func chartUnicode(data []byte, count int) (string, error) {

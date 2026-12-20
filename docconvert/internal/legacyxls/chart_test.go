@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"github.com/xuri/excelize/v2"
@@ -54,6 +56,53 @@ func TestBIFFDateAxisHonorsSavedOrAutomaticSettings(t *testing.T) {
 	}
 }
 
+func chartDateFormatChain(format string) []byte {
+	chain := []byte{0, 0, 4, 0}
+	// A major interval token followed by the number format.
+	chain = append(chain, 3, 0, 0x53, 0, 0, 0, 0, 0)
+	chain = le.AppendUint64(chain, math.Float64bits(2))
+	chain = append(chain, 5, 0, 0x64, 0)
+	units := utf16.Encode([]rune(format))
+	chain = le.AppendUint32(chain, uint32(len(units)))
+	for _, unit := range units {
+		chain = le.AppendUint16(chain, unit)
+	}
+	return chain
+}
+
+func chartDateFormatRecord(total int, chunk []byte) []byte {
+	header := make([]byte, 16)
+	le.PutUint16(header, 0x089e)
+	le.PutUint32(header[12:], uint32(total))
+	return append(append(header, chunk...), 0, 0, 0, 0)
+}
+
+func TestBIFFDateFormatReadsContinuedUnicodeTokens(t *testing.T) {
+	want := strings.Repeat("x", 4190) + `yyyy"年"m"月"📅`
+	chain := chartDateFormatChain(want)
+	const firstSize = 8224 - 20
+	main := chartDateFormatRecord(len(chain), chain[:firstSize])
+	continuation := make([]byte, 12)
+	le.PutUint16(continuation, 0x089f)
+	continuation = append(continuation, chain[firstSize:]...)
+	following := le.AppendUint16(nil, 0x089f)
+	following = le.AppendUint16(following, uint16(len(continuation)))
+	following = append(following, continuation...)
+	following = append(following, 0x34, 0x10, 0, 0) // End of axis.
+	offset := 0
+	if got := readChartDateFormat(main, following, &offset); got != want || offset != len(following)-4 {
+		t.Fatalf("continued format has %d bytes and consumed %d, want %d and %d", len(got), offset, len(want), len(following)-4)
+	}
+	offset = 0
+	if got := readChartDateFormat(main, following[len(following)-4:], &offset); got != "" || offset != 0 {
+		t.Fatalf("truncated chain lost its following record, offset %d", offset)
+	}
+	chain[2] = 5 // A chart-wide token cannot set the category-axis format.
+	if got := chartDateFormatToken(chain); got != "" {
+		t.Fatal("accepted format from a different chart element")
+	}
+}
+
 func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	book := excelize.NewFile()
 	defer book.Close()
@@ -98,6 +147,8 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	le.PutUint16(date[16:], 0x00ff)
 	biff(0x1062, date)
 	biff(0x104e, le.AppendUint16(nil, 164))
+	format := chartDateFormatChain(`yyyy"年"m"月"`)
+	biff(0x089e, chartDateFormatRecord(len(format), format))
 	biff(0x1034, nil)
 	legend := make([]byte, 20)
 	le.PutUint16(legend[18:], 0x001f) // Automatic position, single column.
@@ -142,8 +193,13 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	if !chart.Legend || chart.LegendPosition == nil || *chart.LegendPosition != wantLegend {
 		t.Fatalf("chart lost legend position: %+v", chart.LegendPosition)
 	}
-	if chart.DateAxis == nil || chart.DateAxis.LabelFormat != "dd mmm yyyy" {
+	if chart.DateAxis == nil || chart.DateAxis.LabelFormat != `yyyy"年"m"月"` {
 		t.Fatalf("chart lost saved date label format: %+v", chart.DateAxis)
+	}
+	pending.series[0].sources[2].useOwnNumberFormat = true
+	unlinked, err := source.resolve(pending)
+	if err != nil || unlinked.DateAxis == nil || unlinked.DateAxis.LabelFormat != "dd mmm yyyy" {
+		t.Fatalf("extended format overrode an unlinked data source: %+v, %v", unlinked.DateAxis, err)
 	}
 	series := chart.Series[0]
 	if series.Name != "Retail" || series.Categories[0] != "January" || series.Categories[1] != "February" ||

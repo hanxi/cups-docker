@@ -153,7 +153,9 @@ func (l *layout) drawRadarSeries(chart sheetplot.Chart, series sheetplot.ChartSe
 			start := points[previous]
 			l.pdf.Line(start.X, start.Y, current.X, current.Y)
 		}
-		if series.Markers || len(points) == 1 {
+		if series.Marker != nil {
+			l.drawChartMarker(current, *series.Marker)
+		} else if series.Markers || len(points) == 1 {
 			l.pdf.RectFromUpperLeftWithStyle(current.X-1.5, current.Y-1.5, 3, 3, "F")
 		}
 	}

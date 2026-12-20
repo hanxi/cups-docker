@@ -71,6 +71,29 @@ type ChartSeries struct {
 	Color       [3]uint8
 	HasColor    bool
 	Markers     bool
+	Marker      *ChartMarker // Explicit series marker, including a saved "none".
+}
+
+type MarkerShape uint8
+
+const (
+	MarkerNone MarkerShape = iota
+	MarkerSquare
+	MarkerDiamond
+	MarkerTriangle
+	MarkerX
+	MarkerStar
+	MarkerShortBar
+	MarkerLongBar
+	MarkerCircle
+	MarkerPlus
+)
+
+type ChartMarker struct {
+	Shape                MarkerShape
+	Size                 float64 // Points.
+	Stroke, Fill         [3]uint8
+	HideStroke, HideFill bool
 }
 
 type ChartValue struct {

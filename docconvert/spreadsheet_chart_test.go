@@ -186,6 +186,51 @@ func TestBIFFChartLabelsPrintOnTheirSavedPages(t *testing.T) {
 	}
 }
 
+func TestLegacyScatterChartUsesSavedRoundMarkers(t *testing.T) {
+	ctx := t.Context()
+	source, err := os.ReadFile("testdata/legacy/SimpleScatterChart.xls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if _, err := NewOfficeConverter(goregular.TTF, "").Convert(ctx, bytes.NewReader(source), int64(len(source)), &output, "xls"); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	if document.NumPages() != 2 {
+		t.Fatalf("got %d pages, want embedded chart and chart sheet", document.NumPages())
+	}
+	isSampleColor := func(paint *displaylist.Paint) bool {
+		return paint != nil && math.Abs(paint.RGBA[0]-.2) < .005 &&
+			math.Abs(paint.RGBA[1]-.8) < .005 && math.Abs(paint.RGBA[2]-.8) < .005
+	}
+	for i := range document.NumPages() {
+		page, err := document.Page(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := page.DisplayList(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		circles := 0
+		for _, item := range list.Items {
+			path, ok := item.(*displaylist.Path)
+			if ok && len(path.Segments) >= 40 && isSampleColor(path.Fill) && isSampleColor(path.Stroke) &&
+				math.Abs(path.Bounds.X1-path.Bounds.X0-5) < .1 && math.Abs(path.Bounds.Y1-path.Bounds.Y0-5) < .1 {
+				circles++
+			}
+		}
+		if circles < 2 {
+			t.Errorf("page %d has %d matching 5 pt round turquoise markers", i+1, circles)
+		}
+	}
+}
+
 func TestScatterChartNumericAxisTicks(t *testing.T) {
 	for _, test := range []struct {
 		name        string
@@ -243,7 +288,14 @@ func TestStackedLineAndAreaUseCumulativeBands(t *testing.T) {
 }
 
 func TestSpreadsheetLogScatterUsesPowerTicksAndPositivePoints(t *testing.T) {
-	for _, path := range []string{"testdata/legacy/LogScatter.xls", "testdata/office/Log2Scatter.xlsx"} {
+	for _, fixture := range []struct {
+		path       string
+		markerSize float64
+	}{
+		{"testdata/legacy/LogScatter.xls", 5},
+		{"testdata/office/Log2Scatter.xlsx", 4},
+	} {
+		path := fixture.path
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			ctx := t.Context()
 			source, err := os.ReadFile(path)
@@ -270,6 +322,7 @@ func TestSpreadsheetLogScatterUsesPowerTicksAndPositivePoints(t *testing.T) {
 			}
 			labels := map[string]int{}
 			var markerX, markerY []float64
+			plotClipDepth := -1
 			for _, item := range list.Items {
 				switch item := item.(type) {
 				case *displaylist.TextRun:
@@ -279,10 +332,20 @@ func TestSpreadsheetLogScatterUsesPowerTicksAndPositivePoints(t *testing.T) {
 					}
 					labels[text.String()]++
 				case *displaylist.Path:
-					if item.Fill != nil && math.Abs(item.Bounds.X1-item.Bounds.X0-4) < .02 &&
-						math.Abs(item.Bounds.Y1-item.Bounds.Y0-4) < .02 {
-						markerX = append(markerX, item.Bounds.X0+2)
-						markerY = append(markerY, item.Bounds.Y0+2)
+					if item.Clip >= 0 && item.Clip < len(list.Clips) && item.Fill != nil &&
+						math.Abs(item.Bounds.X1-item.Bounds.X0-fixture.markerSize) < .02 &&
+						math.Abs(item.Bounds.Y1-item.Bounds.Y0-fixture.markerSize) < .02 {
+						// The plot area has an additional clip inside the chart frame.
+						depth := len(list.Clips[item.Clip].Intersect)
+						if depth < plotClipDepth {
+							continue
+						}
+						if depth > plotClipDepth {
+							plotClipDepth = depth
+							markerX, markerY = markerX[:0], markerY[:0]
+						}
+						markerX = append(markerX, (item.Bounds.X0+item.Bounds.X1)/2)
+						markerY = append(markerY, (item.Bounds.Y0+item.Bounds.Y1)/2)
 					}
 				case *displaylist.Image:
 					t.Fatal("scatter chart was rasterized")

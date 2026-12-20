@@ -252,6 +252,11 @@ func (l *layout) chartLegend(chart sheetplot.Chart, rect chartRect, columns int)
 		l.pdf.SetFillColor(color[0], color[1], color[2])
 		if chart.Kind == sheetplot.BubbleChart {
 			drawSlideEllipse(&l.pdf, x, y+4, 5, 5, "F")
+		} else if (chart.Kind == sheetplot.ScatterChart || chart.Kind == sheetplot.LineChart || chart.Kind == sheetplot.RadarChart) &&
+			chart.Series[i].Marker != nil && chart.Series[i].Marker.Shape != sheetplot.MarkerNone {
+			marker := *chart.Series[i].Marker
+			marker.Size = min(marker.Size, 5)
+			l.drawChartMarker(gopdf.Point{X: x + 2.5, Y: y + 6.5}, marker)
 		} else {
 			l.pdf.RectFromUpperLeftWithStyle(x, y+4, 5, 5, "F")
 		}
@@ -798,20 +803,26 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 			x = axisX.unit(series.series.X[i].Number)
 		}
 		point := gopdf.Point{X: plot.x + x*plot.w, Y: plot.y + (1-axisY.unit(series.ends[i]))*plot.h}
-		if kind == sheetplot.ScatterChart {
-			if !chart.HideScatterMarkers {
+		if (kind == sheetplot.LineChart || chart.LinkScatterPoints) && len(run) != 0 {
+			last := run[len(run)-1]
+			l.pdf.Line(last.X, last.Y, point.X, point.Y)
+		}
+		switch kind {
+		case sheetplot.ScatterChart:
+			if series.series.Marker != nil {
+				l.drawChartMarker(point, *series.series.Marker)
+			} else if !chart.HideScatterMarkers {
 				l.pdf.RectFromUpperLeftWithStyle(point.X-2, point.Y-2, 4, 4, "F")
 			}
 			if !chart.LinkScatterPoints {
 				continue
 			}
-		}
-		if kind == sheetplot.LineChart || chart.LinkScatterPoints {
-			if len(run) != 0 {
-				last := run[len(run)-1]
-				l.pdf.Line(last.X, last.Y, point.X, point.Y)
+		case sheetplot.LineChart:
+			if series.series.Marker != nil {
+				l.drawChartMarker(point, *series.series.Marker)
+			} else {
+				l.pdf.RectFromUpperLeftWithStyle(point.X-1, point.Y-1, 2, 2, "F")
 			}
-			l.pdf.RectFromUpperLeftWithStyle(point.X-1, point.Y-1, 2, 2, "F")
 		}
 		run = append(run, point)
 		if kind == sheetplot.AreaChart && chart.Stacked {

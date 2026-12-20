@@ -108,6 +108,8 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 
 A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
 
+Legacy XLS line, radar, and scatter charts read the saved series marker shape, outline color, fill color, and size. The embedded chart and chart sheet in `SimpleScatterChart.xls` both render the saved 5 pt turquoise circles as vectors. Pagination of the embedded chart still needs review. [BIFF chart marker record](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/28ad6229-e22f-477d-bc14-03cd93220277)
+
 Word 6/95 compound documents now read two-byte paragraph border operands. Adjacent paragraphs with matching upper and lower borders and indents share the outer rules when they have no side or inter-paragraph borders. Page 1 of `Word6_sections2.doc` restores the two vector rules around the title area. Its body text remains searchable, and it still has two pages. Line wrapping and paragraph spacing still need review. [Word 6 border operands](https://docs.libreoffice.org/sw/html/ww8scan_8cxx_source.html) · [Word paragraph borders](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/484822ee-a9d9-4af4-8423-29fda67a6a58)
 
 Word 6/95 inherits left, right, and first-line indents independently and applies explicit zero values. The first body paragraph in `Word6_sections2.doc` uses the saved hanging indent. Its first line starts at the margin and continuation lines start 36 pt farther right.

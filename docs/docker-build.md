@@ -114,6 +114,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 后续修复了 `SampleSS.xls` 和 `.xlsx` 的红字问题。普通 XLS 单元格按保存的字体和 BIFF 调色板取色，XLSX 普通单元格沿用富文本的直接颜色、索引色和主题色解析。两份样本现在都保留红色文字，文字仍可搜索。
 
+旧 XLS 的折线、雷达和散点图会读取系列保存的标记形状、边框色、填充色和大小。`SimpleScatterChart.xls` 的嵌入图表和独立图表页都按原文件绘制 5 pt 的青绿色矢量圆点。嵌入图表跨页的差异仍待复核。 [BIFF 图表标记记录](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/28ad6229-e22f-477d-bc14-03cd93220277)
+
 Word 6/95 复合文档现在按 2 字节读取段落边框。相邻段落使用相同的上下边线和缩进，且没有侧边框或段间边框时，共用最外侧的横线。`Word6_sections2.doc` 首页恢复了标题区上下两条矢量横线，正文仍可搜索，页数仍为两页。折行和段距仍待对照。 [Word 6 边框操作数](https://docs.libreoffice.org/sw/html/ww8scan_8cxx_source.html) · [Word 段落边框](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/484822ee-a9d9-4af4-8423-29fda67a6a58)
 
 Word 6/95 的左缩进、右缩进和首行缩进各自继承样式，并保留显式的零值覆盖。`Word6_sections2.doc` 的正文首段按文件保存的悬挂缩进排版，首行从页边距起排，续行向右缩进 36 pt。

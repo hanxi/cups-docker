@@ -45,6 +45,7 @@ type chartSourceSeries struct {
 	fill        [3]uint8
 	hasFill     bool
 	markers     bool
+	marker      *sheetplot.ChartMarker
 }
 
 type chartSource struct {
@@ -228,6 +229,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x1009: // MarkerFormat.
 			if series := seriesRecord(); series != nil && seriesStyleDepth >= 0 && depth == seriesStyleDepth+1 && len(rec.data) >= 10 {
 				series.markers = le.Uint16(rec.data[8:]) != 0
+				series.marker = decodeChartMarker(rec.data)
 			}
 		case 0x101d: // Axis.
 			if len(rec.data) >= 2 {
@@ -321,6 +323,26 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x0809:
 			return pendingChart{}, fmt.Errorf("%w: nested BIFF chart", ErrUnsupportedLayout)
 		}
+	}
+}
+
+func decodeChartMarker(data []byte) *sheetplot.ChartMarker {
+	if len(data) < 20 {
+		return nil
+	}
+	shape := le.Uint16(data[8:])
+	if shape > uint16(sheetplot.MarkerPlus) {
+		return nil
+	}
+	flags := le.Uint16(data[10:])
+	size := le.Uint32(data[16:])
+	if size < 40 || size > 1440 {
+		size = 100 // Default marker size in twips.
+	}
+	return &sheetplot.ChartMarker{
+		Shape: sheetplot.MarkerShape(shape), Size: float64(size) / 20,
+		Stroke: [3]uint8(data[:3]), Fill: [3]uint8(data[4:7]),
+		HideFill: flags&0x10 != 0, HideStroke: flags&0x20 != 0,
 	}
 }
 

@@ -105,7 +105,7 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 		if d.chartPointsRemaining < 0 {
 			return sheetplot.Chart{}, fmt.Errorf("%w: workbook exceeds the chart data budget", ErrUnsupportedLayout)
 		}
-		item := sheetplot.ChartSeries{Name: series.text, Color: series.color, HasColor: series.hasColor, Markers: series.markers}
+		item := sheetplot.ChartSeries{Name: series.text, Color: series.color, HasColor: series.hasColor, Markers: series.markers, Marker: series.marker}
 		if result.Kind == sheetplot.AreaChart && series.hasFill {
 			item.Color, item.HasColor = series.fill, true
 		}

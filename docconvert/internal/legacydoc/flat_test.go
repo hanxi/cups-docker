@@ -126,3 +126,47 @@ func TestFlatWord1PrintGeometryFromDocumentProperties(t *testing.T) {
 		t.Fatalf("unexpected Word 1 geometry: %+v", p)
 	}
 }
+
+func TestFlatWord2ReadsHeaderAndFooterAfterFootnotes(t *testing.T) {
+	const body, notes = "Body\r\n", "Footnote story\r\n"
+	const header, footer = "Running title\r\n\r\n", "Page \x13PAGE\x149\x15\r\n\r\n"
+	const stories = header + footer + "\r\n"
+	le := binary.LittleEndian
+	data := append(make([]byte, flatWordHeaderSize), body+notes+stories...)
+	le.PutUint16(data, flatWord2Signature)
+	le.PutUint16(data[2:], 45)
+	le.PutUint32(data[fib6FcMin:], flatWordHeaderSize)
+	le.PutUint32(data[fib6FcMac:], uint32(len(data)))
+	le.PutUint32(data[fib6CcpText:], uint32(len(body)))
+	le.PutUint32(data[fib6CcpFtn:], uint32(len(notes)))
+	le.PutUint32(data[fib6CcpHdd:], uint32(len(stories)))
+
+	offset := uint32(len(data))
+	data = append(data, 4, 128, 0x0a, 125, 1) // Normal header/footer and page restart.
+	le.PutUint32(data[0x7c:], uint32(len(data)))
+	le.PutUint16(data[0x80:], 14)
+	sectionTable := make([]byte, 14)
+	le.PutUint32(sectionTable[4:], uint32(len(body)))
+	le.PutUint32(sectionTable[10:], offset)
+	data = append(data, sectionTable...)
+
+	le.PutUint32(data[0x9a:], uint32(len(data)))
+	le.PutUint16(data[0x9e:], 16)
+	for _, cp := range []uint32{0, uint32(len(header)), uint32(len(header) + len(footer)), uint32(len(stories) + 4)} {
+		data = le.AppendUint32(data, cp)
+	}
+	sections, err := Read(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sections[0].StartingNumber != 1 || !sections[0].RestartNumber {
+		t.Fatalf("unexpected page restart: %+v", sections[0])
+	}
+	h, f := sections[0].Furniture[OddHeader], sections[0].Furniture[OddFooter]
+	if len(h) != 1 || h[0].Text != "Running title" || len(f) != 1 || f[0].Text != "Page "+string(PageNumberMarker) {
+		t.Fatalf("header=%+v footer=%+v", h, f)
+	}
+	if blocks := sections[0].Blocks; len(blocks) != 1 || blocks[0].Text != "Body" {
+		t.Fatalf("unexpected body: %+v", blocks)
+	}
+}

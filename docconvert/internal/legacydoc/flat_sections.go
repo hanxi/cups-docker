@@ -22,6 +22,7 @@ func flatWordTable(data []byte, slot int) ([]byte, error) {
 func flatWordSections(data []byte, bodyLength int, word1 bool) ([]sectionRange, error) {
 	le := binary.LittleEndian
 	base := defaultSection()
+	base.StartingNumber = 1
 	if word1 {
 		dop, err := flatWordTable(data, 0x106)
 		if err != nil {

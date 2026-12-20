@@ -34,7 +34,14 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	}
 	first, last := le.Uint32(data[fib6FcMin:]), le.Uint32(data[fib6FcMac:])
 	count := le.Uint32(data[fib6CcpText:])
-	if first < flatWordHeaderSize || last < first || uint64(last) > uint64(len(data)) || count > 16<<20 {
+	footnotes, headers := le.Uint32(data[fib6CcpFtn:]), le.Uint32(data[fib6CcpHdd:])
+	storyEnd := uint64(count)
+	if headers > 0 {
+		storyEnd += uint64(footnotes) + uint64(headers)
+	} else {
+		footnotes = 0
+	}
+	if first < flatWordHeaderSize || last < first || uint64(last) > uint64(len(data)) || storyEnd > 16<<20 {
 		return nil, fmt.Errorf("%w: invalid flat Word text bounds", extraction.ErrMalformedDocument)
 	}
 	doc := document{filename: printableFileBase(filename), stream: data, word6: true,
@@ -49,8 +56,8 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 		if err != nil {
 			return nil, err
 		}
-		if pieces[0].cpStart != 0 || pieces[len(pieces)-1].cpEnd < int(count) {
-			return nil, fmt.Errorf("%w: flat Word pieces do not cover body text", extraction.ErrMalformedDocument)
+		if pieces[0].cpStart != 0 || pieces[len(pieces)-1].cpEnd < int(storyEnd) {
+			return nil, fmt.Errorf("%w: flat Word pieces do not cover printable stories", extraction.ErrMalformedDocument)
 		}
 		for _, piece := range pieces {
 			if piece.fc < flatWordHeaderSize || uint64(piece.fc)+uint64(piece.cpEnd-piece.cpStart) > uint64(len(data)) {
@@ -59,12 +66,12 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 		}
 		doc.pieces = pieces
 	} else {
-		if count > last-first {
-			return nil, fmt.Errorf("%w: flat Word body exceeds text stream", extraction.ErrMalformedDocument)
+		if storyEnd > uint64(last-first) {
+			return nil, fmt.Errorf("%w: flat Word stories exceed text stream", extraction.ErrMalformedDocument)
 		}
-		doc.pieces = []piece{{cpEnd: int(count), fc: int(first), compressed: true}}
+		doc.pieces = []piece{{cpEnd: int(storyEnd), fc: int(first), compressed: true}}
 	}
-	if err := doc.readRegions(int(count), 0, 0, 0, 0, 0); err != nil {
+	if err := doc.readRegions(int(count), int(footnotes), int(headers), 0, 0, 0); err != nil {
 		return nil, err
 	}
 	ranges, err := flatWordSections(data, int(count), version == 33)
@@ -86,6 +93,9 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 			return nil, err
 		}
 		sections = append(sections, page)
+	}
+	if err := doc.readFlatWordHeaders(ctx, data, sections, version == 33); err != nil {
+		return nil, err
 	}
 	return sections, nil
 }

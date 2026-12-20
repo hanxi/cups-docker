@@ -274,6 +274,56 @@ func TestLegacySlideTabStopAlignment(t *testing.T) {
 	}
 }
 
+func TestPowerPoint2TabPastRulerWrapsTheNextFieldToTheLeft(t *testing.T) {
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const text = "Ships\tD\t725,000\tTrading Goods\t    \t250,000\tWeapons\t    \t50,000"
+	box := legacyppt.Element{
+		Width: 540, Height: 180, Text: text,
+		TextBox: &legacyppt.TextBox{Paragraphs: []legacyppt.TextParagraph{{
+			Text: text, FontSize: 18, WrapTabsPastRuler: true,
+			TabStops: []legacyppt.TextTabStop{
+				{Position: 366.5, Kind: legacyppt.TabDecimal},
+				{Position: 489.5, Kind: legacyppt.TabDecimal},
+			},
+		}}},
+	}
+	parts, _, err := l.measureLegacySlideText(box, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, lastY := 0, -1.0
+	var label string
+	want := [][2]string{{"Ships", "725,000"}, {"Trading Goods", "250,000"}, {"Weapons", "50,000"}}
+	for _, part := range parts {
+		if part.y != lastY {
+			lastY, label = part.y, part.text
+			if math.Abs(part.x) > .01 {
+				t.Fatalf("row starts with %q at %g", label, part.x)
+			}
+		}
+		if !strings.ContainsRune(part.text, ',') {
+			continue
+		}
+		if row >= len(want) || label != want[row][0] || part.text != want[row][1] {
+			t.Fatalf("row %d pairs %q with %q", row, label, part.text)
+		}
+		width, err := l.pdf.MeasureTextWidth(part.text)
+		if err != nil || math.Abs(part.x+width-489.5) > .01 {
+			t.Fatalf("%q ends at %g, err = %v", part.text, part.x+width, err)
+		}
+		row++
+	}
+	if row != len(want) {
+		t.Fatalf("found %d complete rows, want %d", row, len(want))
+	}
+}
+
 func TestLegacySlideFitsPlaceholderWithSubstitutedFont(t *testing.T) {
 	ctx := t.Context()
 	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)

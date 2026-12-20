@@ -200,8 +200,8 @@ func (l *layout) measureLegacySlideTextAtScale(box legacyppt.Element, scale, fon
 		}
 		var lines []officeLine
 		if style.NoWrap {
-			lines, err = wrapOfficeLineSpans(l.ctx, body, width, width, func(line string, _ float64, _ int) (int, bool, error) {
-				return len(line), false, nil
+			lines, err = wrapOfficeLineSpans(l.ctx, body, width, width, func(line string, _ float64, _ int) (int, int, error) {
+				return len(line), len(line), nil
 			})
 		} else {
 			lines, err = l.wrapLegacySlideText(body, runs, size, rightEdge-left, rightEdge-start, rightEdge-first, tabs)
@@ -365,11 +365,20 @@ func (l *layout) wrapLegacySlideText(text string, runs []legacyppt.TextRun, defa
 	if err := l.setFont(reference); err != nil {
 		return nil, err
 	}
-	return wrapOfficeLineSpans(l.ctx, text, width, firstWidth, func(line string, available float64, start int) (int, bool, error) {
+	return wrapOfficeLineSpans(l.ctx, text, width, firstWidth, func(line string, available float64, start int) (int, int, error) {
 		run := slideTextRunIndex(runs, start)
-		return fitOfficeLine(line, available, start, nil, func(offset int, _ string, r rune, measured float64) (float64, error) {
+		wrapTab := -1
+		end, _, err := fitOfficeLine(line, available, start, nil, func(offset int, _ string, r rune, measured float64) (float64, error) {
 			if r == '\t' {
-				return tabs.advance(rulerWidth-available+measured, offset), nil
+				advance, explicit := tabs.advance(rulerWidth-available+measured, offset)
+				if tabs.wrapPastRuler && !explicit && offset > start &&
+					measured+advance+tabs.fields[offset].width > available {
+					// The field starts a new row at the left margin. Do not
+					// reapply the separating tab on that row.
+					wrapTab = offset - start
+					return available + 1, nil
+				}
+				return advance, nil
 			}
 			size := defaultSize
 			face := legacydoc.DefaultFont
@@ -386,6 +395,11 @@ func (l *layout) wrapLegacySlideText(text string, runs []legacyppt.TextRun, defa
 			advance, err := l.officeGlyphWidth(r)
 			return advance * size / reference, err
 		})
+		next := end
+		if end == wrapTab {
+			next++
+		}
+		return end, next, err
 	})
 }
 
@@ -411,7 +425,8 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 		end := min(span.end, run.End)
 		if tabs != nil {
 			if body[start] == '\t' {
-				width += tabs.advance(origin+width, start)
+				advance, _ := tabs.advance(origin+width, start)
+				width += advance
 				start++
 				if start == run.End {
 					index++

@@ -90,6 +90,7 @@ func (r ppt2Ruler) apply(text ppt2TextBlock) {
 		}
 		p := &text.paragraphs[i]
 		p.TabStops = r.tabs
+		p.WrapTabsPastRuler = len(r.tabs) != 0
 		if int(level) < len(r.outlines) {
 			o := r.outlines[level]
 			p.LeftMargin, p.FirstMargin = o.left, o.first

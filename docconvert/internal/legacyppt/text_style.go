@@ -35,6 +35,7 @@ type TextParagraph struct {
 	LeftMargin, FirstMargin    float64
 	DefaultTab                 float64
 	TabStops                   []TextTabStop
+	WrapTabsPastRuler          bool
 	Bullet                     rune
 	BulletSize                 int16
 	BulletColor                TextColor

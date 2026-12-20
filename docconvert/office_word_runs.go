@@ -161,8 +161,9 @@ func (l *layout) wordRunSpans(text wordRunText, width float64) ([]officeLine, er
 }
 
 func (l *layout) wordRunSpansWithFirstWidth(text wordRunText, width, firstWidth float64) ([]officeLine, error) {
-	return wrapOfficeLineSpans(l.ctx, text.text, width, firstWidth, func(line string, available float64, start int) (int, bool, error) {
-		return l.fitWordRuns(text, line, start, available)
+	return wrapOfficeLineSpans(l.ctx, text.text, width, firstWidth, func(line string, available float64, start int) (int, int, error) {
+		end, _, err := l.fitWordRuns(text, line, start, available)
+		return end, end, err
 	})
 }
 

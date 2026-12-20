@@ -245,12 +245,13 @@ func (l *layout) wrapOfficeLines(text string, width float64, atoms map[int]int) 
 }
 
 func (l *layout) wrapOfficeLinesWithFirstWidth(text string, width, firstWidth float64, atoms map[int]int) ([]officeLine, error) {
-	return wrapOfficeLineSpans(l.ctx, text, width, firstWidth, func(line string, available float64, start int) (int, bool, error) {
-		return l.officeLineEnd(line, available, start, atoms)
+	return wrapOfficeLineSpans(l.ctx, text, width, firstWidth, func(line string, available float64, start int) (int, int, error) {
+		end, _, err := l.officeLineEnd(line, available, start, atoms)
+		return end, end, err
 	})
 }
 
-func wrapOfficeLineSpans(ctx context.Context, text string, width, firstWidth float64, fit func(string, float64, int) (int, bool, error)) ([]officeLine, error) {
+func wrapOfficeLineSpans(ctx context.Context, text string, width, firstWidth float64, fit func(string, float64, int) (end, next int, err error)) ([]officeLine, error) {
 	var lines []officeLine
 	offset := 0
 	for line := range strings.SplitSeq(text, "\n") {
@@ -267,15 +268,15 @@ func wrapOfficeLineSpans(ctx context.Context, text string, width, firstWidth flo
 			if len(lines) == 0 {
 				available = firstWidth
 			}
-			end, _, err := fit(line, available, lineStart)
+			end, next, err := fit(line, available, lineStart)
 			if err != nil {
 				return nil, err
 			}
 			lines = append(lines, officeLine{lineStart, lineStart + end})
-			if end < len(line) {
-				next := strings.TrimLeft(line[end:], " ")
-				lineStart += len(line) - len(next)
-				line = next
+			if next < len(line) {
+				remainder := strings.TrimLeft(line[next:], " ")
+				lineStart += len(line) - len(remainder)
+				line = remainder
 				continue
 			}
 			line = ""

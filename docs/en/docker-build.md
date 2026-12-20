@@ -36,7 +36,7 @@ The Web-only target sets `SCAN_DEVICES_CACHE_TTL=0` to skip scanner cache prewar
 
 ## Multi-Architecture Builds
 
-The frontend uses `node:22-slim` and `npm ci` for amd64, arm/v7, and arm64. The backend builds with `CGO_ENABLED=0`; Web document conversion uses pure Go and browser WASM. The Web font layer installs only fontconfig and basic Latin fonts. CJK print fonts and Ghostscript are installed only in `cups-runtime`.
+The frontend uses `node:22-slim` and `npm ci` on the builder's architecture, which also compiles the browser WASM. Web and Web Lite cross-compile amd64, arm64, and arm/v7 executables with `CGO_ENABLED=0` and use `GOARM=7` for arm/v7. Debian runtime layers install packages for the target architecture as needed. The Web font layer installs only fontconfig and basic Latin fonts. CJK print fonts and Ghostscript are installed in `cups-runtime`.
 
 Web Lite uses the `web_lite` build tag to omit server-side document conversion modules and embedded fonts. Its executable target is at most 20 MiB. The browser prepares PDFs; Lite accepts them and handles recording and print submission.
 

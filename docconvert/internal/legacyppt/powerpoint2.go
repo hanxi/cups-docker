@@ -38,8 +38,7 @@ type ppt2Deck struct {
 }
 
 type ppt2SlideRef struct {
-	id        int
-	previous  int
+	id        uint32
 	textID    int
 	frameID   int
 	frames    int
@@ -75,23 +74,22 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 		return nil, malformed("invalid PowerPoint 2.0 slide-chain head %d", headID)
 	}
 	chain := make([]ppt2SlideRef, 0, 32)
-	seen := make(map[int]bool)
-	for id := headID; id != 0xffff; {
+	seen := make(map[uint32]bool)
+	for id := uint32(headID); id != 0xffff && id != 0xffffffff; {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if id < 0 || id >= len(deck.zones) || seen[id] {
+		if id >= uint32(len(deck.zones)) || seen[id] {
 			return nil, malformed("invalid or cyclic PowerPoint 2.0 slide chain at zone %d", id)
 		}
 		if len(chain) >= ppt2MaxSlides+1 {
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 slide count exceeds limit", ErrUnsupportedLayout)
 		}
 		seen[id] = true
-		zone, valid := deck.zone(id)
+		zone, valid := deck.zone(int(id))
 		if !valid || len(zone) != ppt2SlideRecordSize {
 			return nil, malformed("PowerPoint 2.0 slide zone %d has an invalid size", id)
 		}
-		previous := int(binary.LittleEndian.Uint32(zone))
 		textID := int(binary.LittleEndian.Uint16(zone[12:]))
 		frameID := int(binary.LittleEndian.Uint16(zone[16:]))
 		frameCount := int(binary.LittleEndian.Uint16(zone[18:]))
@@ -99,14 +97,11 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 frame count exceeds limit", ErrUnsupportedLayout)
 		}
 		chain = append(chain, ppt2SlideRef{
-			id: id, previous: previous, textID: textID, frameID: frameID,
+			id: id, textID: textID, frameID: frameID,
 			frames: frameCount, useMaster: zone[20] != 0,
 			scheme: int(binary.LittleEndian.Uint16(zone[24:])),
 		})
-		if previous == 0xffffffff {
-			break
-		}
-		id = previous
+		id = binary.LittleEndian.Uint32(zone)
 	}
 	if len(chain) < 2 {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 presentation has no slides", ErrUnsupportedLayout)

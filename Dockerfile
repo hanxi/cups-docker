@@ -22,9 +22,8 @@ ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
 # ═══════════════════════════════════════════════════════════════
-# Vue I18n 和 PDF.js 的锁定版本要求 Node 22。node:22-slim 覆盖
-# linux/amd64、linux/arm64、linux/arm/v7，npm ci 使用相同的锁文件。
-FROM node:22-slim AS frontend-source
+# Vue I18n 和 PDF.js 的锁定版本要求 Node 22。静态资源只需在构建机生成。
+FROM --platform=$BUILDPLATFORM node:22-slim AS frontend-source
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund --prefer-offline
@@ -57,7 +56,7 @@ RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
 # ═══════════════════════════════════════════════════════════════
-FROM golang:1.26 AS server-build-source
+FROM --platform=$BUILDPLATFORM golang:1.26 AS server-build-source
 WORKDIR /src
 
 # 构建期注入版本号（Issue #26）：
@@ -68,6 +67,9 @@ WORKDIR /src
 ARG VERSION="dev"
 ARG BUILD_CHANNEL=""
 ARG BUILD_COMMIT=""
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
 
 # copy go modules and source
 COPY go.mod go.sum ./
@@ -81,13 +83,14 @@ FROM server-build-source AS builder
 COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 
 # Build the Go binary (frontend must be built before this step in CI/local)
-RUN CGO_ENABLED=0 GOOS=linux \
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
     go build \
       -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
       -o /out/cups-web ./cmd/server
 
 FROM server-build-source AS lite-builder
-RUN CGO_ENABLED=0 GOOS=linux go build -tags web_lite -trimpath \
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
+    go build -tags web_lite -trimpath \
     -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
     -o /out/cups-web ./cmd/server \
     && bytes="$(wc -c < /out/cups-web)" \

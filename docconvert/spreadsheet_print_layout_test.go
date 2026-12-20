@@ -137,6 +137,49 @@ func TestXLSXPrintWrapsOnlyStyledCellsAndAlignsNumbers(t *testing.T) {
 	}
 }
 
+func TestXLSXPrintLastColumnSpillsInAutomaticArea(t *testing.T) {
+	const sheet = "Sheet1"
+	const value = "Unwrapped text in the last column"
+	book := excelize.NewFile()
+	defer book.Close()
+	if err := book.SetCellValue(sheet, "B2", value); err != nil {
+		t.Fatal(err)
+	}
+	assertFits := func(t *testing.T, wantFits bool) {
+		t.Helper()
+		input, err := book.WriteToBuffer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := printLayoutTestList(t, input.Bytes())
+		for _, item := range list.Items {
+			run, ok := item.(*displaylist.TextRun)
+			if !ok || len(run.Glyphs) != len(value) {
+				continue
+			}
+			if run.Clip < 0 || run.Clip >= len(list.Clips) {
+				t.Fatal("cell text has no print clip")
+			}
+			last := run.Glyphs[len(run.Glyphs)-1]
+			fits := last.Origin.X+last.Advance <= list.Clips[run.Clip].Bounds.X1
+			if fits != wantFits {
+				t.Errorf("last glyph fits in print clip = %t, want %t", fits, wantFits)
+			}
+			return
+		}
+		t.Fatal("missing unwrapped cell text")
+	}
+	t.Run("automatic", func(t *testing.T) { assertFits(t, true) })
+	t.Run("explicit", func(t *testing.T) {
+		if err := book.SetDefinedName(&excelize.DefinedName{
+			Name: "_xlnm.Print_Area", Scope: sheet, RefersTo: sheet + "!$A$1:$B$2",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		assertFits(t, false)
+	})
+}
+
 func TestXLSXPrintGridlinesRequireWorksheetPrintOptions(t *testing.T) {
 	book := excelize.NewFile()
 	defer book.Close()

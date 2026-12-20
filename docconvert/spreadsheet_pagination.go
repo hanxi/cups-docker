@@ -195,6 +195,7 @@ type sheetPagination struct {
 	furniture                  *excelize.HeaderFooterOptions
 	headerOffset, footerOffset float64
 	firstPageNumber            int
+	automaticAreaRight         int
 	centerVertically           bool
 	clipDrawingColumns         bool
 	fixedRowGeometry           bool
@@ -210,6 +211,7 @@ type sheetPlacedCell struct {
 	lines                     []string
 	richLines                 []wordRunLine
 	clipRight                 int
+	spillToMargin             bool
 	wrap                      bool
 	alignment                 biff.HorizontalAlignment
 	fontSize                  float64
@@ -481,6 +483,9 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 						}
 						placement.clipRight = next
 					}
+					// Unwrapped text can extend past the last used column into
+					// blank cells on this page without creating another page.
+					placement.spillToMargin = placement.clipRight == pane.area.right && pane.area.right == sheet.automaticAreaRight
 				}
 			}
 			paint.cells = append(paint.cells, placement)
@@ -701,6 +706,9 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 		}
 		if cell.clipRight != 0 {
 			right := pane.xs[cell.clipRight-pane.area.left+1]
+			if cell.spillToMargin {
+				right = max(right, sheet.l.width-sheet.l.right)
+			}
 			bottom := sheet.l.y + heights[cell.r.bottom-row+1]
 			sheet.l.pdf.SaveGraphicsState()
 			sheet.l.pdf.ClipPolygon([]gopdf.Point{{X: x, Y: y}, {X: right, Y: y}, {X: right, Y: bottom}, {X: x, Y: bottom}})

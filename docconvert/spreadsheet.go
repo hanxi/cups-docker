@@ -39,7 +39,7 @@ func readRange(value string) (cellRange, error) {
 	return cellRange{x1, y1, x2, y2}, nil
 }
 
-func sheetPrintAreas(book *excelize.File, sheet string, rows [][]string, metadata sheetPrintData) ([]cellRange, error) {
+func sheetPrintAreas(book *excelize.File, sheet string, rows [][]string, metadata sheetPrintData) (areas []cellRange, automatic bool, err error) {
 	quoted := "'" + strings.ReplaceAll(sheet, "'", "''") + "'!"
 	unquoted := sheet + "!"
 	var formula string
@@ -57,19 +57,18 @@ func sheetPrintAreas(book *excelize.File, sheet string, rows [][]string, metadat
 			formula = expression
 		}
 	}
-	var areas []cellRange
 	for formula != "" {
 		address, scoped := strings.CutPrefix(formula, quoted)
 		if !scoped {
 			address, scoped = strings.CutPrefix(formula, unquoted)
 		}
 		if !scoped && !local {
-			return nil, ErrInvalidOfficeDocument
+			return nil, false, ErrInvalidOfficeDocument
 		}
 		ref, next, more := strings.Cut(address, ",")
 		formula = strings.TrimSpace(next)
 		if more && formula == "" {
-			return nil, ErrInvalidOfficeDocument
+			return nil, false, ErrInvalidOfficeDocument
 		}
 		ref = strings.TrimSpace(ref)
 		if ref == "#REF!" {
@@ -77,21 +76,21 @@ func sheetPrintAreas(book *excelize.File, sheet string, rows [][]string, metadat
 		}
 		area, err := readRange(ref)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(areas) >= maxPages {
-			return nil, ErrOfficeTooLarge
+			return nil, false, ErrOfficeTooLarge
 		}
 		areas = append(areas, area)
 	}
 	if len(areas) != 0 {
-		return areas, nil
+		return areas, false, nil
 	}
 	area := cellRange{left: 1, top: 1, right: max(1, metadata.cols), bottom: max(1, len(rows), metadata.rows)}
 	for _, row := range rows {
 		area.right = max(area.right, len(row))
 	}
-	return []cellRange{area}, nil
+	return []cellRange{area}, true, nil
 }
 
 func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, length int64, files map[string]*zip.File, chosen, filename string, dst io.Writer, warnings map[OfficeWarning]bool, legacy *legacyxls.Workbook) error {
@@ -271,7 +270,7 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 		cells := drawingCells(drawing.anchor)
 		metadata.cols, metadata.rows = max(metadata.cols, cells.right), max(metadata.rows, cells.bottom)
 	}
-	areas, err := sheetPrintAreas(book, name, rows, metadata)
+	areas, automaticArea, err := sheetPrintAreas(book, name, rows, metadata)
 	if err != nil {
 		return err
 	}
@@ -346,6 +345,9 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 		}
 		l.top, l.bottom = top, bottom
 		part := sheet
+		if automaticArea && area.right < excelize.MaxColumns {
+			part.automaticAreaRight = area.right
+		}
 		var pages []sheetPage
 		if fitToPage {
 			pages, err = part.fitPages(area, titleRows, titleCols, centerHorizontally, fit, budget)

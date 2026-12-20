@@ -38,6 +38,9 @@ func NewFrontendServer(root fs.FS) http.Handler {
 		}
 		// attempt to stat the file in the embedded fs
 		if _, err := fs.Stat(root, p); err == nil {
+			if p == "index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -61,6 +64,7 @@ func NewFrontendServer(root fs.FS) http.Handler {
 			modTime = fi.ModTime()
 		}
 
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", modTime, bytes.NewReader(data))
 	})
 }

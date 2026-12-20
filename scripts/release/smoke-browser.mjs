@@ -140,7 +140,7 @@ async function checkServerFallback(context) {
     return true
   }
   await withPrintPage(context, 'Web server fallback', handleDialog, async page => {
-    await page.route('**/docconvert/docconvert.wasm', route => route.abort())
+    await page.route(url => url.pathname === '/docconvert/docconvert.wasm', route => route.abort())
     await page.evaluate(() => {
       const fetchFromServer = window.fetch.bind(window)
       window.fetch = async (input, options) => {
@@ -192,6 +192,13 @@ async function inspectPDF(pdf, check) {
 
 async function checkFixture(context, file, expectedPages) {
   await withPrintPage(context, file, message => message === layoutWarning && 'accept', async page => {
+    const documentAssets = new Map()
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname === '/docconvert-worker.js' || url.pathname.startsWith('/docconvert/')) {
+        documentAssets.set(url.pathname, url.searchParams.get('v'))
+      }
+    })
     await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL(file, corpus)))
     await page.getByRole('button', { name: 'Convert to PDF', exact: true }).click()
     const pdf = await printPreview(page, expectedPages)
@@ -201,6 +208,11 @@ async function checkFixture(context, file, expectedPages) {
       const contents = await Promise.all(pages.map(source => source.getTextContent()))
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
       if (file === 'office/hello.ofd') {
+        const revision = documentAssets.get('/docconvert-worker.js')
+        assert.match(revision, /^[a-f0-9]{64}$/, 'document worker is loaded by asset revision')
+        for (const asset of ['wasm_exec.js', 'docconvert.wasm', 'NotoSansSC.ttf']) {
+          assert.equal(documentAssets.get(`/docconvert/${asset}`), revision, `${asset} uses the worker revision`)
+        }
         assert.ok(contents[0].items.some(item => item.str === 'Hello, World!'), 'OFD title is searchable as a single run')
         assert.match(pdf.toString('latin1'), /\/BaseFont\s*\/[A-Z]{6}\+UKaiCN\b/, 'printed OFD embeds the Kai fallback')
       }
@@ -281,7 +293,7 @@ async function checkPrintAfterPreviewFailure(context) {
       await worker.promise
       await route.abort()
     })
-    await page.route('**/docconvert/docconvert.wasm', route => route.abort())
+    await page.route(url => url.pathname === '/docconvert/docconvert.wasm', route => route.abort())
     await page.route('**/api/print', route => {
       submissions++
       return route.continue()

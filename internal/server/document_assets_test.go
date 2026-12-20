@@ -114,8 +114,9 @@ func TestFrontendStillServesUnpackagedDocumentAssetAndSPA(t *testing.T) {
 		"docconvert/docconvert.wasm": {Data: []byte("unpackaged WASM")},
 	})
 	for path, body := range map[string]string{
-		"/docconvert/docconvert.wasm": "unpackaged WASM",
-		"/print":                      "<title>Print</title>",
+		"/docconvert/docconvert.wasm?v=revision": "unpackaged WASM",
+		"/":                                      "<title>Print</title>",
+		"/print":                                 "<title>Print</title>",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Accept-Encoding", "gzip")
@@ -123,6 +124,9 @@ func TestFrontendStillServesUnpackagedDocumentAssetAndSPA(t *testing.T) {
 		site.ServeHTTP(res, req)
 		if res.Code != 200 || res.Header().Get("Content-Encoding") != "" || res.Body.String() != body {
 			t.Fatalf("%s: unexpected fallback response %d %v %q", path, res.Code, res.Header(), res.Body.String())
+		}
+		if (path == "/" || path == "/print") && res.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: app entry point must revalidate to pick up a new asset revision", path)
 		}
 	}
 }

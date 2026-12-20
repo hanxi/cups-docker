@@ -1,6 +1,12 @@
 // Font mounting adapted from hanxi/pdf-workbench (MIT). See docconvert/LICENSE-PDF-Workbench.
 // docx2pdf-go takes a font path. Expose the packaged font within this Worker.
 let nextFontDescriptor = 3;
+const revision = self.location.search
+
+function documentAsset(name) {
+  return './docconvert/' + name + revision
+}
+
 function mountFont(bytes, name) {
   const fs = self.fs;
   const descriptors = new Map();
@@ -43,13 +49,13 @@ function mountFont(bytes, name) {
 
 
 async function loadOfficeFont() {
-  const response = await fetch('./docconvert/NotoSansSC.ttf')
+  const response = await fetch(documentAsset('NotoSansSC.ttf'))
   if (!response.ok) throw new Error('Office conversion font is unavailable')
   return new Uint8Array(await response.arrayBuffer())
 }
 
 async function loadDOCXFonts(regular) {
-  const response = await fetch('./docconvert/DejaVuSans.ttf')
+  const response = await fetch(documentAsset('DejaVuSans.ttf'))
   if (!response.ok) throw new Error('Office fallback font is unavailable')
   const { bold, italic } = self.cupsWebDOCXStyleFonts()
   mountFont(regular, "/cups-web-office.ttf")
@@ -60,9 +66,9 @@ async function loadDOCXFonts(regular) {
 
 self.onmessage = async ({ data }) => {
   try {
-    importScripts('./docconvert/wasm_exec.js')
+    importScripts(documentAsset('wasm_exec.js'))
     const runtime = new Go()
-    const response = await fetch('./docconvert/docconvert.wasm')
+    const response = await fetch(documentAsset('docconvert.wasm'))
     if (!response.ok) throw new Error('Document WASM is unavailable')
     const mime = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()
     const { instance } = mime === 'application/wasm' && WebAssembly.instantiateStreaming

@@ -10,18 +10,20 @@ console.log = console.error
 delete globalThis.fs
 delete globalThis.path
 global.self = global
+global.location = { search: '?v=parity' }
+const relativeAsset = name => `./docconvert/${name}${location.search}`
 global.importScripts = url => {
-  if (url !== './docconvert/wasm_exec.js') throw new Error(`Unexpected script: ${url}`)
+  if (url !== relativeAsset('wasm_exec.js')) throw new Error(`Unexpected script: ${url}`)
   runInThisContext(readFileSync(join(assets, 'wasm_exec.js'), 'utf8'), { filename: url })
 }
 global.fetch = async url => {
   switch (url) {
-    case './docconvert/docconvert.wasm':
+    case relativeAsset('docconvert.wasm'):
       return new Response(readFileSync(join(assets, 'docconvert.wasm')),
         { headers: { 'Content-Type': 'application/wasm' } })
-    case './docconvert/NotoSansSC.ttf':
+    case relativeAsset('NotoSansSC.ttf'):
       return new Response(readFileSync(join(assets, 'NotoSansSC.ttf')))
-    case './docconvert/DejaVuSans.ttf':
+    case relativeAsset('DejaVuSans.ttf'):
       return new Response(readFileSync(join(assets, 'DejaVuSans.ttf')))
     default:
       throw new Error(`Unexpected fetch: ${url}`)

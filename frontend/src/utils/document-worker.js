@@ -91,7 +91,7 @@ async function processDocument(file, options, signal) {
 
 async function runDocumentWorker(message, transfer, signal) {
   signal.throwIfAborted()
-  const worker = new Worker(mount + 'docconvert-worker.js')
+  const worker = new Worker(mount + 'docconvert-worker.js' + __CUPS_DOC_ASSET_REVISION__)
   let timeout
   let cancel
   try {

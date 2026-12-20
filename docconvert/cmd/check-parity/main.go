@@ -27,6 +27,7 @@ func main() {
 	flag.StringVar(&opts.worker, "worker", "../frontend/public/docconvert-worker.js", "production worker script")
 	flag.StringVar(&opts.assets, "assets", "../frontend/public/docconvert", "directory with the WASM, runtime and Noto Sans SC assets")
 	flag.StringVar(&opts.referenceDir, "reference-dir", "", "compare against reference PDFs named <source filename>.pdf")
+	flag.BoolVar(&opts.requireReferenceMatch, "require-reference-match", false, "fail if a reference differs in page count, size, text or rendered pixels")
 	flag.StringVar(&opts.renderDir, "render-dir", "", "save 72 DPI PNGs for reference and Go pages in this directory")
 	flag.StringVar(&opts.watermark, "watermark-text", "", "apply this text to each PDF input before comparison")
 	flag.StringVar(&opts.pdfPrepare, "pdf-prepare", "", "apply repair, repair-fonts, or image preparation to PDF inputs")
@@ -45,6 +46,7 @@ func main() {
 type options struct {
 	worker, assets, referenceDir, renderDir, watermark string
 	pdfPrepare                                         string
+	requireReferenceMatch                              bool
 }
 
 func check(opts options, paths []string) error {
@@ -55,6 +57,9 @@ func check(opts options, paths []string) error {
 	}
 	if opts.pdfPrepare != "" && opts.watermark != "" {
 		return fmt.Errorf("-pdf-prepare and -watermark-text are mutually exclusive")
+	}
+	if opts.requireReferenceMatch && opts.referenceDir == "" {
+		return fmt.Errorf("-require-reference-match requires -reference-dir")
 	}
 	if opts.renderDir != "" {
 		if opts.referenceDir == "" {
@@ -152,9 +157,10 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, opts opti
 	if err != nil {
 		return fmt.Errorf("native PDF: %w", err)
 	}
+	var reference referenceComparison
 	if opts.referenceDir != "" {
 		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
-		err := checkReference(ctx, os.Stdout, opts.referenceDir, path, pages, pagePNGWriter(renders, "reference"))
+		reference, err = checkReference(ctx, os.Stdout, opts.referenceDir, path, pages, pagePNGWriter(renders, "reference"))
 		cancel()
 		if err != nil {
 			return err
@@ -204,6 +210,10 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, opts opti
 		}
 	}
 	fmt.Printf("%s: %d page(s) match, %d with searchable text, native warnings %v\n", path, len(pages), searchable, warnings)
+	if opts.requireReferenceMatch && !reference.matches() {
+		return fmt.Errorf("reference differs: page count %d -> %d, %d size, %d text, %d render differences",
+			reference.pages, reference.nativePages, reference.sizes, reference.texts, reference.renders)
+	}
 	return nil
 }
 

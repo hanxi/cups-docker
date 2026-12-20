@@ -47,6 +47,38 @@ func TestReferenceComparisonAcceptsPageBoxRounding(t *testing.T) {
 	}
 }
 
+func TestReferenceMatchRequiresEachPageToMatch(t *testing.T) {
+	page := pdfPage{width: 595.28, height: 841.89, text: "ﬁle 甲"}
+	reference := []pdfPage{page}
+	for _, tt := range []struct {
+		name   string
+		native []pdfPage
+		match  bool
+	}{
+		{"same output", []pdfPage{page}, true},
+		{"rounding and normalized text", []pdfPage{{width: 595.2756, height: 841.8898, text: "file\n甲"}}, true},
+		{"extra page", []pdfPage{page, page}, false},
+		{"missing page", nil, false},
+		{"page size", []pdfPage{{width: 612, height: 841.89, text: page.text}}, false},
+		{"text order", []pdfPage{{width: page.width, height: page.height, text: "甲 file"}}, false},
+		{"render", []pdfPage{{width: page.width, height: page.height, text: page.text, png: [32]byte{1}}}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := writeReferenceComparison(io.Discard, "source.pdf", reference, tt.native)
+			if result.matches() != tt.match {
+				t.Fatalf("comparison %+v, expected reference match %t", result, tt.match)
+			}
+		})
+	}
+}
+
+func TestRequiredReferenceMatchNeedsDirectory(t *testing.T) {
+	err := check(options{requireReferenceMatch: true}, []string{"sample.doc"})
+	if err == nil || !strings.Contains(err.Error(), "-require-reference-match requires -reference-dir") {
+		t.Fatalf("expected a missing reference directory error, got %v", err)
+	}
+}
+
 func TestReferenceImagesContainRenderedPages(t *testing.T) {
 	dir := t.TempDir()
 	var data bytes.Buffer
@@ -64,8 +96,9 @@ func TestReferenceImagesContainRenderedPages(t *testing.T) {
 	if err != nil || len(pages) != 1 {
 		t.Fatalf("rendered %d pages, err = %v", len(pages), err)
 	}
-	if err := checkReference(t.Context(), io.Discard, dir, "sample.doc", pages, pagePNGWriter(dir, "reference")); err != nil {
-		t.Fatal(err)
+	comparison, err := checkReference(t.Context(), io.Discard, dir, "sample.doc", pages, pagePNGWriter(dir, "reference"))
+	if err != nil || !comparison.matches() {
+		t.Fatalf("identical reference and candidate: comparison %+v, err %v", comparison, err)
 	}
 	for _, name := range []string{"page-0001-go.png", "page-0001-reference.png"} {
 		png, err := os.ReadFile(filepath.Join(dir, name))

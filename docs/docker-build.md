@@ -134,6 +134,10 @@ PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯�
 
 后续用 `check-parity -reference-dir` 复查上述样本，优先确认旧 Word 的分节分页和 Excel 图表的打印范围。每项记录文件、页码及参考 PDF。早期 PowerPoint 的原始样本及剩余覆盖缺口见下文。上述版式差异和样本缺口留待跟进，候选包可继续验证构建、安装及打印流程。
 
+候选提交 `3031914` 对上述七份 Office 和 OFD 样本以及 `SimpleScatterChart.xls` 重新对照。Office 参考来自安装了 Carlito 和 Caladea 的 LibreOffice 26.8.3.1 环境。八份文件共 15 页，原生 Go 与 WASM 一致，各文件的页数和可见字符数量均与独立参考一致。散点图样本在本次参考中为两页。散点图的两页和两份 PowerPoint 样本的第 2 页仍有文字顺序差异，全部 15 页仍有 72 DPI 像素差异。
+
+在同一 LibreOffice 26.8.3.1 环境中单独复测 `SimpleScatterChart.xls`，基础字体配置导出三页，安装 Carlito 和 Caladea 后导出两页。文档、LibreOffice 版本和导出命令相同，两次各用新配置目录。验收散点图的分页时需记录参考环境的字体。
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：
@@ -162,9 +166,12 @@ cd docconvert
 go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references -render-dir /path/to/review /path/to/corpus/*
+go run ./cmd/check-parity -reference-dir /path/to/approved-pdfs -require-reference-match /path/to/corpus/*
 ```
 
 `-render-dir` 会为每份文档创建独立目录，保存逐页参考图 `page-0001-reference.png` 和 Go 输出图 `page-0001-go.png`。报告列出目录路径，页数不同时也会保存未配对的页。默认只报告差异，指定该选项才会写出 PNG。
+
+`-require-reference-match` 适用于要求与已验收参考完全匹配的回归。页数不同，或任一对应页的尺寸、规范化文字、72 DPI 像素不同，命令会返回非零状态。页框应用下文的舍入容差。可同时指定 `-render-dir` 保留差异页供复查。比较独立排版引擎的输出时，可以先用报告和逐页图验收版式。
 
 Go/WASM 发布回归也会用实际浏览器 worker 对照 PDF 普通修复与图像版。可用 `-pdf-prepare repair` 或 `-pdf-prepare image` 单独复测 PDF 样本，另有 `-pdf-prepare repair-fonts` 用于对照已授权的字体修复。
 

@@ -13,26 +13,33 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func checkReference(ctx context.Context, report io.Writer, dir, source string, native []pdfPage, savePNG func(int, []byte) error) error {
+type referenceComparison struct {
+	pages, nativePages, sizes, texts, renders int
+}
+
+func (result referenceComparison) matches() bool {
+	return result.pages == result.nativePages && result.sizes == 0 && result.texts == 0 && result.renders == 0
+}
+
+func checkReference(ctx context.Context, report io.Writer, dir, source string, native []pdfPage, savePNG func(int, []byte) error) (referenceComparison, error) {
 	path := filepath.Join(dir, filepath.Base(source)+".pdf")
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open reference PDF: %w", err)
+		return referenceComparison{}, fmt.Errorf("open reference PDF: %w", err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("stat reference PDF %q: %w", path, err)
+		return referenceComparison{}, fmt.Errorf("stat reference PDF %q: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("reference PDF %q must be a regular file", path)
+		return referenceComparison{}, fmt.Errorf("reference PDF %q must be a regular file", path)
 	}
 	reference, err := describePDF(ctx, file, info.Size(), savePNG)
 	if err != nil {
-		return fmt.Errorf("read reference PDF %q: %w", path, err)
+		return referenceComparison{}, fmt.Errorf("read reference PDF %q: %w", path, err)
 	}
-	writeReferenceComparison(report, path, reference, native)
-	return nil
+	return writeReferenceComparison(report, path, reference, native), nil
 }
 
 func pagePNGWriter(dir, variant string) func(int, []byte) error {
@@ -45,14 +52,14 @@ func pagePNGWriter(dir, variant string) func(int, []byte) error {
 	}
 }
 
-func writeReferenceComparison(report io.Writer, path string, reference, native []pdfPage) {
+func writeReferenceComparison(report io.Writer, path string, reference, native []pdfPage) referenceComparison {
 	refText, refSearchable := referenceText(reference)
 	nativeText, nativeSearchable := referenceText(native)
 	missing, extra := countDifferentCharacters(refText, nativeText)
 	fmt.Fprintf(report, "reference %q: pages %d -> %d (searchable %d -> %d); missing visible characters %d, extra %d, same text sequence %t\n",
 		path, len(reference), len(native), refSearchable, nativeSearchable, missing, extra, refText == nativeText)
-	var sizes, texts, renders int
 	matched := min(len(reference), len(native))
+	result := referenceComparison{pages: len(reference), nativePages: len(native)}
 	for i := 0; i < matched; i++ {
 		old, next := reference[i], native[i]
 		// Independent exporters round page boxes at different precisions.
@@ -63,22 +70,23 @@ func writeReferenceComparison(report io.Writer, path string, reference, native [
 		sameRender := old.png == next.png
 		var changes []string
 		if !sameSize {
-			sizes++
+			result.sizes++
 			changes = append(changes, fmt.Sprintf("size %.2f x %.2f -> %.2f x %.2f pt", old.width, old.height, next.width, next.height))
 		}
 		if !sameText {
-			texts++
+			result.texts++
 			changes = append(changes, "text sequence")
 		}
 		if !sameRender {
-			renders++
+			result.renders++
 			changes = append(changes, "72 DPI render")
 		}
 		if len(changes) > 0 {
 			fmt.Fprintf(report, "  page %d differs: %s\n", i+1, strings.Join(changes, ", "))
 		}
 	}
-	fmt.Fprintf(report, "  %d paired pages compared; %d size, %d text, %d render differences\n", matched, sizes, texts, renders)
+	fmt.Fprintf(report, "  %d paired pages compared; %d size, %d text, %d render differences\n", matched, result.sizes, result.texts, result.renders)
+	return result
 }
 
 func normalizedVisibleText(text string) string {

@@ -128,6 +128,10 @@ PPT and PPTX use a proportional glyph for curly apostrophes between Latin letter
 
 Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel. Record the file, page, and reference PDF for each finding. The early PowerPoint samples and coverage gaps are listed below. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
 
+Candidate commit `3031914` compared the seven Office and OFD fixtures above plus `SimpleScatterChart.xls` again. The Office references came from LibreOffice 26.8.3.1 with Carlito and Caladea installed. Native Go and WASM matched across all 15 pages from the eight files. Each file matched its independent reference in page count and visible character count. The scatter-chart reference contained two pages in this run. Text order still differed on both scatter-chart pages and on page 2 of both PowerPoint fixtures. All 15 pages still had pixel differences at 72 DPI.
+
+In a separate test of `SimpleScatterChart.xls` in the same LibreOffice 26.8.3.1 installation, the base font set produced three pages. Installing Carlito and Caladea produced two pages. Both runs used the same document, LibreOffice version, and export command, with a fresh profile for each run. Record the reference environment's fonts when reviewing scatter-chart pagination.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.
@@ -156,9 +160,12 @@ cd docconvert
 go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references -render-dir /path/to/review /path/to/corpus/*
+go run ./cmd/check-parity -reference-dir /path/to/approved-pdfs -require-reference-match /path/to/corpus/*
 ```
 
 `-render-dir` creates a directory per document with page images such as `page-0001-reference.png` and `page-0001-go.png`. The report lists each directory, and pages with no counterpart are saved as well. By default the tool reports differences without writing PNGs.
+
+Use `-require-reference-match` for regression checks against approved PDFs that should match. A change in page count, page size, normalized text, or 72 DPI pixels makes the command exit with a nonzero status. Page boxes use the rounding tolerance below. Combine this flag with `-render-dir` to retain images for review. When comparing independent layout engines, use the report and page images to review layout.
 
 Release checks also compare standard PDF repair and image-only preparation through the production browser worker. Use `-pdf-prepare repair` or `-pdf-prepare image` to check an individual PDF, or `-pdf-prepare repair-fonts` to compare authorized font repair.
 

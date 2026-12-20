@@ -55,7 +55,7 @@ const contentScaleStyle = computed(() =>
 const superSample = computed(() => Math.min(3, Math.max(1, Math.ceil(props.contentScale))))
 
 // 预览失败时通知父组件，便于在外层展示"不影响打印"的提示
-const emit = defineEmits(['preview-failed', 'page-size'])
+const emit = defineEmits(['preview-failed', 'preview-settled', 'page-size'])
 
 const canvas = ref(null)
 const watermarkCanvas = ref(null)
@@ -220,9 +220,12 @@ function drawWatermark() {
 }
 
 async function onFallbackImageLoad({ target }) {
+  if (target.src !== fallbackImgUrl.value) return
   emit('page-size', { width: target.naturalWidth, height: target.naturalHeight })
   await nextTick()
+  if (target.src !== fallbackImgUrl.value) return
   drawWatermark()
+  emit('preview-settled', props.src)
 }
 
 async function renderPage(pageNum) {
@@ -337,6 +340,7 @@ async function renderPdf() {
     await renderPage(initialPage)
     if (myToken !== requestToken) return
     loading.value = false
+    emit('preview-settled', props.src)
   } catch (e) {
     if (e?.name === 'RenderingCancelledException') return
     await fallbackAfterPDFJSError(myToken, e, pdfDoc ? currentPage.value : undefined)
@@ -361,6 +365,7 @@ function failPreview(failure) {
   error.value = true
   loading.value = false
   emit('preview-failed', failure)
+  emit('preview-settled', props.src)
 }
 
 async function renderActivePage(pageNum) {
@@ -408,6 +413,7 @@ function nextPage() {
 
 watch(() => props.src, () => {
   const token = ++requestToken
+  loading.value = true
   resetFallback()
   nextTick(() => {
     if (token === requestToken) renderPdf()

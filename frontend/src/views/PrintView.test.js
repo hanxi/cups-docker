@@ -20,13 +20,21 @@ const printComponentStubs = {
   PrinterStatus: {}
 }
 
+function setupPrintView(component, props = {}, settlePreview = true) {
+  const state = component.setup(props, { expose: () => {}, emit: () => {} })
+  if (settlePreview) {
+    watch(state.effectivePreviewUrl, url => { state.settledPreviewUrl.value = url }, { flush: 'post' })
+  }
+  return state
+}
+
 test('single, combined and batch photos submit originals even when a PDF preview exists', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'photo-print-view-test' }).content
   for (const mode of ['single', 'combined', 'batch', 'single-no-mime', 'batch-no-mime']) {
     const requests = []
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value, jobStateText: () => '', printerChoiceLabel: choice => choice?.label || '',
       File, Blob, FormData, URL,
@@ -43,7 +51,7 @@ test('single, combined and batch photos submit originals even when a PDF preview
       ...printComponentStubs
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       if (mode === 'single') {
         assert.equal(state.previewStartPage.value, null)
@@ -115,7 +123,7 @@ test('print settings are remembered after printing and restored per printer (iss
   const mounted = []
   let siteDefault = null
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-    ref, computed, watch, onMounted: fn => mounted.push(fn), onUnmounted: () => {},
+    ref, computed, watch, nextTick, onMounted: fn => mounted.push(fn), onUnmounted: () => {},
     useI18n: () => i18n.global,
     readPreference: () => null, writePreference: () => {}, translateError: value => value, jobStateText: () => '', printerChoiceLabel: choice => choice?.label || '',
     File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
@@ -140,7 +148,7 @@ test('print settings are remembered after printing and restored per printer (iss
   const create = (username = 'alice') => {
     mounted.length = 0
     const scope = effectScope()
-    const state = scope.run(() => component.setup({ session: { username } }, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component, { session: { username } }))
     return { state, scope }
   }
 
@@ -270,7 +278,7 @@ test('Lite submits saved PDFs from history and prepares requested reprint change
   const stages = []
   const notices = []
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-    ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+    ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
     useI18n: () => i18n.global,
     readPreference: () => null, writePreference: () => {}, translateError: value => value,
     File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
@@ -308,7 +316,7 @@ test('Lite submits saved PDFs from history and prepares requested reprint change
     }
   })
   const scope = effectScope()
-  const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+  const state = scope.run(() => setupPrintView(component))
   try {
     const printer = 'ipp://localhost:631/printers/test'
     state.printer.value = printer
@@ -368,7 +376,7 @@ test('reverse even printing submits the prepared preview once and uses one-sided
     const prompts = []
     let attempts = 0
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
       File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
@@ -391,7 +399,7 @@ test('reverse even printing submits the prepared preview once and uses one-sided
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component, {}, scenario !== 'lite-preview'))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.orientation.value = 'landscape'
@@ -403,7 +411,14 @@ test('reverse even printing submits the prepared preview once and uses one-sided
         assert.equal(await state.prepareReversedPDF(source), prepared)
         assert.equal(state.reversedPreview.value.pdf, prepared)
       }
-      await state.uploadAndPrint()
+      const submission = state.uploadAndPrint()
+      if (scenario === 'lite-preview') {
+        await nextTick()
+        assert.equal(state.printing.value, true)
+        assert.ok(!requests.some(request => request.url === '/api/print'))
+        state.settledPreviewUrl.value = state.effectivePreviewUrl.value
+      }
+      await submission
       assert.equal(attempts, 1, scenario)
       assert.equal(prompts.length, !lite && failed ? 1 : 0, scenario)
       const conversions = requests.filter(request => request.url === '/api/convert')
@@ -439,7 +454,7 @@ test('Lite prepares single, combined and batch photos locally', async () => {
       new File(['two'], 'two.png', { type: 'image/png' })
     ]
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
       File, Blob, FormData, URL, AbortController,
@@ -468,7 +483,7 @@ test('Lite prepares single, combined and batch photos locally', async () => {
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.orientation.value = 'landscape'
@@ -516,7 +531,7 @@ test('text preview and printing share a PDF in Web and Lite', async () => {
     const confirmations = []
     let attempts = 0
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: key => key === 'print_mode' && scenario === 'lite-quick-text' ? 'text' : null,
       writePreference: () => {}, translateError: value => value,
@@ -541,7 +556,7 @@ test('text preview and printing share a PDF in Web and Lite', async () => {
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.orientation.value = 'landscape'
@@ -601,7 +616,7 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
     const acceptsUpload = scenario.endsWith('confirmed')
     let localAttempts = 0
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
       File, Blob, FormData, URL, AbortController,
@@ -633,7 +648,7 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
       ...printComponentStubs
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       if (scenario.startsWith('batch-')) state.batchFiles.value = [original]
@@ -693,7 +708,7 @@ test('PDF repair uploads only after approval and prepares an image PDF only afte
     const uploads = []
     let prompts = 0
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
       File, Blob, FormData, URL, AbortController,
@@ -723,7 +738,7 @@ test('PDF repair uploads only after approval and prepares an image PDF only afte
       ...printComponentStubs
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.processFile(original)
@@ -762,7 +777,7 @@ test('browser composition prints its preview PDF and uploads originals only afte
     const prompts = []
     const preview = new Blob(['finished preview'], { type: 'application/pdf' })
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       __CUPS_WEB_LITE__: item.lite,
       File, Blob, FormData, URL, AbortController,
@@ -784,7 +799,7 @@ test('browser composition prints its preview PDF and uploads originals only afte
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       state.printMode.value = item.mode
       state.printer.value = 'ipp://host/printers/main'
@@ -826,7 +841,7 @@ test('changing composition inputs cancels pending work and suppresses stale uplo
   let finish
   let signal
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-    ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+    ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
     useI18n: () => i18n.global,
     File, Blob, FormData, URL, AbortController,
     ...printSettings, ...printComponentStubs, isPhotoFile,
@@ -840,7 +855,7 @@ test('changing composition inputs cancels pending work and suppresses stale uplo
     }
   })
   const scope = effectScope()
-  const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+  const state = scope.run(() => setupPrintView(component))
   try {
     state.printMode.value = 'invoice'
     state.addInvoiceFiles([new File(['original'], 'invoice.pdf')])
@@ -867,7 +882,7 @@ test('custom scaling submits the scaled preview once and confirms server fallbac
     const original = new File(['original PDF'], 'source.pdf', { type: 'application/pdf' })
     const output = new Blob(['scaled PDF'], { type: 'application/pdf' })
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       __CUPS_WEB_LITE__: lite,
       __CUPS_GO_LEGACY_OFFICE__: lite,
       useI18n: () => i18n.global,
@@ -890,7 +905,7 @@ test('custom scaling submits the scaled preview once and confirms server fallbac
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    const state = scope.run(() => setupPrintView(component))
     try {
       if (lite) {
         for (const format of ['doc', 'xls', 'ppt']) {

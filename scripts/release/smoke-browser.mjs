@@ -106,6 +106,10 @@ async function printPreview(page, expectedPages, hashPreview = previewHash) {
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
     page.getByRole('button', { name: 'Start printing', exact: true }).click()
   ])
+  return checkPrintResponse(response, expectedPages, hash)
+}
+
+async function checkPrintResponse(response, expectedPages, hash) {
   const file = await submittedFile(response.request())
   assert.match(file.name, /\.pdf$/i)
   const pdf = Buffer.from(await file.arrayBuffer())
@@ -278,13 +282,36 @@ async function checkScaleAndReverse(context) {
       const href = document.querySelector('a[download][href^="blob:"]')?.href
       return href && href !== previous
     }, original)
-    const scaled = await download.getAttribute('href')
-    await page.getByText('Even pages (reverse order)', { exact: true }).click()
-    await page.waitForFunction(previous => {
-      const href = document.querySelector('a[download][href^="blob:"]')?.href
-      return href && href !== previous
-    }, scaled)
-    const pdf = await printPreview(page, 2)
+    await page.route('**/pdf.worker*.mjs', async route => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+      await route.continue()
+    })
+    await page.evaluate(() => {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (url, options) => {
+        if (url === '/api/print' && options?.method === 'POST') {
+          const canvas = Array.from(document.querySelectorAll('canvas')).find(node => {
+            return node.style.width && node.getBoundingClientRect().width
+          })
+          const pixels = canvas?.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+          window.smokePreviewWasDrawn = pixels?.some((value, index) =>
+            index % 4 === 0 && value < 240 && pixels[index + 3] > 0)
+          const href = document.querySelector('a[download][href^="blob:"]')?.href
+          window.smokePreviewAtPrint = originalFetch(href).then(response => response.arrayBuffer())
+            .then(bytes => crypto.subtle.digest('SHA-256', bytes))
+            .then(hash => Array.from(new Uint8Array(hash)))
+        }
+        return originalFetch(url, options)
+      }
+    })
+    const [response] = await Promise.all([
+      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
+      page.getByText('Even pages (reverse order)', { exact: true }).click()
+        .then(() => page.getByRole('button', { name: 'Start printing', exact: true }).click())
+    ])
+    assert.equal(await page.evaluate(() => window.smokePreviewWasDrawn), true, 'preview rendered before printing')
+    const hash = Buffer.from(await page.evaluate(() => window.smokePreviewAtPrint)).toString('hex')
+    const pdf = await checkPrintResponse(response, 2, hash)
     await inspectPDF(pdf, async doc => {
       assert.equal(doc.numPages, 2)
       for (const [index, label] of ['Page four', 'Page two'].entries()) {

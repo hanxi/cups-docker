@@ -323,6 +323,7 @@
             :scale-percent="scalePercent"
             :scale-applied="!!scaledPreview"
             :borderless="!!driverOptions.pageSize?.borderless"
+            @preview-settled="settledPreviewUrl = $event"
           />
         </div>
         <PrintRecordList ref="recordListRef" :records="printRecords" :loading="loadingRecords" :printers="printers" :current-printer="printer" :media-source-supported="printerInfo?.mediaSourceSupported || []" @refresh="loadPrintRecords" @reprint="handleReprint" />
@@ -410,7 +411,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
@@ -923,6 +924,19 @@ const scaledPreview = computed(() => {
   return result && result.source === scalingInput.value && result.percent === customPDFScale.value ? result : null
 })
 const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || watermarkedPreview.value?.url || previewUrl.value)
+const settledPreviewUrl = ref('')
+
+function waitForPDFPreview(url) {
+  if (settledPreviewUrl.value === url) return Promise.resolve(true)
+  return new Promise(resolve => {
+    const stop = watch([effectivePreviewUrl, settledPreviewUrl], ([current, settled]) => {
+      if (current === url && settled !== url) return
+      stop()
+      resolve(current === url)
+    }, { flush: 'sync' })
+  })
+}
+
 let scaleJob
 let batchScale
 
@@ -1870,6 +1884,17 @@ async function uploadAndPrint(forceAllowFallback = false) {
     : []
   if (stamp !== browserWatermark.value) return
   const convertedFile = reversedPDF || printPDF || watermarkedPDF || pdfBlob.value
+  if (convertedFile && photos.length === 0 && previewType.value === 'pdf' && effectivePreviewUrl.value) {
+    printing.value = true
+    try {
+      const url = effectivePreviewUrl.value
+      if (!await waitForPDFPreview(url)) return
+      await nextTick()
+      if (url !== effectivePreviewUrl.value || targetPrinter !== printer.value || sourceVersion !== imageConversionVersion) return
+    } finally {
+      printing.value = false
+    }
+  }
   const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()

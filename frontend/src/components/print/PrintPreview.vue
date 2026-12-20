@@ -25,7 +25,7 @@
             <img :alt="t('accessibility.preview')" :src="previewUrl" class="w-full h-full" :style="{ objectFit: printScaling === 'fill' ? 'cover' : 'contain' }" @load="onImageLoad" />
           </div>
         </div>
-        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="scaleApplied ? 1 : contentScale" @page-size="setPageSize" @preview-failed="onPreviewFailed" />
+        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="scaleApplied ? 1 : contentScale" @page-size="setPageSize" @preview-failed="onPreviewFailed" @preview-settled="$emit('preview-settled', $event)" />
         <div
           v-else-if="previewType === 'text'"
           class="p-3 text-[8px] leading-tight overflow-hidden h-full text-gray-700 dark:text-gray-300 whitespace-pre-wrap transition-transform duration-200"
@@ -50,6 +50,7 @@ import { ref, computed, watch } from 'vue'
 import PdfCanvas from './PdfCanvas.vue'
 
 const { t } = useI18n()
+defineEmits(['preview-settled'])
 
 const props = defineProps({
   selectedFile: { type: [File, null], default: null },

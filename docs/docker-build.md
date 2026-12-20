@@ -89,6 +89,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 本地已完成三种镜像的跨架构构建、amd64 浏览器到 CUPS 联调，以及 amd64 和 arm64 FPK 的结构校验。各项验证对应的提交在下方列出。交接候选仍需在同一提交上汇总 GitHub Actions 结果，并补齐两种架构的飞牛真机验收。
 
+候选提交 `c761cec` 重建了 Web、Web Lite 和 CUPS 的 amd64 镜像，使用 Chromium 145 通过桥接 TCP 和共享 Unix Socket 的完整打印联调。两种连接都验证了八份样本的 14 页可搜索 PDF 与预览一致、完整版回退前的上传确认、Lite 历史重打和本地翻页兜底，以及矢量修复和图像版确认。Web 和 Lite 均未包含 LibreOffice、Java、OFD JAR 或 Ghostscript。Lite 的可执行文件为 15,667,362 字节。该批镜像生成的 amd64 Web 和 CUPS FPK 均通过结构及 SHA-256 校验。
+
 推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
 
 同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。PDF.js 还会独立读取提交的 PDF，检查可搜索文字。PDF 修复测试验证文字和矢量描边得到保留，并验证取消图像版时预览保留原件，确认后才生成图像版。版式仍按独立参考 PDF 验收。

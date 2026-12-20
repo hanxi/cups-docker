@@ -6,6 +6,29 @@ import (
 	"testing"
 )
 
+func TestEarlyPrintNamesKeepLocalPrintAreaAndTitles(t *testing.T) {
+	record := func(name string, flags uint16, formula []byte) []byte {
+		data := le.AppendUint16(nil, flags)
+		data = append(data, 0, byte(len(name)))
+		data = le.AppendUint16(data, uint16(len(formula)))
+		data = append(data, name...)
+		data = append(data, formula...)
+		out := le.AppendUint16(nil, 0x0218)
+		out = le.AppendUint16(out, uint16(len(data)))
+		return append(out, data...)
+	}
+	data := record("Print_Area_MI", 0, []byte{0x2d, 1, 0, 8, 0, 2, 4})
+	data = append(data, record("\x07", 0x20, []byte{0x2d, 1, 0, 2, 0, 0, 255})...)
+	data = append(data, 0x0a, 0, 0, 0)
+	var sheet worksheet
+	if err := readEarlyPrintNames(t.Context(), data, &sheet); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sheet.printAreas, []string{"$C$2:$E$9"}) || sheet.rowTitles != "$2:$3" {
+		t.Fatalf("area = %v, row titles = %q", sheet.printAreas, sheet.rowTitles)
+	}
+}
+
 func TestBIFF5PrintNamesKeepRangesAndTitlesOnTheirOwnSheet(t *testing.T) {
 	sheets := []worksheet{{index: 0}, {index: 1}}
 	names := [][]byte{

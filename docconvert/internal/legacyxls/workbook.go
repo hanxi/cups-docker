@@ -35,32 +35,33 @@ type worksheet struct {
 }
 
 type sink struct {
-	ctx            context.Context
-	book           *excelize.File
-	sheet          string
-	next           int
-	remaining      int
-	metadata       []worksheet
-	workbookData   []byte
-	biff8          bool
-	oldBIFF        bool
-	earlyFontSize  float64
-	codePage       uint16
-	charts         map[int][]pendingChart
-	pictures       map[string][]Picture
-	shapes         map[string][]Shape
-	drawingFonts   []drawingFont
-	drawingPalette []uint32
-	pictureGroup   []byte
-	pictureStore   []artRecord
-	pictureCache   map[uint32]officeart.Picture
-	printGrids     map[string]bool
-	printHeadings  map[string]bool
-	printScales    map[string]int
-	cellFormats    map[string]map[int]biff.CellFormat
-	rowBreaks      map[string][]PageBreak
-	columnBreaks   map[string][]PageBreak
-	columnWidths   map[string]ColumnWidths
+	ctx                 context.Context
+	book                *excelize.File
+	sheet               string
+	next                int
+	remaining           int
+	metadata            []worksheet
+	workbookData        []byte
+	biff8               bool
+	oldBIFF             bool
+	earlyFontSize       float64
+	earlyFontDigitWidth float64
+	codePage            uint16
+	charts              map[int][]pendingChart
+	pictures            map[string][]Picture
+	shapes              map[string][]Shape
+	drawingFonts        []drawingFont
+	drawingPalette      []uint32
+	pictureGroup        []byte
+	pictureStore        []artRecord
+	pictureCache        map[uint32]officeart.Picture
+	printGrids          map[string]bool
+	printHeadings       map[string]bool
+	printScales         map[string]int
+	cellFormats         map[string]map[int]biff.CellFormat
+	rowBreaks           map[string][]PageBreak
+	columnBreaks        map[string][]PageBreak
+	columnWidths        map[string]ColumnWidths
 }
 
 // PageBreak follows After rows or columns and covers the inclusive
@@ -117,6 +118,9 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	var catalog workbookCatalog
 	if oldBIFF {
 		catalog = workbookCatalog{codePage: 1252, sheets: []worksheet{{name: "Sheet1"}}}
+		if err := readEarlyPrintNames(ctx, data, &catalog.sheets[0]); err != nil {
+			return nil, err
+		}
 	} else {
 		container, err := cfb.Open(data)
 		if err != nil {
@@ -179,6 +183,7 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 			rendered.NormalFontSize = 10
 		}
 		rendered.BandFontSize = rendered.NormalFontSize
+		rendered.NormalDigitWidth = adapter.earlyFontDigitWidth
 	}
 	rendered.ColumnWidths = adapter.columnWidths
 	rendered.RowBreaks = adapter.rowBreaks
@@ -446,7 +451,7 @@ func standardFontDigitAdvance(data []byte, biff8 bool) float64 {
 		name = string(data[:count])
 	}
 	switch strings.ToLower(name) {
-	case "arial", "liberation sans":
+	case "arial", "arial mt", "liberation sans":
 		return 1139.0 / 2048
 	case "times new roman", "liberation serif":
 		return 1024.0 / 2048

@@ -35,6 +35,7 @@ type CellFormat struct {
 	HasAlignment, Wrap bool
 	Numeric            bool
 	Horizontal         HorizontalAlignment
+	FontSize           float64
 }
 
 type HorizontalAlignment uint8
@@ -131,7 +132,11 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 	}
 	codePage := uint16(1252)
 	var formats earlyNumberFormats
-	var pending *[2]int
+	type oldFormulaCell struct {
+		row, col int
+		style    earlyXF
+	}
+	var pending *oldFormulaCell
 	count := 0
 	for off := 0; off < len(stream); {
 		if err := ctx.Err(); err != nil {
@@ -172,9 +177,11 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 		row, col, value, emit := 0, 0, "", false
 		numeric := false
 		var number float64
+		var style earlyXF
 		if version == 2 {
-			if len(d) >= 4 {
+			if len(d) >= 7 {
 				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
+				style = formats.cellStyle(version, d[4:7])
 			}
 			switch rid {
 			case 2:
@@ -209,7 +216,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 					value, number, emit, numeric = oldFormulaValue(d[7:15])
 					pending = nil
 					if !emit {
-						pending = &[2]int{row, col}
+						pending = &oldFormulaCell{row, col, style}
 					}
 				}
 			case 7:
@@ -218,7 +225,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 					if n > len(d)-1 {
 						n = len(d) - 1
 					}
-					row, col = pending[0], pending[1]
+					row, col, style = pending.row, pending.col, pending.style
 					value = decodeOldText(d[1:1+n], codePage)
 					emit = true
 					pending = nil
@@ -227,6 +234,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 		} else {
 			if len(d) >= 6 {
 				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
+				style = formats.cellStyle(version, d[4:6])
 			}
 			switch rid {
 			case 0x0203:
@@ -261,7 +269,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 					value, number, emit, numeric = oldFormulaValue(d[6:14])
 					pending = nil
 					if !emit {
-						pending = &[2]int{row, col}
+						pending = &oldFormulaCell{row, col, style}
 					}
 				}
 			case 0x0207:
@@ -270,7 +278,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 					if n > len(d)-2 {
 						n = len(d) - 2
 					}
-					row, col = pending[0], pending[1]
+					row, col, style = pending.row, pending.col, pending.style
 					value = decodeOldText(d[2:2+n], codePage)
 					emit = true
 					pending = nil
@@ -282,9 +290,12 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				continue
 			}
 			if numeric {
-				value = formats.format(number, version, d[4:])
+				value = formats.format(number, style.numberFormat)
 			}
-			if err := sink.Cell(row, col, value, CellFormat{Numeric: numeric}); err != nil {
+			if err := sink.Cell(row, col, value, CellFormat{
+				Numeric: numeric, HasAlignment: style.hasAlignment, Wrap: style.alignment&8 != 0,
+				Horizontal: HorizontalAlignment(style.alignment & 7), FontSize: formats.fontSize(style.font),
+			}); err != nil {
 				return true, err
 			}
 		}

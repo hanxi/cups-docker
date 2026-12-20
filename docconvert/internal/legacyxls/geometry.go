@@ -112,6 +112,9 @@ func (s *sink) readSheetGeometry(offset int) error {
 				height := le.Uint16(r.data)
 				if height >= 20 && height <= 8180 {
 					s.earlyFontSize = float64(height) / 20
+					if r.code == 0x0231 && len(r.data) > 6 {
+						s.earlyFontDigitWidth = standardFontDigitAdvance(r.data[6:], false) * s.earlyFontSize
+					}
 				}
 			}
 		case 0x0042: // CODEPAGE in a standalone worksheet.

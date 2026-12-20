@@ -1,5 +1,7 @@
 package docconvert
 
+import "slices"
+
 // A zero limit means that the axis may use as many pages as necessary.
 type sheetFitPages struct {
 	width, height int
@@ -33,16 +35,34 @@ func (sheet *sheetPagination) preparePages(area cellRange, titleRows, titleCols 
 		return nil, err
 	}
 	sheet.panes, sheet.scale = panes, scale
-	// Early BIFF preserves row heights as minimums while the renderer
-	// still uses replacement fonts and has no early XF wrapping data.
-	sheet.fixedRowGeometry = paneOptions.printScale > 0 && !sheet.metadata.xlsx && !sheet.metadata.earlyBIFF
+	sheet.fixedRowGeometry = paneOptions.printScale > 0 && !sheet.metadata.xlsx
 	sheet.clipDrawingColumns = paneOptions.printScale > 0 && titleCols.first == 0
 	if err := sheet.reserveFurniture(); err != nil {
 		return nil, err
 	}
 	sheet.size = 10 * scale
 	sheet.lineHeight = sheet.size * 1.35
-	return sheet.plan(area, titleRows, budget)
+	pages, err := sheet.plan(area, titleRows, budget)
+	if err != nil || !sheet.metadata.earlyBIFF || sheet.metadata.printGridlines ||
+		sheet.metadata.printHeadings || sheet.furniture != nil {
+		return pages, err
+	}
+	// A horizontal pane may extend past its last printable cell because
+	// another pane shares the same row range. Omit wholly empty pages.
+	return slices.DeleteFunc(pages, func(page sheetPage) bool {
+		for _, block := range page.blocks {
+			pane := block.panes[page.pane]
+			if len(pane.drawings) > 0 {
+				return false
+			}
+			for _, cell := range pane.cells {
+				if len(cell.lines)+len(cell.richLines) > 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}), nil
 }
 
 func (sheet *sheetPagination) fitPages(area cellRange, titleRows, titleCols sheetBand, centered bool, fit sheetFitPages, budget *int) ([]sheetPage, error) {

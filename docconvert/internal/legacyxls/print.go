@@ -1,8 +1,10 @@
 package legacyxls
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -13,8 +15,64 @@ type sheetReference struct {
 
 type printReferences struct {
 	biff8         bool
+	early         bool
 	sheets        []sheetReference
 	internalBooks []bool
+}
+
+func readEarlyPrintNames(ctx context.Context, data []byte, sheet *worksheet) error {
+	refs := printReferences{early: true}
+	for offset := 0; ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		record, err := nextRecord(data, &offset)
+		if err != nil {
+			return err
+		}
+		if record.code == 0x000a {
+			return nil
+		}
+		if record.code != 0x0218 || len(record.data) < 6 {
+			continue
+		}
+		name := record.data
+		end := 6 + int(name[3])
+		if end > len(name) {
+			continue
+		}
+		kind := byte(0)
+		if end == 7 && le.Uint16(name)&0x20 != 0 {
+			kind = name[6]
+		} else {
+			text := string(name[6:end])
+			switch {
+			case strings.EqualFold(text, "Print_Area_MI"):
+				kind = 0x06
+			case strings.EqualFold(text, "Print_Titles_MI"):
+				kind = 0x07
+			}
+		}
+		if kind != 0x06 && kind != 0x07 {
+			continue
+		}
+		length := int(le.Uint16(name[4:]))
+		if length == 0 || end+length > len(name) {
+			return fmt.Errorf("%w: invalid early Excel print name formula", ErrUnsupportedLayout)
+		}
+		_, ranges, err := refs.ranges(name[end:end+length], 1)
+		if err != nil {
+			return err
+		}
+		if kind == 0x06 {
+			err = sheet.setPrintAreas(ranges)
+		} else {
+			err = sheet.setPrintTitles(ranges, false)
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 type printCellRange struct {
@@ -139,6 +197,16 @@ func (refs printReferences) ranges(formula []byte, scope int) (int, []printCellR
 }
 
 func (refs printReferences) referenceToken(kind byte) (size, offset int, single, deleted bool) {
+	if refs.early {
+		switch kind {
+		case 0x04, 0x0a, 0x0c: // PtgRef, PtgRefErr, PtgRefN.
+			return 4, 1, true, kind == 0x0a
+		case 0x05, 0x0b, 0x0d: // PtgArea, PtgAreaErr, PtgAreaN.
+			return 7, 1, false, kind == 0x0b
+		default:
+			return 0, 0, false, false
+		}
+	}
 	wide := 0
 	if refs.biff8 {
 		wide = 1

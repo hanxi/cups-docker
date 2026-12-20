@@ -209,6 +209,7 @@ type sheetPlacedCell struct {
 	richLines []wordRunLine
 	clipRight int
 	alignment biff.HorizontalAlignment
+	fontSize  float64
 }
 
 type sheetPaneBlock struct {
@@ -381,6 +382,12 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				}
 			}
 			placement.alignment = format.Horizontal
+			size, lineHeight := sheet.size, sheet.lineHeight
+			if format.FontSize > 0 {
+				size = format.FontSize * sheet.scale
+				lineHeight = size * 1.35
+				placement.fontSize = size
+			}
 			if placement.alignment == biff.AlignGeneral && format.Numeric {
 				placement.alignment = biff.AlignRight
 			}
@@ -390,13 +397,13 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 						placement.lines = strings.Split(sheet.l.printableOfficeText(value), "\n")
 					}
 				} else {
-					lines, err := sheet.l.lines(value, sheet.size, wrapWidth)
+					lines, err := sheet.l.lines(value, size, wrapWidth)
 					if err != nil {
 						return err
 					}
 					placement.lines = lines
 				}
-				textHeight = float64(len(placement.lines)) * sheet.lineHeight
+				textHeight = float64(len(placement.lines)) * lineHeight
 			}
 			if !sheet.fixedRowGeometry {
 				delta := max(0, textHeight+4*sheet.scale-heights[displayRow-row+1])
@@ -598,6 +605,15 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 		}
 		padding := 2 * sheet.scale
 		lineHeight := sheet.lineHeight
+		if len(cell.lines) > 0 {
+			size := sheet.size
+			if cell.fontSize > 0 {
+				size, lineHeight = cell.fontSize, cell.fontSize*1.35
+			}
+			if err := sheet.l.setFont(size); err != nil {
+				return err
+			}
+		}
 		if cell.clipRight != 0 {
 			right := pane.xs[cell.clipRight-pane.area.left+1]
 			bottom := sheet.l.y + heights[cell.r.bottom-row+1]

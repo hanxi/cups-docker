@@ -367,9 +367,11 @@ test('Lite submits saved PDFs from history and prepares requested reprint change
 test('reverse even printing submits the prepared preview once and uses one-sided printing', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'reverse-print-view-test' }).content
-  for (const scenario of ['lite-preview', 'lite-batch', 'lite-failed', 'web-approved', 'web-declined']) {
+  for (const scenario of ['lite-preview', 'lite-change-source', 'lite-change-printer', 'lite-batch', 'lite-failed', 'web-approved', 'web-declined']) {
     const lite = scenario.startsWith('lite')
     const failed = ['lite-failed', 'web-approved', 'web-declined'].includes(scenario)
+    const cancelled = scenario.startsWith('lite-change-')
+    const holdPreview = scenario === 'lite-preview' || cancelled
     const source = new File(['original PDF'], 'original.pdf', { type: 'application/pdf' })
     const prepared = new Blob(['reordered PDF'], { type: 'application/pdf' })
     const requests = []
@@ -399,7 +401,7 @@ test('reverse even printing submits the prepared preview once and uses one-sided
       }
     })
     const scope = effectScope()
-    const state = scope.run(() => setupPrintView(component, {}, scenario !== 'lite-preview'))
+    const state = scope.run(() => setupPrintView(component, {}, !holdPreview))
     try {
       state.printer.value = 'ipp://localhost:631/printers/test'
       state.orientation.value = 'landscape'
@@ -407,18 +409,25 @@ test('reverse even printing submits the prepared preview once and uses one-sided
       state.pageSet.value = 'even-reverse'
       if (scenario === 'lite-batch') state.batchFiles.value = [source]
       else state.processFile(source)
-      if (scenario === 'lite-preview') {
+      if (holdPreview) {
         assert.equal(await state.prepareReversedPDF(source), prepared)
         assert.equal(state.reversedPreview.value.pdf, prepared)
       }
       const submission = state.uploadAndPrint()
-      if (scenario === 'lite-preview') {
+      if (holdPreview) {
         await nextTick()
         assert.equal(state.printing.value, true)
         assert.ok(!requests.some(request => request.url === '/api/print'))
-        state.settledPreviewUrl.value = state.effectivePreviewUrl.value
+        if (scenario === 'lite-change-source') {
+          state.processFile(new File(['replacement PDF'], 'replacement.pdf', { type: 'application/pdf' }))
+        } else if (scenario === 'lite-change-printer') {
+          state.printer.value = 'ipp://localhost:631/printers/other'
+        } else {
+          state.settledPreviewUrl.value = state.effectivePreviewUrl.value
+        }
       }
       await submission
+      assert.equal(state.printing.value, false, scenario)
       assert.equal(attempts, 1, scenario)
       assert.equal(prompts.length, !lite && failed ? 1 : 0, scenario)
       const conversions = requests.filter(request => request.url === '/api/convert')
@@ -428,7 +437,7 @@ test('reverse even printing submits the prepared preview once and uses one-sided
         assert.equal(await body.get('file').text(), await source.text())
       }
       const prints = requests.filter(request => request.url === '/api/print')
-      assert.equal(prints.length, !failed || scenario === 'web-approved' ? 1 : 0, scenario)
+      assert.equal(prints.length, !cancelled && (!failed || scenario === 'web-approved') ? 1 : 0, scenario)
       for (const { options: { body } } of prints) {
         assert.equal(await body.get('file').text(), await prepared.text())
         assert.equal(body.get('sides'), 'one-sided')

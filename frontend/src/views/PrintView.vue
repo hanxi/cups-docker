@@ -926,13 +926,14 @@ const scaledPreview = computed(() => {
 const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || watermarkedPreview.value?.url || previewUrl.value)
 const settledPreviewUrl = ref('')
 
-function waitForPDFPreview(url) {
+function waitForPDFPreview(url, targetPrinter) {
   if (settledPreviewUrl.value === url) return Promise.resolve(true)
   return new Promise(resolve => {
-    const stop = watch([effectivePreviewUrl, settledPreviewUrl], ([current, settled]) => {
-      if (current === url && settled !== url) return
+    const stop = watch([effectivePreviewUrl, settledPreviewUrl, printer], ([current, settled, selectedPrinter]) => {
+      const currentJob = current === url && selectedPrinter === targetPrinter
+      if (currentJob && settled !== url) return
       stop()
-      resolve(current === url)
+      resolve(currentJob)
     }, { flush: 'sync' })
   })
 }
@@ -1888,7 +1889,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
     printing.value = true
     try {
       const url = effectivePreviewUrl.value
-      if (!await waitForPDFPreview(url)) return
+      if (!await waitForPDFPreview(url, targetPrinter)) return
       await nextTick()
       if (url !== effectivePreviewUrl.value || targetPrinter !== printer.value || sourceVersion !== imageConversionVersion) return
     } finally {

@@ -268,6 +268,39 @@ function vectorFixture(font, labels = ['Vector repair smoke']) {
   return Buffer.from(`${pdf}xref\n0 ${size}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`)
 }
 
+async function checkPrintAfterPreviewFailure(context) {
+  await withPrintPage(context, 'Web Lite print after preview failure', () => {}, async page => {
+    const worker = Promise.withResolvers()
+    const buffer = vectorFixture('Helvetica')
+    let submissions = 0
+    await page.route('**/pdf.worker*.mjs', async route => {
+      await worker.promise
+      await route.abort()
+    })
+    await page.route('**/docconvert/docconvert.wasm', route => route.abort())
+    await page.route('**/api/print', route => {
+      submissions++
+      return route.continue()
+    })
+    try {
+      await page.locator('input[type=file]').setInputFiles({ name: 'unrenderable-preview.pdf', mimeType: 'application/pdf', buffer })
+      const printed = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST')
+      const print = page.getByRole('button', { name: 'Start printing', exact: true })
+      await print.click()
+      await print.and(page.locator(':disabled')).waitFor()
+      assert.equal(submissions, 0, 'print waits while the preview attempts to render')
+      worker.resolve()
+      const pdf = await checkPrintResponse(await printed, 1, createHash('sha256').update(buffer).digest('hex'))
+      assert.deepEqual(pdf, buffer)
+      assert.equal(submissions, 1)
+      await page.getByText('Could not load PDF preview', { exact: true }).waitFor()
+    } finally {
+      worker.resolve()
+    }
+    console.log('Web Lite printed the prepared PDF unchanged after both preview renderers failed.')
+  })
+}
+
 async function checkScaleAndReverse(context) {
   await withPrintPage(context, 'Web Lite scaling and reverse order', () => {}, async page => {
     const buffer = vectorFixture('Helvetica', ['Page one', 'Page two', 'Page three', 'Page four'])
@@ -418,6 +451,7 @@ try {
   } else {
     for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
     await checkLocalPreviewFallback(context)
+    await checkPrintAfterPreviewFailure(context)
     await checkRepair(context, false)
     await checkRepair(context, true)
     await checkScaleAndReverse(context)

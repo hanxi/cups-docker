@@ -95,7 +95,7 @@ The Lite integration tests also cover scaling a PDF to 65% before printing even 
 
 The full Web fallback test blocks the browser from loading WASM. It first declines the upload and verifies that the DOC stays in the browser, then approves the upload. The test checks that the server receives the exact original file and that printing uses the exact PDF returned by the Go backend.
 
-If PDF.js cannot load the PDF or render a page, the browser uses Go WASM for that PDF's preview. Full Web asks before uploading the preview PDF if local rendering also fails. The Lite Chromium test blocks the PDF.js worker and verifies local fallback rendering and page navigation.
+If PDF.js cannot load the PDF or render a page, the browser uses Go WASM for that PDF's preview. Full Web asks before uploading the preview PDF if local rendering also fails. The Lite Chromium tests verify local fallback rendering and page navigation with the PDF.js worker blocked, and verify that a prepared PDF can still print if both renderers report failure. Changing the file or printer cancels a submission that is waiting for its preview.
 
 The sections below track legacy-format details, including Excel 3D and multi-axis combination charts, some effects and embedded objects in early PowerPoint, and pagination of mixed fonts, columns, and footnotes in legacy Word. OFD files with unembedded specialist fonts can use replacement glyphs. Native/WASM checks verify agreement between runtimes. Layout fidelity is checked separately against independent reference PDFs. Web Lite remains in preview until the browser layout checks pass.
 

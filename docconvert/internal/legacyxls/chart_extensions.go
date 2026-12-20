@@ -1,14 +1,21 @@
 package legacyxls
 
 import (
+	"math"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 )
 
 // readChartDateFormat reads the category-axis CrtMlFrt chain, including
 // continuation records. An unusable extension leaves the ordinary format in
 // effect.
 func readChartDateFormat(data, stream []byte, offset *int) string {
+	return chartDateFormatToken(readChartExtension(data, stream, offset))
+}
+
+func readChartExtension(data, stream []byte, offset *int) []byte {
 	const (
 		frtHeaderSize = 12
 		chainOffset   = frtHeaderSize + 4
@@ -16,12 +23,12 @@ func readChartDateFormat(data, stream []byte, offset *int) string {
 		maxChainSize  = 64 << 10
 	)
 	if len(data) < chainOffset+reservedTail || le.Uint16(data) != 0x089e {
-		return ""
+		return nil
 	}
 	size := le.Uint32(data[frtHeaderSize:])
 	chain := data[chainOffset : len(data)-reservedTail]
 	if size < 4 || size > maxChainSize || uint32(len(chain)) > size {
-		return ""
+		return nil
 	}
 	if len(chain) < int(size) {
 		// The first slice aliases the workbook. Assemble split chains in a
@@ -32,17 +39,49 @@ func readChartDateFormat(data, stream []byte, offset *int) string {
 			next := *offset
 			rec, err := nextRecord(stream, &next)
 			if err != nil || rec.code != 0x089f || len(rec.data) <= frtHeaderSize || le.Uint16(rec.data) != 0x089f {
-				return ""
+				return nil
 			}
 			part := rec.data[frtHeaderSize:]
 			if len(part) > int(size)-len(chain) {
-				return ""
+				return nil
 			}
 			chain = append(chain, part...)
 			*offset = next
 		}
 	}
-	return chartDateFormatToken(chain)
+	return chain
+}
+
+func applyChartLogExtension(axis *sheetplot.ChartAxis, chain []byte) {
+	// Parent 0x0001 contains up to three XmlTkDouble tokens for a value axis.
+	if len(chain) < 20 || chain[0] != 0 || le.Uint16(chain[2:]) != 1 || (len(chain)-4)%16 != 0 {
+		return
+	}
+	minimum, maximum, base := 0.0, 0.0, 0.0
+	for token := chain[4:]; len(token) >= 16; token = token[16:] {
+		if token[0] != 3 {
+			return
+		}
+		value := math.Float64frombits(le.Uint64(token[8:]))
+		switch le.Uint16(token[2:]) {
+		case 0x0000: // XmlTkLogBaseFrt
+			base = value
+		case 0x0055: // XmlTkMaxFrt
+			maximum = value
+		case 0x0056: // XmlTkMinFrt
+			minimum = value
+		}
+	}
+	if !(base >= 2 && base <= 1000) || base == 10 {
+		return
+	}
+	axis.LogBase = base
+	if axis.FixedMin && minimum > 0 && !math.IsInf(minimum, 0) {
+		axis.Min = minimum
+	}
+	if axis.FixedMax && maximum > 0 && !math.IsInf(maximum, 0) {
+		axis.Max = maximum
+	}
 }
 
 func chartDateFormatToken(chain []byte) string {

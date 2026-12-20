@@ -220,10 +220,21 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			if axis == 0 && axisDepth >= 0 && depth == axisDepth+1 && len(rec.data) == 2 {
 				result.dateFormat = le.Uint16(rec.data)
 			}
-		case 0x089e: // CrtMlFrt: extended category-axis properties.
+		case 0x089e: // CrtMlFrt: extended axis properties.
 			if axis == 0 && axisDepth >= 0 && depth == axisDepth+1 && result.chart.DateAxis != nil {
 				if format := readChartDateFormat(rec.data, data, offset); format != "" {
 					result.chart.DateAxis.LabelFormat = format
+				}
+			} else if axisDepth >= 0 && depth == axisDepth+1 {
+				var valueAxis *sheetplot.ChartAxis
+				switch axis {
+				case 0:
+					valueAxis = &result.chart.XAxis
+				case 1:
+					valueAxis = &result.chart.YAxis
+				}
+				if valueAxis != nil && valueAxis.LogBase != 0 {
+					applyChartLogExtension(valueAxis, readChartExtension(rec.data, data, offset))
 				}
 			}
 		case 0x101f: // ValueRange.
@@ -348,12 +359,22 @@ func decodeChartAxis(data []byte) (sheetplot.ChartAxis, error) {
 		Min: math.Float64frombits(le.Uint64(data)), Max: math.Float64frombits(le.Uint64(data[8:])),
 		FixedMin: flags&1 == 0, FixedMax: flags&2 == 0, Reverse: flags&0x40 != 0,
 	}
-	if flags&0x20 != 0 || axis.FixedMin && !validChartNumber(axis.Min) || axis.FixedMax && !validChartNumber(axis.Max) {
+	if axis.FixedMin && !validChartNumber(axis.Min) || axis.FixedMax && !validChartNumber(axis.Max) {
 		return sheetplot.ChartAxis{}, fmt.Errorf("%w: unsupported chart axis scale", ErrUnsupportedLayout)
+	}
+	if flags&0x20 != 0 {
+		axis.LogBase = 10
+		// BIFF stores the base-10 logarithm of explicit bounds.
+		if axis.FixedMin {
+			axis.Min = math.Pow(10, axis.Min)
+		}
+		if axis.FixedMax {
+			axis.Max = math.Pow(10, axis.Max)
+		}
 	}
 	if flags&0x04 == 0 { // fAutoMajor
 		axis.MajorUnit = math.Float64frombits(le.Uint64(data[16:]))
-		if axis.MajorUnit <= 0 || !validChartNumber(axis.MajorUnit) {
+		if axis.MajorUnit < 0 || axis.MajorUnit == 0 && axis.LogBase == 0 || !validChartNumber(axis.MajorUnit) {
 			return sheetplot.ChartAxis{}, fmt.Errorf("%w: invalid chart major unit", ErrUnsupportedLayout)
 		}
 	}

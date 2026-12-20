@@ -320,11 +320,15 @@ func circularSector(center gopdf.Point, inner, outer, start, sweep float64) []go
 type chartScale struct {
 	min, max, step float64
 	reverse        bool
+	logBase        float64
 }
 
 const maxChartMajorTicks = 512
 
 func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64, autoIntervals int) (chartScale, error) {
+	if axis.LogBase != 0 {
+		return makeLogChartScale(axis, minValue, maxValue, autoIntervals)
+	}
 	if !(minValue < maxValue) {
 		span := max(1, math.Abs(minValue)*.1)
 		minValue, maxValue = minValue-span, maxValue+span
@@ -362,10 +366,13 @@ func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64, autoIn
 	if !(ticks >= 0 && ticks < maxChartMajorTicks) || minValue+step == minValue {
 		return chartScale{}, fmt.Errorf("%w: chart major unit produces too many ticks", sheetplot.ErrUnsupported)
 	}
-	return chartScale{minValue, maxValue, step, axis.Reverse}, nil
+	return chartScale{min: minValue, max: maxValue, step: step, reverse: axis.Reverse}, nil
 }
 
 func scatterChartScale(axis sheetplot.ChartAxis, low, high float64, expandToZero bool) (chartScale, error) {
+	if axis.LogBase != 0 {
+		return makeLogChartScale(axis, low, high, 8)
+	}
 	// Leave space around the outer markers. Keep zero as the natural
 	// baseline for a Y series with a broad one-sided range.
 	padding := (high - low) / 20
@@ -389,6 +396,9 @@ func scatterChartScale(axis sheetplot.ChartAxis, low, high float64, expandToZero
 }
 
 func (s chartScale) unit(value float64) float64 {
+	if s.logBase != 0 {
+		value = math.Log10(value) / math.Log10(s.logBase)
+	}
 	normalized := (value - s.min) / (s.max - s.min)
 	if s.reverse {
 		return 1 - normalized
@@ -397,6 +407,9 @@ func (s chartScale) unit(value float64) float64 {
 }
 
 func (s chartScale) ticks() []float64 {
+	if s.logBase != 0 {
+		return s.logTicks()
+	}
 	var ticks []float64
 	for i := range maxChartMajorTicks {
 		v := s.min + float64(i)*s.step
@@ -436,16 +449,17 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 		}
 	}
 	minY, maxY := math.Inf(1), math.Inf(-1)
-	if chart.Kind == sheetplot.ColumnChart || chart.Kind == sheetplot.BarChart || chart.Kind == sheetplot.AreaChart {
+	if chart.YAxis.LogBase == 0 && (chart.Kind == sheetplot.ColumnChart || chart.Kind == sheetplot.BarChart || chart.Kind == sheetplot.AreaChart) {
 		minY, maxY = 0, 0
 	}
 	for i, series := range chart.Series {
-		if series.Kind == sheetplot.ColumnChart || series.Kind == sheetplot.AreaChart {
+		if chart.YAxis.LogBase == 0 && (series.Kind == sheetplot.ColumnChart || series.Kind == sheetplot.AreaChart) {
 			minY, maxY = min(minY, 0), max(maxY, 0)
 		}
 		plots[i] = plotSeries{series: series, starts: make([]float64, len(series.Values)), ends: make([]float64, len(series.Values))}
 		for j, value := range series.Values {
-			if !value.Valid {
+			if !value.Valid || !chart.YAxis.Accepts(value.Number) ||
+				chart.XY() && chart.XAxis.LogBase != 0 && (j >= len(series.X) || !series.X[j].Valid || !chart.XAxis.Accepts(series.X[j].Number)) {
 				continue
 			}
 			v := value.Number
@@ -510,7 +524,7 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 		return err
 	}
 	horizontal := chart.Kind == sheetplot.BarChart
-	scaleX := chartScale{0, float64(count), 1, false}
+	scaleX := chartScale{max: float64(count), step: 1}
 	dates := makeChartDateScale(chart)
 	switch {
 	case bubbles && maxBubble > 0:
@@ -520,8 +534,9 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 	case scatter:
 		minX, maxX := math.Inf(1), math.Inf(-1)
 		for _, series := range chart.Series {
-			for _, point := range series.X {
-				if point.Valid {
+			for i, point := range series.X {
+				yVisible := chart.YAxis.LogBase == 0 || i < len(series.Values) && series.Values[i].Valid && chart.YAxis.Accepts(series.Values[i].Number)
+				if point.Valid && chart.XAxis.Accepts(point.Number) && yVisible {
 					minX, maxX = min(minX, point.Number), max(maxX, point.Number)
 				}
 			}
@@ -686,10 +701,13 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 		offset += float64(index) * size
 	}
 	for i, v := range series.series.Values {
-		if !v.Valid {
+		if !v.Valid || !chart.YAxis.Accepts(series.ends[i]) {
 			continue
 		}
-		from, to := axis.unit(series.starts[i]), axis.unit(series.ends[i])
+		from, to := axis.baseline(), axis.unit(series.ends[i])
+		if chart.YAxis.Accepts(series.starts[i]) {
+			from = axis.unit(series.starts[i])
+		}
 		low, span := min(from, to), math.Abs(to-from)
 		position := float64(i)*thickness + offset
 		if chart.XAxis.Reverse {
@@ -715,14 +733,14 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 	var run []gopdf.Point
 	flush := func() {
 		if kind == sheetplot.AreaChart && len(run) > 1 {
-			base := plot.y + (1-axisY.unit(0))*plot.h
+			base := plot.y + (1-axisY.baseline())*plot.h
 			shape := append(run, gopdf.Point{X: run[len(run)-1].X, Y: base}, gopdf.Point{X: run[0].X, Y: base}, run[0])
 			l.pdf.Polygon(shape, "F")
 		}
 		run = run[:0]
 	}
 	for i, value := range series.series.Values {
-		if !value.Valid {
+		if !value.Valid || !chart.YAxis.Accepts(value.Number) {
 			if chart.EmptyCells != "span" {
 				flush()
 			}
@@ -742,7 +760,7 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 			}
 			x = dates.pointPosition(date)
 		} else if kind == sheetplot.ScatterChart {
-			if i >= len(series.series.X) || !series.series.X[i].Valid {
+			if i >= len(series.series.X) || !series.series.X[i].Valid || !chart.XAxis.Accepts(series.series.X[i].Number) {
 				if chart.EmptyCells != "span" {
 					flush()
 				}

@@ -21,3 +21,7 @@ Both projects distribute these files under Apache License 2.0. See the [license 
 `BubbleChart.xlsx` was generated with Excelize for this project. The linked sizes are 1, 4, 9, and −16. The first three produce diameters in a 1:2:3 ratio in area mode, and the negative bubble is hidden by default.
 
 `BubbleChart.xlsx` 由本项目使用 Excelize 生成。工作表中链接的气泡大小为 1、4、9 和 −16。面积模式下前三个气泡的直径比例为 1:2:3，负值气泡默认隐藏。
+
+`Log2Scatter.xlsx` was generated with XlsxWriter. Its scatter chart uses base two on the X axis and base ten on the Y axis. It includes one row with a zero X value that the chart should omit.
+
+`Log2Scatter.xlsx` 由本项目使用 XlsxWriter 生成。散点图的横轴以 2 为底，纵轴以 10 为底。样例中含一行横坐标为 0 的数据，图表应跳过对应的数据点。

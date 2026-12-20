@@ -199,10 +199,13 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 		}
 	}
 	for _, axis := range source.Chart.Plot.Value {
-		if axis.Scale.LogBase != nil {
-			return chart, fmt.Errorf("%w: logarithmic chart axis", sheetplot.ErrUnsupported)
-		}
 		scale := sheetplot.ChartAxis{Reverse: axis.Scale.Orientation.Value == "maxMin"}
+		if axis.Scale.LogBase != nil {
+			scale.LogBase = axis.Scale.LogBase.Value
+			if !(scale.LogBase >= 2 && scale.LogBase <= 1000) {
+				return chart, fmt.Errorf("%w: invalid logarithmic chart base", ErrInvalidOfficeDocument)
+			}
+		}
 		if axis.Scale.Min != nil {
 			scale.Min, scale.FixedMin = axis.Scale.Min.Value, true
 		}
@@ -214,6 +217,9 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 				return chart, fmt.Errorf("%w: invalid chart major unit", ErrInvalidOfficeDocument)
 			}
 			scale.MajorUnit = axis.Major.Value
+			if scale.LogBase != 0 {
+				scale.MajorUnit = max(0, math.Log(scale.MajorUnit)/math.Log(scale.LogBase))
+			}
 		}
 		label, err := read.label(axis.Title)
 		if err != nil {

@@ -216,6 +216,76 @@ func TestScatterChartNumericAxisTicks(t *testing.T) {
 	}
 }
 
+func TestSpreadsheetLogScatterUsesPowerTicksAndPositivePoints(t *testing.T) {
+	for _, path := range []string{"testdata/legacy/LogScatter.xls", "testdata/office/Log2Scatter.xlsx"} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			ctx := t.Context()
+			source, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			converter := NewOfficeConverter(goregular.TTF, "")
+			if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, filepath.Ext(path)[1:], filepath.Base(path)); err != nil {
+				t.Fatal(err)
+			}
+			document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer document.Close()
+			page, err := document.Page(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := page.DisplayList(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			labels := map[string]int{}
+			var markerX, markerY []float64
+			for _, item := range list.Items {
+				switch item := item.(type) {
+				case *displaylist.TextRun:
+					var text strings.Builder
+					for _, glyph := range item.Glyphs {
+						text.WriteString(glyph.Text)
+					}
+					labels[text.String()]++
+				case *displaylist.Path:
+					if item.Fill != nil && math.Abs(item.Bounds.X1-item.Bounds.X0-4) < .02 &&
+						math.Abs(item.Bounds.Y1-item.Bounds.Y0-4) < .02 {
+						markerX = append(markerX, item.Bounds.X0+2)
+						markerY = append(markerY, item.Bounds.Y0+2)
+					}
+				case *displaylist.Image:
+					t.Fatal("scatter chart was rasterized")
+				}
+			}
+			if labels["Frequency response"] != 1 || labels["1000"] < 2 || labels["10"] == 0 {
+				t.Errorf("missing searchable chart title or power ticks: %v", labels)
+			}
+			if strings.HasSuffix(path, ".xlsx") && (labels["4"] < 2 || labels["8"] < 2) {
+				t.Errorf("base-two X ticks were lost: %v", labels)
+			}
+			if strings.HasSuffix(path, ".xls") && labels["1000"] < 4 {
+				t.Errorf("expected 1000 in both axes and in two worksheet cells: %v", labels)
+			}
+			if len(markerX) != 4 {
+				t.Fatalf("expected markers for only the four positive X values, got %v", markerX)
+			}
+			if span := markerX[3] - markerX[0]; span <= 0 || math.Abs((markerX[1]-markerX[0])/span-1.0/3) > .001 ||
+				math.Abs((markerX[2]-markerX[0])/span-2.0/3) > .001 {
+				t.Errorf("X markers are not logarithmically spaced: %v", markerX)
+			}
+			if span := markerY[3] - markerY[0]; span == 0 ||
+				math.Abs((markerY[1]-markerY[0])/span-math.Log(15.0/2)/math.Log(610.0/2)) > .001 {
+				t.Errorf("Y markers are not logarithmically scaled: %v", markerY)
+			}
+		})
+	}
+}
+
 func TestSpreadsheetFilledRadarChartKeepsVectorSeriesAndLabels(t *testing.T) {
 	for _, path := range []string{"testdata/legacy/RadarFilled.xls", "testdata/office/RadarFilled.xlsx"} {
 		t.Run(filepath.Base(path), func(t *testing.T) {

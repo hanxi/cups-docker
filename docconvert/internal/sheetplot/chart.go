@@ -81,8 +81,11 @@ type ChartAxis struct {
 	Min, Max           float64
 	FixedMin, FixedMax bool
 	Reverse            bool
-	MajorUnit          float64 // Zero selects an automatic tick interval.
+	MajorUnit          float64 // Exponent interval on a logarithmic axis. Zero selects it automatically.
+	LogBase            float64 // Zero selects a linear scale.
 }
+
+func (a ChartAxis) Accepts(value float64) bool { return a.LogBase == 0 || value > 0 }
 
 type DateUnit uint8
 

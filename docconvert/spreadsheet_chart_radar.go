@@ -12,13 +12,16 @@ func (l *layout) chartRadar(chart sheetplot.Chart, area chartRect) error {
 	count := 0
 	var categories []string
 	low, high := 0.0, 0.0
+	if chart.YAxis.LogBase != 0 {
+		low = math.Inf(1)
+	}
 	for _, series := range chart.Series {
 		count = max(count, len(series.Values))
 		if len(series.Categories) > len(categories) {
 			categories = series.Categories
 		}
 		for _, value := range series.Values {
-			if value.Valid {
+			if value.Valid && chart.YAxis.Accepts(value.Number) {
 				low, high = min(low, value.Number), max(high, value.Number)
 			}
 		}
@@ -81,10 +84,10 @@ func (l *layout) chartRadar(chart sheetplot.Chart, area chartRect) error {
 		var points []gopdf.Point
 		var indices []int
 		for j := range count {
-			if j < len(series.Values) && series.Values[j].Valid {
+			if j < len(series.Values) && series.Values[j].Valid && chart.YAxis.Accepts(series.Values[j].Number) {
 				points = append(points, point(j, radius*max(0, min(1, scale.unit(series.Values[j].Number)))))
 				indices = append(indices, j)
-			} else if chart.EmptyCells == "zero" {
+			} else if chart.EmptyCells == "zero" && chart.YAxis.LogBase == 0 {
 				points = append(points, point(j, radius*max(0, min(1, scale.unit(0)))))
 				indices = append(indices, j)
 			}

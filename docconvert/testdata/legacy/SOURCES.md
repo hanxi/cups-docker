@@ -35,6 +35,10 @@ Six additional files are unchanged samples from the [OPF Format Corpus at `70d28
 
 `BubbleChart.xls` 使用 LibreOffice Calc 26.8.3.1 将 [BubbleChart.xlsx](../office/BubbleChart.xlsx) 导出为 Excel 97 格式，用于验证从三个工作表区域读取横坐标、纵坐标和气泡大小。
 
+`LogScatter.xls` was generated for this project with XlsxWriter and exported to Excel 97 format with LibreOffice Calc 26.8.3.1. Its two base-ten axes cover 1 through 1000. The row with a zero X value should stay in the worksheet without producing a chart marker.
+
+`LogScatter.xls` 由本项目用 XlsxWriter 生成，再用 LibreOffice Calc 26.8.3.1 导出为 Excel 97 格式。两条以 10 为底的轴均跨越 1 到 1000。横坐标为 0 的数据仍保留在工作表里，图表应跳过对应的数据点。
+
 The mixed-font PowerPoint fixture checks that the supplementary-plane character `𠮟` stays searchable in the PDF. Run `make test-docconvert-parity` from the repository root to compare Go and browser output.
 
 混合字体 PPT 样例验证增补平面汉字 `𠮟` 在 PDF 中仍可搜索。从仓库根目录运行 `make test-docconvert-parity` 可对照 Go 与浏览器输出。

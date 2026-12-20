@@ -27,6 +27,33 @@ func TestBIFFValueAxisUsesSavedMajorUnit(t *testing.T) {
 	}
 }
 
+func TestBIFFValueAxisUsesLogarithmicBoundsAndExtension(t *testing.T) {
+	data := make([]byte, 42)
+	le.PutUint64(data, math.Float64bits(-1))
+	le.PutUint64(data[8:], math.Float64bits(3))
+	le.PutUint64(data[16:], math.Float64bits(1))
+	le.PutUint16(data[40:], 0x0078)
+	axis, err := decodeChartAxis(data)
+	if err != nil || axis.LogBase != 10 || axis.Min != .1 || axis.Max != 1000 || axis.MajorUnit != 1 || !axis.Reverse {
+		t.Fatalf("incorrect BIFF log axis: %+v, %v", axis, err)
+	}
+	token := func(tag uint16, value float64) []byte {
+		entry := []byte{3, 0}
+		entry = le.AppendUint16(entry, tag)
+		entry = le.AppendUint32(entry, 0)
+		return le.AppendUint64(entry, math.Float64bits(value))
+	}
+	chain := []byte{0, 0, 1, 0}
+	chain = append(chain, token(0x0055, 32)...)
+	chain = append(chain, token(0x0056, .5)...)
+	chain = append(chain, token(0, 2)...)
+	offset := 0
+	applyChartLogExtension(&axis, readChartExtension(chartExtensionRecord(len(chain), chain), nil, &offset))
+	if axis.LogBase != 2 || axis.Min != .5 || axis.Max != 32 || axis.MajorUnit != 1 {
+		t.Fatalf("custom BIFF logarithmic options were lost: %+v", axis)
+	}
+}
+
 func TestBIFFBubbleUsesSavedOptionsAndSizeCache(t *testing.T) {
 	options := record{code: 0x101b, data: []byte{50, 0, 2, 0, 3, 0}}
 	var chart pendingChart
@@ -89,7 +116,7 @@ func chartDateFormatChain(format string) []byte {
 	return chain
 }
 
-func chartDateFormatRecord(total int, chunk []byte) []byte {
+func chartExtensionRecord(total int, chunk []byte) []byte {
 	header := make([]byte, 16)
 	le.PutUint16(header, 0x089e)
 	le.PutUint32(header[12:], uint32(total))
@@ -100,7 +127,7 @@ func TestBIFFDateFormatReadsContinuedUnicodeTokens(t *testing.T) {
 	want := strings.Repeat("x", 4190) + `yyyy"年"m"月"📅`
 	chain := chartDateFormatChain(want)
 	const firstSize = 8224 - 20
-	main := chartDateFormatRecord(len(chain), chain[:firstSize])
+	main := chartExtensionRecord(len(chain), chain[:firstSize])
 	continuation := make([]byte, 12)
 	le.PutUint16(continuation, 0x089f)
 	continuation = append(continuation, chain[firstSize:]...)
@@ -167,7 +194,7 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	biff(0x1062, date)
 	biff(0x104e, le.AppendUint16(nil, 164))
 	format := chartDateFormatChain(`yyyy"年"m"月"`)
-	biff(0x089e, chartDateFormatRecord(len(format), format))
+	biff(0x089e, chartExtensionRecord(len(format), format))
 	biff(0x1034, nil)
 	legend := make([]byte, 20)
 	le.PutUint16(legend[18:], 0x001f) // Automatic position, single column.

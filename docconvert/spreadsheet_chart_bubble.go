@@ -12,7 +12,8 @@ func chartBubbleBounds(chart sheetplot.Chart) (chartRect, float64) {
 	for _, series := range chart.Series {
 		for i := range min(len(series.X), len(series.Values), len(series.BubbleSizes)) {
 			x, y, size := series.X[i], series.Values[i], series.BubbleSizes[i]
-			if !x.Valid || !y.Valid || !size.Valid || size.Number == 0 || size.Number < 0 && !chart.Bubbles.ShowNegative {
+			if !x.Valid || !y.Valid || !chart.XAxis.Accepts(x.Number) || !chart.YAxis.Accepts(y.Number) ||
+				!size.Valid || size.Number == 0 || size.Number < 0 && !chart.Bubbles.ShowNegative {
 				continue
 			}
 			left, right = min(left, x.Number), max(right, x.Number)
@@ -30,6 +31,9 @@ func chartBubbleBounds(chart sheetplot.Chart) (chartRect, float64) {
 const defaultBubbleDiameter = .25
 
 func bubbleChartScale(axis sheetplot.ChartAxis, low, high, scale float64) (chartScale, error) {
+	if axis.LogBase != 0 {
+		return makeLogChartScale(axis, low, high, 8)
+	}
 	// Expand automatic bounds so that the largest circle can fit even when
 	// its centre is at an extreme. Saved limits still specify the clip.
 	radiusFraction := defaultBubbleDiameter * (scale / 100) / 2
@@ -50,7 +54,8 @@ func (l *layout) drawChartBubbles(chart sheetplot.Chart, plot chartRect, scaleX,
 				return err
 			}
 			x, y, size := series.X[i], series.Values[i], series.BubbleSizes[i]
-			if !x.Valid || !y.Valid || !size.Valid || size.Number == 0 || size.Number < 0 && !chart.Bubbles.ShowNegative {
+			if !x.Valid || !y.Valid || !chart.XAxis.Accepts(x.Number) || !chart.YAxis.Accepts(y.Number) ||
+				!size.Valid || size.Number == 0 || size.Number < 0 && !chart.Bubbles.ShowNegative {
 				continue
 			}
 			fraction := math.Abs(size.Number) / largest

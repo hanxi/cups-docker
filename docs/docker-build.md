@@ -96,6 +96,12 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 随后对同批七个 Office 和 OFD 样本运行 `check-parity -reference-dir`。Office 参考 PDF 由隔离环境中的 LibreOffice 25.2.3.2 生成，OFD 使用数科参考 PDF。原生 Go 与 WASM 的 13 页全部一致。与参考相比，七份文件的页数和可搜索字符数量均一致。`SampleDoc.doc` 和 `.docx` 的页框宽 0.05 pt、高 0.11 pt，`SampleSS.xls` 和 `.xlsx` 的页框窄 0.02 pt。`SampleShow.ppt` 和 `.pptx` 的第 2 页文字提取顺序有变化。13 页的 72 DPI 渲染均有像素差异，仍需视觉验收。 [OFD 参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/suwell/hello.pdf)
 
+在 `9527950` 上用 MuPDF 独立渲染参考 PDF 和浏览器 worker 输出，抽查八份 Office 样本。原生 Go 与 WASM 对照一致。视觉抽查记录如下。
+
+- `SampleDoc.doc` 和 `.docx` 首页保留相同的正文内容和行序。`Word6_sections2.doc` 首页的参考 PDF 有标题横线，WASM 输出缺少横线，段落的折行和间距也有差异。参考 PDF 的页脚使用验收时的文件路径，WASM 使用文档保存的路径。
+- `SampleSS.xls` 和 `.xlsx` 首页的参考 PDF 将 `This one is red` 显示为红色，WASM 输出为黑色。`SimpleScatterChart.xls` 在两端保留嵌入图表和独立图表页。参考 PDF 将嵌入图表右缘排到额外一页，WASM 在同一页排下整张图，但散点标记的颜色和形状有差异。
+- `SampleShow.ppt` 的 WASM 输出在标题与正文占位框周围多画了边框，首页绿字失去斜体。PPT 与 PPTX 的第 2 页在弯引号附近出现额外字距。另测 `pictures.ppt`，原生 Go 与 WASM 的 5 页一致，LibreOffice 25.2.3.2 未能加载该样本，因此缺少独立参考。
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

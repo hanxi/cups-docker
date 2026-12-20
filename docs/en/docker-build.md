@@ -90,6 +90,12 @@ The production Web Lite build for candidate commit `eeb745f` ran in headless Chr
 
 A follow-up ran `check-parity -reference-dir` against the seven Office and OFD fixtures from that run. LibreOffice 25.2.3.2 in an isolated environment exported the Office reference PDFs, and the OFD check used the Suwell reference PDF. All 13 pages matched between native Go and WASM. Page counts and searchable character counts matched the references in all seven files. The page boxes for `SampleDoc.doc` and `.docx` were 0.05 pt wider and 0.11 pt taller. Those for `SampleSS.xls` and `.xlsx` were 0.02 pt narrower. Text extraction order changed on page 2 of `SampleShow.ppt` and `.pptx`. The 72 DPI renders differed on all 13 pages, so visual acceptance remains pending. [OFD reference PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/suwell/hello.pdf)
 
+MuPDF independently rendered the reference PDFs and browser worker output from `9527950` for a visual review of eight Office fixtures. Their native Go and WASM outputs matched.
+
+- The first pages of `SampleDoc.doc` and `.docx` retained the same body text and line order. On page 1 of `Word6_sections2.doc`, the WASM output omitted the title rules visible in the reference and differed in line wrapping and spacing. The reference footer used the local review path, while the WASM output used the path stored in the document.
+- On page 1 of `SampleSS.xls` and `.xlsx`, `This one is red` printed in red in the reference and black in the WASM output. Both outputs for `SimpleScatterChart.xls` retained the embedded chart and the chart sheet. The reference put the right edge of the embedded chart on an extra page. WASM fit the entire chart on one page, with differences in marker color and shape.
+- The WASM output of `SampleShow.ppt` added outlines around the title and body placeholders and lost the italics in the green text on page 1. The PPT and PPTX outputs had extra spacing around curly apostrophes on page 2. A separate check of `pictures.ppt` produced five matching pages in native Go and WASM. LibreOffice 25.2.3.2 could not open this fixture to produce a reference.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

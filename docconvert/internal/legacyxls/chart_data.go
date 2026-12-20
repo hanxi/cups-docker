@@ -3,11 +3,11 @@ package legacyxls
 import (
 	"errors"
 	"fmt"
-	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"math"
 	"sort"
 	"strconv"
 
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -30,7 +30,7 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 	if len(catalog.sheets)+len(catalog.chartSheets) == 0 {
 		return nil, errors.New("workbook has no printable sheets")
 	}
-	rendered := &Workbook{Charts: make(map[string][]sheetplot.Chart), ChartSheets: make(map[string]bool),
+	rendered := &Workbook{Charts: make(map[string][]sheetplot.Chart), ChartSheets: make(map[string]ChartPrintSettings),
 		PrintGrids: s.printGrids, SheetLabels: make(map[string]string)}
 	data := &chartData{sink: s, sheets: make(map[int]worksheet), catalog: catalog, raw: make(map[int]map[int]sheetplot.ChartValue), budget: maxCells, chartPointsRemaining: maxCells}
 	for _, sheet := range catalog.sheets {
@@ -38,7 +38,7 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 	}
 	for _, sheet := range catalog.chartSheets {
 		offset := sheet.offset
-		pending, err := readBIFFChart(s.ctx, s.workbookData, &offset, sheet.index)
+		pending, err := readBIFFChart(s.ctx, s.workbookData, &offset, sheet.index, true)
 		if err != nil {
 			return nil, fmt.Errorf("chart sheet %q: %w", sheet.label, err)
 		}
@@ -47,7 +47,7 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 			return nil, fmt.Errorf("chart sheet %q: %w", sheet.label, err)
 		}
 		rendered.Charts[sheet.name] = []sheetplot.Chart{chart}
-		rendered.ChartSheets[sheet.name] = true
+		rendered.ChartSheets[sheet.name] = pending.print
 	}
 	order := append(append([]worksheet(nil), catalog.sheets...), catalog.chartSheets...)
 	sort.Slice(order, func(i, j int) bool { return order[i].index < order[j].index })
@@ -131,6 +131,9 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 			}
 		}
 		result.Series = append(result.Series, item)
+	}
+	if pending.autoTitle && result.Title == "" && len(result.Series) == 1 {
+		result.Title = result.Series[0].Name
 	}
 	return result, nil
 }

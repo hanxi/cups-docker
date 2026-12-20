@@ -68,6 +68,14 @@ type sink struct {
 // zero-based range Min through Max on the other axis.
 type PageBreak struct{ After, Min, Max int }
 
+// ChartPrintSettings describes the saved paper and margins of a chart sheet.
+// Margins are left, right, top and bottom in inches. Nil entries use defaults.
+type ChartPrintSettings struct {
+	Paper       *int
+	Orientation string
+	Margins     [4]*float64
+}
+
 // Workbook carries an in-memory OOXML sheet and BIFF print metadata.
 type Workbook struct {
 	EarlyBIFF        bool
@@ -80,7 +88,7 @@ type Workbook struct {
 	Charts           map[string][]sheetplot.Chart
 	Pictures         map[string][]Picture
 	Shapes           map[string][]Shape
-	ChartSheets      map[string]bool
+	ChartSheets      map[string]ChartPrintSettings
 	PrintGrids       map[string]bool
 	PrintHeadings    map[string]bool
 	PrintScales      map[string]int

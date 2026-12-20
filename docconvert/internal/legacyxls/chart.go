@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"math"
 	"strconv"
 	"unicode/utf16"
+
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 )
 
 const (
@@ -16,11 +17,13 @@ const (
 )
 
 type pendingChart struct {
-	chart  sheetplot.Chart
-	source int
-	series []chartSourceSeries
-	cache  map[chartCacheKey]chartDatum
-	titles [3]chartSource
+	chart     sheetplot.Chart
+	source    int
+	series    []chartSourceSeries
+	cache     map[chartCacheKey]chartDatum
+	titles    [3]chartSource
+	autoTitle bool
+	print     ChartPrintSettings
 }
 
 type chartCacheKey struct{ kind, series, row int }
@@ -44,7 +47,7 @@ type chartSource struct {
 	linked    bool
 }
 
-func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (pendingChart, error) {
+func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, standalone bool) (pendingChart, error) {
 	bof, err := nextRecord(data, offset)
 	if err != nil || bof.code != 0x0809 || len(bof.data) < 4 || le.Uint16(bof.data[2:]) != 0x0020 {
 		return pendingChart{}, errors.New("invalid BIFF chart BOF")
@@ -54,6 +57,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (p
 	cacheRecords := 0
 	var title string
 	var titleSource chartSource
+	var textFlags uint16
 	seriesRecord := func() *chartSourceSeries {
 		if seriesDepth < 0 {
 			return nil
@@ -74,6 +78,24 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (p
 				return pendingChart{}, fmt.Errorf("%w: incomplete chart", ErrUnsupportedLayout)
 			}
 			return result, nil
+		case 0x00a1: // Setup for the chart sheet.
+			if standalone {
+				if len(rec.data) < 12 {
+					return pendingChart{}, errors.New("invalid chart sheet page setup")
+				}
+				result.print.Paper, result.print.Orientation = savedPaperSetup(rec.data)
+			}
+		case 0x0026, 0x0027, 0x0028, 0x0029:
+			if standalone {
+				if len(rec.data) != 8 {
+					return pendingChart{}, errors.New("invalid chart sheet print margin")
+				}
+				margin := math.Float64frombits(le.Uint64(rec.data))
+				if !validPrintMargin(margin) {
+					return pendingChart{}, errors.New("invalid chart sheet print margin")
+				}
+				result.print.Margins[rec.code-0x0026] = &margin
+			}
 		case 0x1033: // Begin
 			depth++
 		case 0x1034: // End
@@ -124,7 +146,10 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (p
 				title = text
 			}
 		case 0x1025: // Text: start a new title/label collection.
-			title, titleSource = "", chartSource{}
+			title, titleSource, textFlags = "", chartSource{}, 0
+			if len(rec.data) >= 26 {
+				textFlags = le.Uint16(rec.data[24:])
+			}
 		case 0x1027: // ObjectLink
 			if len(rec.data) < 6 {
 				return pendingChart{}, errors.New("truncated BIFF chart title link")
@@ -132,8 +157,14 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int) (p
 			switch index := int(le.Uint16(rec.data)); index {
 			case 1, 2, 3:
 				text := [...]*string{&result.chart.Title, &result.chart.YTitle, &result.chart.XTitle}
-				*text[index-1] = title
-				result.titles[index-1] = titleSource
+				if textFlags&0x0040 != 0 { // fDeleted
+					*text[index-1], result.titles[index-1] = "", chartSource{}
+				} else {
+					*text[index-1], result.titles[index-1] = title, titleSource
+				}
+				if index == 1 {
+					result.autoTitle = textFlags&0x0050 == 0x0010 // fAutoText and !fDeleted
+				}
 			}
 		case 0x100a, 0x1007: // AreaFormat or LineFormat.
 			// The series style is part of the first DataFormat collection.

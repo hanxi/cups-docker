@@ -172,7 +172,7 @@ func (s *sink) readSheetGeometry(offset int) error {
 				return fmt.Errorf("%w: drawing substream without chart object", ErrUnsupportedLayout)
 			}
 			index := s.metadata[s.next-1].index
-			chart, err := readBIFFChart(s.ctx, s.workbookData, &start, index)
+			chart, err := readBIFFChart(s.ctx, s.workbookData, &start, index, false)
 			if err != nil {
 				return err
 			}
@@ -256,20 +256,15 @@ func (s *sink) readSheetGeometry(offset int) error {
 			}
 			if options&0x0004 == 0 { // fNoPls makes paper size and orientation undefined.
 				printScale = int(le.Uint16(r.data[2:]))
-				if size := int(le.Uint16(r.data)); size != 0 {
-					setup.Size = &size
-				}
-				orientation := "landscape"
-				if options&0x0002 != 0 {
-					orientation = "portrait"
-				}
-				if options&0x0040 == 0 {
-					setup.Orientation = &orientation
-				}
 			} else {
 				// No saved printer settings: use 100% unless WsBool
 				// explicitly selects fit-to-page. The stored iScale is undefined.
 				printScale = 100
+			}
+			var orientation string
+			setup.Size, orientation = savedPaperSetup(r.data)
+			if orientation != "" {
+				setup.Orientation = &orientation
 			}
 			if err := s.book.SetPageLayout(s.sheet, &setup); err != nil {
 				return err
@@ -319,6 +314,25 @@ func (s *sink) readSheetGeometry(offset int) error {
 }
 
 func validPrintMargin(value float64) bool { return value >= 0 && value <= 49 }
+
+func savedPaperSetup(data []byte) (*int, string) {
+	options := le.Uint16(data[10:])
+	if options&0x0004 != 0 { // fNoPls
+		return nil, ""
+	}
+	var paper *int
+	if size := int(le.Uint16(data)); size != 0 {
+		paper = &size
+	}
+	switch {
+	case options&0x0040 != 0: // fNoOrient
+		return paper, ""
+	case options&0x0002 != 0: // fPortrait
+		return paper, "portrait"
+	default:
+		return paper, "landscape"
+	}
+}
 
 func (s *sink) verticalBreaks(data []byte) error {
 	if len(data) < 2 {

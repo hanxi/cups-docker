@@ -162,11 +162,13 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 		if legacy != nil {
 			label = legacy.SheetLabels[name]
 		}
-		if legacy != nil && legacy.ChartSheets[name] {
-			if err := l.standaloneChart(legacy.Charts[name][0]); err != nil {
-				return fmt.Errorf("chart sheet %q: %w", label, err)
+		if legacy != nil {
+			if settings, ok := legacy.ChartSheets[name]; ok {
+				if err := l.standaloneChartWithPage(legacy.Charts[name][0], legacyChartPage(settings)); err != nil {
+					return fmt.Errorf("chart sheet %q: %w", label, err)
+				}
+				continue
 			}
-			continue
 		}
 		metadata, err := readSheetPrintData(ctx, files[paths[name]], book, styles, sharedRich)
 		if err != nil {

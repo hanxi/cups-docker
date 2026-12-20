@@ -22,7 +22,7 @@ func TestSpreadsheetEmbeddedChartKeepsVectorPathsAndLabels(t *testing.T) {
 		Series: []sheetplot.ChartSeries{{Categories: []string{"Apple", "Pear"}, Values: []sheetplot.ChartValue{
 			{Number: 20, Valid: true}, {Number: 30, Valid: true},
 		}}}}
-	if err := layout.standaloneChart(chart); err != nil {
+	if err := layout.standaloneChartWithPage(chart, nil); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer

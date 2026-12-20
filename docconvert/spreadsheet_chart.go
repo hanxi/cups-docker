@@ -2,11 +2,12 @@ package docconvert
 
 import (
 	"fmt"
-	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"math"
 	"strconv"
 	"strings"
 
+	"github.com/hanxi/cups-web/docconvert/internal/legacyxls"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"github.com/signintech/gopdf"
 )
 
@@ -44,8 +45,23 @@ type sheetChartPage struct {
 	Margins     *sheetChartMargins `xml:"-"`
 }
 
-func (l *layout) standaloneChart(chart sheetplot.Chart) error {
-	return l.standaloneChartWithPage(chart, nil)
+func legacyChartPage(settings legacyxls.ChartPrintSettings) *sheetChartPage {
+	page := &sheetChartPage{Paper: settings.Paper, Orientation: settings.Orientation}
+	if _, _, err := spreadsheetPaper(page.Paper); err != nil {
+		page.Paper = nil // Keep the default for printer-specific paper codes.
+	}
+	if page.Orientation == "" {
+		page.Orientation = "landscape"
+	}
+	defaultMargin := margin / 72.0
+	margins := &sheetChartMargins{Left: defaultMargin, Right: defaultMargin, Top: defaultMargin, Bottom: defaultMargin}
+	for i, side := range []*float64{&margins.Left, &margins.Right, &margins.Top, &margins.Bottom} {
+		if saved := settings.Margins[i]; saved != nil {
+			*side = *saved
+		}
+	}
+	page.Margins = margins
+	return page
 }
 
 func (l *layout) standaloneChartWithPage(chart sheetplot.Chart, page *sheetChartPage) error {

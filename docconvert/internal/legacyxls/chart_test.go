@@ -3,10 +3,10 @@ package legacyxls
 import (
 	"bytes"
 	"encoding/binary"
-	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"math"
 	"testing"
 
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -35,6 +35,11 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	biff(0x000a, nil)
 	start := stream.Len()
 	biff(0x0809, []byte{0, 6, 0x20, 0})
+	setup := make([]byte, 34)
+	le.PutUint16(setup, 1)      // Letter paper.
+	le.PutUint16(setup[10:], 2) // Portrait.
+	biff(0x00a1, setup)
+	biff(0x0026, le.AppendUint64(nil, math.Float64bits(.7)))
 	biff(0x1033, nil)
 	biff(0x1003, []byte{1, 0, 1, 0, 2, 0, 2, 0})
 	biff(0x1033, nil)
@@ -43,11 +48,20 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	biff(0x1051, []byte{2, 2, 0, 0, 0, 0, 11, 0, 0x3b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0})
 	biff(0x1034, nil)
 	biff(0x1017, []byte{0, 0, 150, 0, 0, 0})
+	label := make([]byte, 32)
+	le.PutUint16(label[24:], 0x0010) // Automatic label linked to the chart title.
+	biff(0x1025, label)
+	biff(0x1051, []byte{0, 1, 0, 0, 0, 0, 0, 0})
+	biff(0x1027, []byte{1, 0, 0, 0, 0, 0})
 	biff(0x1034, nil)
 	biff(0x000a, nil)
-	pending, err := readBIFFChart(t.Context(), stream.Bytes(), &start, 1)
+	pending, err := readBIFFChart(t.Context(), stream.Bytes(), &start, 1, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p := pending.print; p.Paper == nil || *p.Paper != 1 || p.Orientation != "portrait" ||
+		p.Margins[0] == nil || *p.Margins[0] != .7 || p.Margins[1] != nil {
+		t.Fatalf("chart lost page setup: %+v", p)
 	}
 	source := chartData{
 		sink:    &sink{ctx: t.Context(), book: book, workbookData: stream.Bytes()},
@@ -59,7 +73,7 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chart.Kind != sheetplot.ColumnChart || len(chart.Series) != 1 {
+	if chart.Kind != sheetplot.ColumnChart || len(chart.Series) != 1 || chart.Title != "Retail" {
 		t.Fatalf("unexpected chart: %#v", chart)
 	}
 	series := chart.Series[0]

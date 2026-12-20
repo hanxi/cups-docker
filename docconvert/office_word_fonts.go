@@ -28,6 +28,40 @@ var loadWordSansBoldOblique = wordFontLoader("DejaVuSans-BoldOblique", dejavusan
 var loadWordSansMono = wordFontLoader("DejaVuSansMono", dejavusansmono.TTF)
 var loadGothic = wordFontLoader("NotoSansGothic", notoSansGothic)
 
+//go:embed assets/Domitian-Roman.ttf
+var domitianRoman []byte
+
+//go:embed assets/Domitian-Bold.ttf
+var domitianBold []byte
+
+//go:embed assets/Domitian-Italic.ttf
+var domitianItalic []byte
+
+//go:embed assets/Domitian-BoldItalic.ttf
+var domitianBoldItalic []byte
+
+var loadDomitianRoman = wordFontLoader("DomitianTT-Roman", domitianRoman)
+var loadDomitianBold = wordFontLoader("DomitianTT-Bold", domitianBold)
+var loadDomitianItalic = wordFontLoader("DomitianTT-Italic", domitianItalic)
+var loadDomitianBoldItalic = wordFontLoader("DomitianTT-BoldItalic", domitianBoldItalic)
+
+//go:embed assets/HerosCondensed-Regular.ttf
+var herosCondensed []byte
+
+//go:embed assets/HerosCondensed-Bold.ttf
+var herosCondensedBold []byte
+
+//go:embed assets/HerosCondensed-Italic.ttf
+var herosCondensedItalic []byte
+
+//go:embed assets/HerosCondensed-BoldItalic.ttf
+var herosCondensedBoldItalic []byte
+
+var loadHerosCondensed = wordFontLoader("HerosTTCondensed-Regular", herosCondensed)
+var loadHerosCondensedBold = wordFontLoader("HerosTTCondensed-Bold", herosCondensedBold)
+var loadHerosCondensedItalic = wordFontLoader("HerosTTCondensed-Italic", herosCondensedItalic)
+var loadHerosCondensedBoldItalic = wordFontLoader("HerosTTCondensed-BoldItalic", herosCondensedBoldItalic)
+
 func wordFontLoader(name string, data []byte) func() (*gopdf.FontContainer, error) {
 	return sync.OnceValues(func() (*gopdf.FontContainer, error) {
 		font := new(gopdf.FontContainer)
@@ -52,6 +86,22 @@ func (l *layout) setWordFont(face legacydoc.FontFace, size float64) error {
 		name, load = "DejaVuSans-BoldOblique", loadWordSansBoldOblique
 	case legacydoc.DejaVuSansMono:
 		name, load = "DejaVuSansMono", loadWordSansMono
+	case legacydoc.DomitianRoman:
+		name, load = "DomitianTT-Roman", loadDomitianRoman
+	case legacydoc.DomitianBold:
+		name, load = "DomitianTT-Bold", loadDomitianBold
+	case legacydoc.DomitianItalic:
+		name, load = "DomitianTT-Italic", loadDomitianItalic
+	case legacydoc.DomitianBoldItalic:
+		name, load = "DomitianTT-BoldItalic", loadDomitianBoldItalic
+	case legacydoc.HerosCondensed:
+		name, load = "HerosTTCondensed-Regular", loadHerosCondensed
+	case legacydoc.HerosCondensedBold:
+		name, load = "HerosTTCondensed-Bold", loadHerosCondensedBold
+	case legacydoc.HerosCondensedItalic:
+		name, load = "HerosTTCondensed-Italic", loadHerosCondensedItalic
+	case legacydoc.HerosCondensedBoldItalic:
+		name, load = "HerosTTCondensed-BoldItalic", loadHerosCondensedBoldItalic
 	case legacydoc.NotoSansGothic:
 		name, load = "NotoSansGothic", loadGothic
 	default:

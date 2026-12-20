@@ -18,12 +18,15 @@ type TextBox struct {
 	Grow                     bool
 	NoWrap                   bool
 	AllowOverflow            bool
+	FitPlaceholder           bool
 	Paragraphs               []TextParagraph
 }
 
 type TextParagraph struct {
 	Text                       string
 	FontSize                   float64
+	FontFamily                 string
+	FontStyle                  uint16
 	Color                      TextColor
 	Runs                       []TextRun
 	Alignment                  uint16
@@ -62,6 +65,7 @@ type TextRun struct {
 	End        int
 	Size       float64
 	FontFamily string
+	FontStyle  uint16
 	Color      TextColor
 }
 
@@ -95,6 +99,8 @@ type characterRun struct {
 type characterProperties struct {
 	size       float64
 	fontFamily string
+	fontStyle  uint16
+	styleMask  uint16
 	color      colorIndex
 }
 
@@ -108,6 +114,8 @@ func (p characterProperties) withDefaults(fallback characterProperties) characte
 	if p.fontFamily == "" {
 		p.fontFamily = fallback.fontFamily
 	}
+	p.fontStyle = p.fontStyle&p.styleMask | fallback.fontStyle&^p.styleMask
+	p.styleMask |= fallback.styleMask
 	return p
 }
 
@@ -298,7 +306,7 @@ func ListBullet(mark rune, family string) rune {
 func (r *textStyleReader) characterProperties(fontMaps ...map[uint16]string) characterProperties {
 	mask := r.u32()
 	const characterStyle = 1 | 2 | 4 | 1<<4 | 1<<5 | 1<<7 | 1<<9 | 0xf<<10
-	r.optional(mask, characterStyle, 2)
+	style := r.optional16(mask, characterStyle)
 	font := r.optional16(mask, 1<<16)
 	eastAsianFont := r.optional16(mask, 1<<21)
 	ansiFont := r.optional16(mask, 1<<22)
@@ -306,9 +314,11 @@ func (r *textStyleReader) characterProperties(fontMaps ...map[uint16]string) cha
 	var fontFamily string
 	if len(fontMaps) > 0 {
 		fonts := fontMaps[0]
-		for _, reference := range []uint16{symbolFont, font, ansiFont, eastAsianFont} {
-			family := fonts[reference]
-			if isLegacySymbolFont(family) {
+		for _, ref := range []struct {
+			flag  uint32
+			index uint16
+		}{{1 << 23, symbolFont}, {1 << 16, font}, {1 << 22, ansiFont}, {1 << 21, eastAsianFont}} {
+			if family := fonts[ref.index]; mask&ref.flag != 0 && family != "" {
 				fontFamily = family
 				break
 			}
@@ -320,7 +330,7 @@ func (r *textStyleReader) characterProperties(fontMaps ...map[uint16]string) cha
 	if size < 1 || size > 4000 {
 		size = 0
 	}
-	return characterProperties{size: float64(size), fontFamily: fontFamily, color: color}
+	return characterProperties{size: float64(size), fontFamily: fontFamily, fontStyle: style & 3, styleMask: uint16(mask & 3), color: color}
 }
 
 func isLegacySymbolFont(family string) bool {
@@ -446,7 +456,7 @@ func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextS
 		base, runs := paragraphTextRuns(line, start, end, characters, level.character, scheme)
 		line, base, runs = mapLegacySymbolText(line, base, runs)
 		p.Text = strings.ReplaceAll(line, "\v", "\n")
-		p.FontSize, p.Color, p.Runs = base.Size, base.Color, runs
+		p.FontSize, p.FontFamily, p.FontStyle, p.Color, p.Runs = base.Size, base.FontFamily, base.FontStyle, base.Color, runs
 		if p.Bullet != 0 && !p.BulletColor.Set {
 			p.BulletColor = p.Color
 		}
@@ -477,7 +487,7 @@ func slideTextParagraphs(source text, fonts map[uint16]string, master slideTextS
 func paragraphTextRuns(text string, start, end int, runs []characterRun, fallback characterProperties, scheme []byte) (TextRun, []TextRun) {
 	styleOf := func(p characterProperties) TextRun {
 		p = p.withDefaults(fallback)
-		return TextRun{Size: p.size, FontFamily: p.fontFamily, Color: p.color.resolve(scheme)}
+		return TextRun{Size: p.size, FontFamily: p.fontFamily, FontStyle: p.fontStyle, Color: p.color.resolve(scheme)}
 	}
 	if len(runs) == 0 {
 		return styleOf(fallback), nil
@@ -533,19 +543,22 @@ func mapLegacySymbolText(text string, base TextRun, runs []TextRun) (string, Tex
 		if len(runs) > 0 {
 			style = runs[styleIndex]
 		}
-		if style.FontFamily != "" {
+		if isLegacySymbolFont(style.FontFamily) {
 			r = winmetafile.SymbolRune(style.FontFamily, r)
+			style.FontFamily = ""
 		}
 		output.WriteRune(r)
-		style.FontFamily = ""
 		style.End = output.Len()
-		if len(mappedRuns) > 0 && mappedRuns[len(mappedRuns)-1].Size == style.Size && mappedRuns[len(mappedRuns)-1].Color == style.Color {
+		if len(mappedRuns) > 0 && mappedRuns[len(mappedRuns)-1].Size == style.Size && mappedRuns[len(mappedRuns)-1].Color == style.Color &&
+			mappedRuns[len(mappedRuns)-1].FontFamily == style.FontFamily && mappedRuns[len(mappedRuns)-1].FontStyle == style.FontStyle {
 			mappedRuns[len(mappedRuns)-1].End = style.End
 		} else {
 			mappedRuns = append(mappedRuns, style)
 		}
 	}
-	base.FontFamily = ""
+	if isLegacySymbolFont(base.FontFamily) {
+		base.FontFamily = ""
+	}
 	if len(mappedRuns) <= 1 {
 		return output.String(), base, nil
 	}

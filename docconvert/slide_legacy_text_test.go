@@ -273,3 +273,44 @@ func TestLegacySlideTabStopAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacySlideFitsPlaceholderWithSubstitutedFont(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	const heading = "A narrow title with searchable text"
+	box := legacyppt.Element{
+		Kind: legacyppt.Rectangle, Width: 155, Height: 41, Text: heading,
+		Transform: slidegeom.Translate(24, 24),
+		TextBox: &legacyppt.TextBox{Left: 4, Right: 4, Top: 4, Bottom: 4, FitPlaceholder: true,
+			Paragraphs: []legacyppt.TextParagraph{{Text: heading, FontSize: 34, FontFamily: "Book Antiqua", FontStyle: 1}}},
+	}
+	if err := l.drawLegacySlideElement(box, nil); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(output.Bytes(), []byte("DomitianTT-Bold")) {
+		t.Fatal("PDF should embed the substitute bold face")
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := page.Text(ctx)
+	if err != nil || strings.Join(strings.Fields(content.Text), " ") != heading {
+		t.Fatalf("searchable placeholder = %+v, err = %v", content, err)
+	}
+}

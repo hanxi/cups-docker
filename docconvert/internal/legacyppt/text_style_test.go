@@ -170,3 +170,31 @@ func TestSlideTextMapsLegacySymbolFontToUnicode(t *testing.T) {
 		t.Fatalf("paragraphs = %+v, err = %v", paragraphs, err)
 	}
 }
+
+func TestSlideTextInheritsMasterFontAndOverridesBold(t *testing.T) {
+	fonts := map[uint16]string{0: "Book Antiqua"}
+	var master bytes.Buffer
+	binary.Write(&master, binary.LittleEndian, uint16(1))
+	binary.Write(&master, binary.LittleEndian, uint32(0))
+	binary.Write(&master, binary.LittleEndian, uint32(1<<16|1<<17|3))
+	binary.Write(&master, binary.LittleEndian, []uint16{3, 0, 32})
+	levels := readMasterTextStyle(record{instance: txTitle, body: master.Bytes()}, fonts)
+	if len(levels) != 1 {
+		t.Fatalf("master levels = %+v", levels)
+	}
+	var style bytes.Buffer
+	binary.Write(&style, binary.LittleEndian, uint32(5))
+	binary.Write(&style, binary.LittleEndian, uint16(0))
+	binary.Write(&style, binary.LittleEndian, uint32(0))
+	binary.Write(&style, binary.LittleEndian, []uint32{2, 0, 3, 1})
+	binary.Write(&style, binary.LittleEndian, uint16(0))
+	p, err := slideTextParagraphs(text{kind: txTitle, chars: "Text", style: style.Bytes()}, fonts,
+		slideTextStyles{master: masterTextKinds{txTitle: levels}}, nil, slideFieldValues{})
+	if err != nil || len(p) != 1 || p[0].FontFamily != "Book Antiqua" || p[0].FontSize != 32 || p[0].FontStyle != 3 ||
+		!reflect.DeepEqual(p[0].Runs, []TextRun{
+			{End: 2, Size: 32, FontFamily: "Book Antiqua", FontStyle: 3},
+			{End: 4, Size: 32, FontFamily: "Book Antiqua", FontStyle: 2},
+		}) {
+		t.Fatalf("inherited and explicit fonts = %+v, err = %v", p, err)
+	}
+}

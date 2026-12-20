@@ -10,4 +10,12 @@ const (
 	DejaVuSansOblique
 	DejaVuSansBoldOblique
 	DejaVuSansMono
+	DomitianRoman
+	DomitianBold
+	DomitianItalic
+	DomitianBoldItalic
+	HerosCondensed
+	HerosCondensedBold
+	HerosCondensedItalic
+	HerosCondensedBoldItalic
 )

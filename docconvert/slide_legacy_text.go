@@ -34,6 +34,12 @@ func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legac
 	if err != nil {
 		return err
 	}
+	if needed > box.Height+.01 && box.TextBox != nil && box.TextBox.FitPlaceholder && !box.TextBox.Grow {
+		lines, needed, err = l.fitLegacySlidePlaceholder(box, scale, lines, needed)
+		if err != nil {
+			return err
+		}
+	}
 	formHeight := box.Height
 	if needed > box.Height+.01 {
 		switch {
@@ -104,7 +110,40 @@ func (l *layout) drawLegacyTextLines(lines []legacySlideTextLine, color uint32, 
 	return nil
 }
 
+// Retain the saved box and use the largest text scale that fits it.
+func (l *layout) fitLegacySlidePlaceholder(box legacyppt.Element, scale float64, original []legacySlideTextLine, originalHeight float64) ([]legacySlideTextLine, float64, error) {
+	smallest := math.Inf(1)
+	for _, line := range original {
+		smallest = min(smallest, line.size/scale)
+	}
+	minScale, maxScale := 8/smallest, 1.0
+	if minScale == 0 || minScale >= maxScale {
+		return original, originalHeight, nil
+	}
+	best, height, err := l.measureLegacySlideTextAtScale(box, scale, minScale)
+	if err != nil || height > box.Height+.01 {
+		return original, originalHeight, err
+	}
+	for range 9 {
+		mid := (minScale + maxScale) / 2
+		lines, needed, err := l.measureLegacySlideTextAtScale(box, scale, mid)
+		if err != nil {
+			return nil, 0, err
+		}
+		if needed > box.Height+.01 {
+			maxScale = mid
+		} else {
+			minScale, best, height = mid, lines, needed
+		}
+	}
+	return best, height, nil
+}
+
 func (l *layout) measureLegacySlideText(box legacyppt.Element, scale float64) ([]legacySlideTextLine, float64, error) {
+	return l.measureLegacySlideTextAtScale(box, scale, 1)
+}
+
+func (l *layout) measureLegacySlideTextAtScale(box legacyppt.Element, scale, fontScale float64) ([]legacySlideTextLine, float64, error) {
 	if box.Text == "" {
 		return nil, 0, nil
 	}
@@ -121,10 +160,10 @@ func (l *layout) measureLegacySlideText(box legacyppt.Element, scale float64) ([
 	var plan []legacySlideTextLine
 	y, bottomOfText := top, top
 	for paragraphIndex, paragraph := range style.Paragraphs {
-		size := legacySlideFontSize(paragraph.FontSize, scale)
+		size := legacySlideFontSize(paragraph.FontSize, scale*fontScale)
 		height := size * (19.0 / 16)
 		start, first := left+paragraph.LeftMargin*scale, left+paragraph.FirstMargin*scale
-		marker, markerWidth, err := l.legacySlideBullet(paragraph, first, size, scale)
+		marker, markerWidth, err := l.legacySlideBullet(paragraph, first, size, scale*fontScale)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -141,7 +180,7 @@ func (l *layout) measureLegacySlideText(box legacyppt.Element, scale float64) ([
 		if err := l.setFont(size); err != nil {
 			return nil, 0, err
 		}
-		body, runs := l.legacySlideStyledText(paragraph, scale)
+		body, runs := l.legacySlideStyledText(paragraph, scale*fontScale)
 		tabs, err := l.legacySlideTabs(paragraph, body, runs, scale)
 		if err != nil {
 			return nil, 0, err
@@ -274,7 +313,12 @@ func legacySlideFontSize(size, scale float64) float64 {
 
 func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64) (string, []legacyppt.TextRun) {
 	if len(p.Runs) == 0 {
-		return l.printableOfficeTextWithFallbackTabs(p.Text, true, true), nil
+		text := l.printableOfficeTextWithFallbackTabs(p.Text, true, true)
+		if legacySlideFontFace(p.FontFamily, p.FontStyle) == legacydoc.DefaultFont || text == "" {
+			return text, nil
+		}
+		return text, []legacyppt.TextRun{{End: len(text), Size: legacySlideFontSize(p.FontSize, scale),
+			FontFamily: p.FontFamily, FontStyle: p.FontStyle, Color: p.Color}}
 	}
 	var body strings.Builder
 	var runs []legacyppt.TextRun
@@ -288,7 +332,8 @@ func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64)
 		body.WriteString(fragment)
 		run.Size = legacySlideFontSize(run.Size, scale)
 		run.End = body.Len()
-		if n := len(runs); n > 0 && runs[n-1].Size == run.Size && runs[n-1].Color == run.Color {
+		if n := len(runs); n > 0 && runs[n-1].Size == run.Size && runs[n-1].Color == run.Color &&
+			runs[n-1].FontFamily == run.FontFamily && runs[n-1].FontStyle == run.FontStyle {
 			runs[n-1].End = run.End
 		} else {
 			runs = append(runs, run)
@@ -314,11 +359,16 @@ func (l *layout) wrapLegacySlideText(text string, runs []legacyppt.TextRun, defa
 				return tabs.advance(rulerWidth-available+measured, offset), nil
 			}
 			size := defaultSize
+			face := legacydoc.DefaultFont
+			for run < len(runs) && offset >= runs[run].End {
+				run++
+			}
 			if run < len(runs) {
-				for offset >= runs[run].End {
-					run++
-				}
 				size = runs[run].Size
+				face = legacySlideFontFace(runs[run].FontFamily, runs[run].FontStyle)
+			}
+			if _, err := l.setLegacySlideGlyphFont(face, reference, r); err != nil {
+				return 0, err
 			}
 			advance, err := l.officeGlyphWidth(r)
 			return advance * size / reference, err
@@ -367,20 +417,13 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 			index++
 		}
 		size := run.Size
-		if err := l.setFont(size); err != nil {
-			return nil, 0, 0, err
-		}
 		fragment := body[start:end]
+		preferred := legacySlideFontFace(run.FontFamily, run.FontStyle)
 		var segments []legacySlideTextLine
 		for _, r := range fragment {
-			if err := l.setFont(size); err != nil {
+			face, err := l.setLegacySlideGlyphFont(preferred, size, r)
+			if err != nil {
 				return nil, 0, 0, err
-			}
-			face := legacydoc.DefaultFont
-			if exists, _ := l.pdf.IsCurrFontContainGlyph(r); !exists {
-				if fallback, supported := l.officeGlyphFallback(r); supported {
-					face = fallback
-				}
 			}
 			if len(segments) != 0 && segments[len(segments)-1].font == face {
 				segments[len(segments)-1].text += string(r)
@@ -413,6 +456,36 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 	return parts, width, largest, nil
 }
 
+func legacySlideFontFace(family string, style uint16) legacydoc.FontFace {
+	switch strings.ToLower(strings.TrimSpace(family)) {
+	case "book antiqua", "palatino", "palatino linotype", "domitian", "tex gyre pagella":
+		return [4]legacydoc.FontFace{legacydoc.DomitianRoman, legacydoc.DomitianBold, legacydoc.DomitianItalic, legacydoc.DomitianBoldItalic}[style&3]
+	case "arial narrow", "liberation sans narrow", "tex gyre heros cn":
+		return [4]legacydoc.FontFace{legacydoc.HerosCondensed, legacydoc.HerosCondensedBold, legacydoc.HerosCondensedItalic, legacydoc.HerosCondensedBoldItalic}[style&3]
+	default:
+		return legacydoc.DefaultFont
+	}
+}
+
+func (l *layout) setLegacySlideGlyphFont(preferred legacydoc.FontFace, size float64, r rune) (legacydoc.FontFace, error) {
+	if err := l.setWordFont(preferred, size); err != nil {
+		return preferred, err
+	}
+	if exists, _ := l.pdf.IsCurrFontContainGlyph(r); exists {
+		return preferred, nil
+	}
+	if err := l.setFont(size); err != nil {
+		return legacydoc.DefaultFont, err
+	}
+	if exists, _ := l.pdf.IsCurrFontContainGlyph(r); exists {
+		return legacydoc.DefaultFont, nil
+	}
+	if face, supported := l.officeGlyphFallback(r); supported {
+		return face, l.setWordFont(face, size)
+	}
+	return legacydoc.DefaultFont, l.setFont(size)
+}
+
 func (l *layout) legacySlideBullet(p legacyppt.TextParagraph, x, fontSize, scale float64) (legacySlideTextLine, float64, error) {
 	if p.Bullet == 0 || p.Text == "" {
 		return legacySlideTextLine{}, 0, nil
@@ -424,16 +497,22 @@ func (l *layout) legacySlideBullet(p legacyppt.TextParagraph, x, fontSize, scale
 	case value < 0 && value >= -4000:
 		size = -float64(value) * scale
 	}
-	if err := l.setFont(size); err != nil {
+	mark := p.Bullet
+	preferred := legacySlideFontFace(p.FontFamily, p.FontStyle)
+	face, err := l.setLegacySlideGlyphFont(preferred, size, mark)
+	if err != nil {
 		return legacySlideTextLine{}, 0, err
 	}
-	mark := p.Bullet
 	if ok, _ := l.pdf.IsCurrFontContainGlyph(mark); !ok {
 		mark = '•'
+		face, err = l.setLegacySlideGlyphFont(preferred, size, mark)
+		if err != nil {
+			return legacySlideTextLine{}, 0, err
+		}
 	}
 	text := l.printableOfficeText(string(mark))
 	width, err := l.pdf.MeasureTextWidth(text)
-	return legacySlideTextLine{text: text, x: x, size: size, height: size * (19.0 / 16), color: p.BulletColor}, width, err
+	return legacySlideTextLine{text: text, font: face, x: x, size: size, height: size * (19.0 / 16), color: p.BulletColor}, width, err
 }
 
 func legacyParagraphSpacing(value int16, lineHeight, scale float64) float64 {

@@ -478,9 +478,6 @@ func open(c *cfb.Container, data []byte) (*deck, error) {
 				reader := textStyleReader{data: defaults.body}
 				d.documentLanguage = reader.readTextLanguage()
 			}
-			if defaults, ok := find(atom, rtTextMasterStyle); ok {
-				d.documentTextStyle = readMasterTextStyle(defaults)
-			}
 			if fonts, ok := find(atom, rtFontCollection); ok {
 				d.fontNames = make(map[uint16]string)
 				for _, font := range children(fonts) {
@@ -489,6 +486,9 @@ func open(c *cfb.Container, data []byte) (*deck, error) {
 						d.fontNames[font.instance], _, _ = strings.Cut(name, "\x00")
 					}
 				}
+			}
+			if defaults, ok := find(atom, rtTextMasterStyle); ok {
+				d.documentTextStyle = readMasterTextStyle(defaults, d.fontNames)
 			}
 		case atom.typ == rtSlideListWithText && atom.instance == listSlides:
 			refs := slideList(atom)

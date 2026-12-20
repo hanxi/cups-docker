@@ -76,7 +76,7 @@ func (s slideTextStyles) level(kind uint32, level uint16) masterTextLevel {
 	return result
 }
 
-func readMasterTextStyle(atom record) []masterTextLevel {
+func readMasterTextStyle(atom record, fonts map[uint16]string) []masterTextLevel {
 	r := textStyleReader{data: atom.body}
 	count := int(r.u16())
 	if count == 0 || count > 5 {
@@ -93,7 +93,7 @@ func readMasterTextStyle(atom record) []masterTextLevel {
 			return nil
 		}
 		seen[index] = true
-		levels[index] = masterTextLevel{r.paragraphProperties(), r.characterProperties()}
+		levels[index] = masterTextLevel{r.paragraphProperties(), r.characterProperties(fonts)}
 	}
 	if r.bad || len(r.data) != 0 {
 		return nil
@@ -126,7 +126,7 @@ func (d *deck) slideTextMaster(slide record) slideTextStyles {
 				styles.master = make(masterTextKinds)
 				for _, atom := range children(master) {
 					if atom.typ == rtTextMasterStyle {
-						if levels := readMasterTextStyle(atom); len(levels) != 0 {
+						if levels := readMasterTextStyle(atom, d.fontNames); len(levels) != 0 {
 							styles.master[uint32(atom.instance)] = levels
 						}
 					}

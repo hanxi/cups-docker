@@ -528,6 +528,12 @@ func parseShape(c record, outline []text) (shape, error) {
 				// The placement ID identifies the placeholder kind. Some writers
 				// retain this ID after detaching the shape from its layout slot.
 				s.placeholder = placeholder.body[4]
+				if binary.LittleEndian.Uint32(placeholder.body) != 0xffffffff {
+					switch s.placeholder {
+					case 0x0d, 0x0e, 0x0f, 0x10: // Title, Body, CenterTitle, SubTitle.
+						s.textBox.FitPlaceholder = true
+					}
+				}
 			}
 		}
 	}

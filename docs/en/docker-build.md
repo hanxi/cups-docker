@@ -108,9 +108,11 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 
 A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
 
-The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. The green italics and curly apostrophe spacing still need review. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. The green italics still need review. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
 
-Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel, then review the green italics in PPT and curly apostrophe spacing in PPT and PPTX. Record the file, page, and reference PDF for each finding. PowerPoint 2.0 and 3.0 still need real-world fixtures. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
+PPT and PPTX use a proportional glyph for curly apostrophes between Latin letters when the default font gives them a full-width advance. The original Unicode character remains searchable. On page 2 of `SampleShow.ppt` and `SampleShow.pptx`, `They’re` and `aren’t` are searchable as complete words.
+
+Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel, then review the green italics in PPT. Record the file, page, and reference PDF for each finding. PowerPoint 2.0 and 3.0 still need real-world fixtures. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
 
 ## Release Versions
 

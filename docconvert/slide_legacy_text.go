@@ -356,7 +356,7 @@ func (l *layout) legacySlideStyledText(p legacyppt.TextParagraph, scale float64)
 }
 
 func (l *layout) wrapLegacySlideText(text string, runs []legacyppt.TextRun, defaultSize, rulerWidth, width, firstWidth float64, tabs *slideTabs) ([]officeLine, error) {
-	if len(runs) == 0 && tabs == nil {
+	if len(runs) == 0 && tabs == nil && !strings.ContainsRune(text, '’') {
 		return l.wrapOfficeLinesWithFirstWidth(text, width, firstWidth, nil)
 	}
 	// The shared PDF font's glyph advances scale with its point size.
@@ -389,6 +389,7 @@ func (l *layout) wrapLegacySlideText(text string, runs []legacyppt.TextRun, defa
 				size = runs[run].Size
 				face = legacySlideFontFace(runs[run].FontFamily, runs[run].FontStyle)
 			}
+			face = l.slideGlyphFace(text, offset, r, face)
 			if _, err := l.setLegacySlideGlyphFont(face, reference, r); err != nil {
 				return 0, err
 			}
@@ -448,8 +449,9 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 		fragment := body[start:end]
 		preferred := legacySlideFontFace(run.FontFamily, run.FontStyle)
 		var segments []legacySlideTextLine
-		for _, r := range fragment {
-			face, err := l.setLegacySlideGlyphFont(preferred, size, r)
+		for offset, r := range fragment {
+			selected := l.slideGlyphFace(body, start+offset, r, preferred)
+			face, err := l.setLegacySlideGlyphFont(selected, size, r)
 			if err != nil {
 				return nil, 0, 0, err
 			}

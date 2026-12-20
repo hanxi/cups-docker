@@ -5,10 +5,14 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"github.com/hanxi/cups-web/docconvert/internal/legacyppt"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
+	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 )
 
 type pptTextBodyProperties struct {
@@ -86,6 +90,8 @@ func (appearance pptTextAppearance) withStyle(theme pptTableThemeContext, style 
 func (l *layout) measurePPTStyledParagraph(p pptParagraph, width, firstWidth float64, theme pptTableThemeContext, inherited pptTextAppearance) ([]wordRunLine, error) {
 	paragraphSize := cmp.Or(p.Style.Default.Size, p.End.Size, 2000)
 	defaults := inherited.withStyle(theme, p.Style.Default)
+	body, _ := p.text()
+	offset := 0
 	var styled wordRunBuilder
 	for _, run := range p.Runs {
 		var text string
@@ -113,11 +119,65 @@ func (l *layout) measurePPTStyledParagraph(p pptParagraph, width, firstWidth flo
 			face = legacydoc.DejaVuSansOblique
 		}
 		size := pptTextPointSize(cmp.Or(run.Properties.Size, paragraphSize))
-		if err := l.appendWordText(&styled, text, size, face); err != nil {
+		if err := l.appendPPTText(&styled, text, body, offset, size, face); err != nil {
 			return nil, err
 		}
+		offset += len(text)
 	}
 	return l.wordRunLinesWithFirstWidth(styled.text(pptTextPointSize(paragraphSize)), width, firstWidth)
+}
+
+func (l *layout) appendPPTText(styled *wordRunBuilder, text, body string, offset int, size float64, face legacydoc.FontFace) error {
+	if face != legacydoc.DefaultFont {
+		return l.appendWordText(styled, text, size, face)
+	}
+	start := 0
+	for i, r := range text {
+		selected := l.slideGlyphFace(body, offset+i, r, face)
+		if selected == face {
+			continue
+		}
+		if i > start {
+			if err := l.appendWordText(styled, text[start:i], size, face); err != nil {
+				return err
+			}
+		}
+		if err := l.appendWordText(styled, "’", size, selected); err != nil {
+			return err
+		}
+		start = i + len("’")
+	}
+	if start == len(text) {
+		return nil
+	}
+	return l.appendWordText(styled, text[start:], size, face)
+}
+
+// The bundled CJK font draws U+2019 with a full-em advance. Use a proportional
+// glyph inside Latin contractions while keeping the original Unicode text.
+func (l *layout) slideGlyphFace(text string, offset int, r rune, preferred legacydoc.FontFace) legacydoc.FontFace {
+	if preferred != legacydoc.DefaultFont || r != '’' {
+		return preferred
+	}
+	before, _ := utf8.DecodeLastRuneInString(text[:offset])
+	after, _ := utf8.DecodeRuneInString(text[offset+len("’"):])
+	if !unicode.Is(unicode.Latin, before) || !unicode.Is(unicode.Latin, after) {
+		return preferred
+	}
+	metrics, err := l.officeFontMetrics(preferred)
+	if err != nil {
+		return preferred
+	}
+	glyph, err := metrics.GlyphIndex(nil, r)
+	if err != nil || glyph == 0 {
+		return preferred
+	}
+	em := fixed.I(1000)
+	advance, err := metrics.GlyphAdvance(nil, glyph, em, font.HintingNone)
+	if err == nil && advance >= em {
+		return legacydoc.DejaVuSans
+	}
+	return preferred
 }
 
 func (l *layout) pptBullet(paragraph pptParagraph, label string, theme pptTableThemeContext, inherited pptTextAppearance) (pptBulletMark, error) {

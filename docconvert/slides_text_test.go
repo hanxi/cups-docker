@@ -3,12 +3,94 @@ package docconvert
 import (
 	"archive/zip"
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
+	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestPowerPointLatinApostropheUsesProportionalGlyph(t *testing.T) {
+	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	converter := NewOfficeConverter(font, "")
+	for _, fixture := range []struct {
+		format, path string
+	}{
+		{"ppt", "testdata/legacy/SampleShow.ppt"},
+		{"pptx", "testdata/office/SampleShow.pptx"},
+	} {
+		t.Run(fixture.format, func(t *testing.T) {
+			source, err := os.ReadFile(fixture.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			var output bytes.Buffer
+			if _, err := converter.Convert(ctx, bytes.NewReader(source), int64(len(source)), &output, fixture.format); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer doc.Close()
+			page, err := doc.Page(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := page.Text(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(strings.Fields(text.Text), " "), "They’re fun, aren’t they?") {
+				t.Fatalf("contractions do not remain searchable: %q", text.Text)
+			}
+			list, err := page.DisplayList(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quotes := 0
+			for _, item := range list.Items {
+				run, ok := item.(*displaylist.TextRun)
+				if !ok {
+					continue
+				}
+				for _, glyph := range run.Glyphs {
+					if glyph.Text == "’" {
+						quotes++
+						if glyph.Advance <= 0 || glyph.Advance >= run.Size*.5 {
+							t.Errorf("apostrophe advance %.2f pt at %.2f pt size", glyph.Advance, run.Size)
+						}
+					}
+				}
+			}
+			if quotes != 2 {
+				t.Errorf("got %d searchable apostrophes, want 2", quotes)
+			}
+		})
+	}
+
+	layout, err := converter.newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := layout.slideGlyphFace("中’文", len("中"), '’', legacydoc.DefaultFont); got != legacydoc.DefaultFont {
+		t.Errorf("CJK apostrophe uses font %v, want bundled CJK font", got)
+	}
+	proportional, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := proportional.slideGlyphFace("aren’t", len("aren"), '’', legacydoc.DefaultFont); got != legacydoc.DefaultFont {
+		t.Errorf("apostrophe uses font %v, want the existing proportional font", got)
+	}
+}
 
 func TestPPTXShapeAutoFitPreservesTextInZeroHeightShape(t *testing.T) {
 	const last = "Last paragraph in the auto-fit shape"

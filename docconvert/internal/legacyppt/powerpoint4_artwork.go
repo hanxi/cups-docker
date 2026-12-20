@@ -154,17 +154,17 @@ func ppt4FrameShape(raw int16) (uint16, []slidegeom.Path, float64, bool, bool) {
 	case 2:
 		return RightTriangle, nil, degrees, flipH, true
 	case 3:
-		return 0, ppt4Polygon(.25, 0, 1, 0, .75, 1, 0, 1), degrees, flipH, true
+		return 0, polygonPath(.25, 0, 1, 0, .75, 1, 0, 1), degrees, flipH, true
 	case 4:
-		return 0, ppt4Polygon(.25, 0, .75, 0, 1, 1, 0, 1), degrees, flipH, true
+		return 0, polygonPath(.25, 0, .75, 0, 1, 1, 0, 1), degrees, flipH, true
 	case 5:
-		return 0, ppt4Polygon(.3, 0, .7, 0, 1, .3, 1, .7, .7, 1, .3, 1, 0, .7, 0, .3), degrees, flipH, true
+		return 0, polygonPath(.3, 0, .7, 0, 1, .3, 1, .7, .7, 1, .3, 1, 0, .7, 0, .3), degrees, flipH, true
 	default:
 		return 0, nil, degrees, flipH, false
 	}
 }
 
-func ppt4Polygon(coordinates ...float64) []slidegeom.Path {
+func polygonPath(coordinates ...float64) []slidegeom.Path {
 	if len(coordinates) < 6 || len(coordinates)%2 != 0 {
 		return nil
 	}

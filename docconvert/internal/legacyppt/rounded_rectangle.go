@@ -5,7 +5,7 @@ import "github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 func (s shape) cornerRadius() float64 {
 	// OfficeArt measures the adjustment on a 21600-unit square. Use the
 	// shorter side so corners remain circular on a stretched rectangle.
-	return min(s.box.W, s.box.H) * float64(min(10800, max(0, s.cornerAdjustment))) / 21600
+	return min(s.box.W, s.box.H) * float64(min(10800, max(0, s.adjustment(0, 3600)))) / 21600
 }
 
 func (s shape) roundedRectangle() slidegeom.Path {

@@ -202,3 +202,26 @@ func checkPICTDrawing(t *testing.T, data []byte, items, expectedImages int) {
 		t.Fatalf("got %d drawing items and %d raster images", len(dl.Items), len(images))
 	}
 }
+
+func TestPICTRectangularPenAndInvisibleMove(t *testing.T) {
+	data := quickDrawBytes(t, `
+		0000 0000 0000 0064 0064 0011 02ff 0c00
+		ffff ffff 0000 0000 0000 0000 0064 0000 0064 0000 0000 0000
+		0007 0000 0001
+		0022 000a 000a 0a0a
+		0007 0004 0001
+		0023 0a0a
+		0023 05fb
+		00ff
+	`)
+	page, err := pictPDF(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := string(page)
+	if !strings.Contains(ops, "20 80 m\n21 80 l\n31 70 l\n31 66 l\n30 66 l\n20 76 l\nf*\n") ||
+		!strings.Contains(ops, "30 70 m\n35 75 l\n36 75 l\n36 71 l\n31 66 l\n30 66 l\nf*\n") {
+		t.Fatal("missing rectangular pen paths or incorrect pen position")
+	}
+	checkPICTDrawing(t, page, 2, 0)
+}

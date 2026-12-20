@@ -365,13 +365,45 @@ func (p *pictDecoder) line(op uint16) error {
 	} else {
 		p.pen = p.pen.Add(image.Pt(int(int8(b[0])), int(int8(b[1]))))
 	}
+	if p.penSize.X == 0 || p.penSize.Y == 0 {
+		return nil
+	}
+	from = from.Add(p.origin)
+	to := p.pen.Add(p.origin)
+	if p.penSize.X != p.penSize.Y && p.penSize.X > 0 && p.penSize.Y > 0 {
+		return p.rectangularPenLine(from, to)
+	}
 	if err := p.setPaint(0); err != nil {
 		return err
 	}
-	p.pointPath(from.Add(p.origin), 'm')
-	p.pointPath(p.pen.Add(p.origin), 'l')
+	p.pointPath(from, 'm')
+	p.pointPath(to, 'l')
 	p.content.WriteString("S\n")
 	p.drawings++
+	return nil
+}
+
+// A square-ended PDF stroke cannot model the rectangular QuickDraw pen.
+// Sweep its footprint from one endpoint to the other as a filled polygon.
+func (p *pictDecoder) rectangularPenLine(from, to image.Point) error {
+	if err := p.setPaint(1); err != nil {
+		return err
+	}
+	if from.X > to.X {
+		from, to = to, from
+	}
+	dx, dy := image.Pt(p.penSize.X, 0), image.Pt(0, p.penSize.Y)
+	var points [6]image.Point
+	if from.Y <= to.Y {
+		points = [6]image.Point{from, from.Add(dx), to.Add(dx), to.Add(p.penSize), to.Add(dy), from.Add(dy)}
+	} else {
+		points = [6]image.Point{from, to, to.Add(dx), to.Add(p.penSize), from.Add(p.penSize), from.Add(dy)}
+	}
+	p.pointPath(points[0], 'm')
+	for _, point := range points[1:] {
+		p.pointPath(point, 'l')
+	}
+	p.finishPath(1)
 	return nil
 }
 

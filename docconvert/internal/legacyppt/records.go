@@ -98,6 +98,7 @@ const (
 	Diamond           = officeart.Diamond
 	Triangle          = officeart.Triangle
 	RightTriangle     = officeart.RightTriangle
+	shapeRightArrow   = 13
 	Line              = officeart.Line
 	StraightConnector = officeart.StraightConnector
 	shapePictureFrame = 75
@@ -355,7 +356,8 @@ type shape struct {
 	client, child      *anchor
 	matrix             slidegeom.Matrix
 	box                slidegeom.Rect
-	cornerAdjustment   int32
+	adjustments        [2]int32
+	adjustmentPresent  [2]bool
 	style              ShapeStyle
 	line               lineProperties
 	unsupportedArtwork bool
@@ -483,10 +485,9 @@ func longAnchor(b []byte, client bool) *anchor {
 
 func parseShape(c record, outline []text) (shape, error) {
 	s := shape{
-		path:             officeart.Freeform{Right: 21600, Bottom: 21600},
-		cornerAdjustment: 3600,
-		gradient:         gradientProperties{opacity: 65536, backColor: 0xffffff, backOpacity: 65536, shadeType: 0x40000003},
-		line:             lineProperties{start: arrowProperties{width: 1, length: 1}, end: arrowProperties{width: 1, length: 1}},
+		path:     officeart.Freeform{Right: 21600, Bottom: 21600},
+		gradient: gradientProperties{opacity: 65536, backColor: 0xffffff, backOpacity: 65536, shadeType: 0x40000003},
+		line:     lineProperties{start: arrowProperties{width: 1, length: 1}, end: arrowProperties{width: 1, length: 1}},
 	}
 	records := children(c)
 	for _, r := range records {
@@ -496,7 +497,7 @@ func parseShape(c record, outline []text) (shape, error) {
 		}
 	}
 	switch s.kind {
-	case 0, Rectangle, RoundRectangle, Ellipse, Diamond, Triangle, RightTriangle:
+	case 0, Rectangle, RoundRectangle, Ellipse, Diamond, Triangle, RightTriangle, shapeRightArrow:
 		s.style.Filled, s.style.Stroked = true, true
 	case Line, StraightConnector:
 		s.style.Stroked = true
@@ -569,8 +570,9 @@ func (s *shape) setProperty(id uint16, value uint32) {
 		s.path.Bottom = int32(value)
 	case geometryPath:
 		s.path.Mode = value
-	case 0x0147: // adjustValue changes the corner radius of a rounded rectangle.
-		s.cornerAdjustment = int32(value)
+	case 0x0147, 0x0148: // adjustValue, adjust2Value
+		index := id - 0x0147
+		s.adjustments[index], s.adjustmentPresent[index] = int32(value), true
 	case 0x0180:
 		s.fillType = value
 	case 0x0183:

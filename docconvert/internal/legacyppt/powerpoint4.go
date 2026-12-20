@@ -367,7 +367,8 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 			right, bottom = bottom, right
 		}
 		boxWidth, boxHeight := math.Abs(right-left), math.Abs(bottom-top)
-		if boxWidth <= 0 || boxHeight <= 0 || boxWidth > 3000 || boxHeight > 3000 {
+		// Empty placeholders can have zero area and still occupy a referenced text slot.
+		if boxWidth > 3000 || boxHeight > 3000 || (length > 0 && (boxWidth == 0 || boxHeight == 0)) {
 			return nil, false, nil
 		}
 		paragraphs := ppt4TextParagraphs(zone[offset+preambleSize:textEnd], text, characterStyles, paragraphStyles, codepage)

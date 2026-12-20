@@ -77,6 +77,39 @@ func TestParsePowerPoint4StreamRejectsInvalidDirectoryAndDocumentZone(t *testing
 }
 
 func TestReadFlatPowerPoint3ZoneGraph(t *testing.T) {
+	windows := testFlatPowerPoint3(binary.LittleEndian)
+	mac := testFlatPowerPoint3(binary.BigEndian)
+	header := make([]byte, 256) // MacBinary II with a padded secondary header.
+	header[1], header[2] = 1, 'x'
+	copy(header[65:], "SLD3PPT3")
+	binary.BigEndian.PutUint32(header[83:], uint32(len(mac)))
+	binary.BigEndian.PutUint16(header[120:], 13)
+	header[122] = 129
+	wrapped := append(header, mac...)
+	for _, test := range []struct {
+		name string
+		data []byte
+	}{
+		{"Windows", windows},
+		{"Macintosh data fork", mac},
+		{"MacBinary", wrapped},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := Read(t.Context(), test.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Width != 720 || got[0].Height != 540 {
+				t.Fatalf("flat PowerPoint 3.0 slides = %+v, want one 720x540 page", got)
+			}
+		})
+	}
+	if _, err := Read(t.Context(), wrapped[:len(wrapped)-1]); err == nil {
+		t.Fatal("truncated MacBinary data fork was accepted")
+	}
+}
+
+func testFlatPowerPoint3(order binary.ByteOrder) []byte {
 	const (
 		version = 3
 		count   = 7
@@ -85,43 +118,40 @@ func TestReadFlatPowerPoint3ZoneGraph(t *testing.T) {
 	zones[0] = nil // no text on the single blank slide
 	zones[1] = make([]byte, 32)
 	zones[2] = make([]byte, 38) // content: text zone, frame zone, remaining metadata
-	binary.LittleEndian.PutUint32(zones[2][4:], 1)
+	order.PutUint32(zones[2][4:], 1)
 	zones[3] = make([]byte, 32) // slide record
-	binary.LittleEndian.PutUint32(zones[3][8:], 2)
+	order.PutUint32(zones[3][8:], 2)
 	zones[4] = make([]byte, 32) // slide list
-	binary.LittleEndian.PutUint16(zones[4], 1)
-	binary.LittleEndian.PutUint32(zones[4][28:], 3)
+	order.PutUint16(zones[4], 1)
+	order.PutUint32(zones[4][28:], 3)
 	zones[5] = make([]byte, 10) // document root
-	binary.LittleEndian.PutUint32(zones[5][6:], 4)
+	order.PutUint32(zones[5][6:], 4)
 	zones[6] = make([]byte, 106) // document
-	for offset, value := range map[int]int16{8: -2880, 10: -2160, 12: 2880, 14: 2160} {
-		binary.LittleEndian.PutUint16(zones[6][offset:], uint16(value))
+	bounds := [4]int16{-2880, -2160, 2880, 2160}
+	if order == binary.BigEndian {
+		bounds = [4]int16{-2160, -2880, 2160, 2880}
 	}
-	binary.LittleEndian.PutUint32(zones[6][34:], 5)
+	for i, value := range bounds {
+		order.PutUint16(zones[6][8+i*2:], uint16(value))
+	}
+	order.PutUint32(zones[6][34:], 5)
 
 	directoryStart := ppt4HeaderSize
 	dataStart := directoryStart + count*ppt4DirectoryItem
 	stream := make([]byte, dataStart)
-	copy(stream, ppt4Magic)
-	binary.LittleEndian.PutUint32(stream[4:], version)
-	binary.LittleEndian.PutUint32(stream[8:], uint32(directoryStart))
-	binary.LittleEndian.PutUint16(stream[12:], count)
-	binary.LittleEndian.PutUint16(stream[22:], 6)
+	order.PutUint32(stream, 0x0baddeed)
+	order.PutUint32(stream[4:], version)
+	order.PutUint32(stream[8:], uint32(directoryStart))
+	order.PutUint16(stream[12:], count)
+	order.PutUint16(stream[22:], 6)
 	for i, zone := range zones {
 		entry := directoryStart + i*ppt4DirectoryItem
-		binary.LittleEndian.PutUint32(stream[entry:], uint32(len(zone)))
-		binary.LittleEndian.PutUint32(stream[entry+4:], uint32(len(stream)))
+		order.PutUint32(stream[entry:], uint32(len(zone)))
+		order.PutUint32(stream[entry+4:], uint32(len(stream)))
 		stream = append(stream, zone...)
 	}
-	binary.LittleEndian.PutUint32(stream[16:], uint32(len(stream)))
-
-	got, err := Read(context.Background(), stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].Width != 720 || got[0].Height != 540 {
-		t.Fatalf("flat PowerPoint 3.0 slides = %+v, want one 720x540 page", got)
-	}
+	order.PutUint32(stream[16:], uint32(len(stream)))
+	return stream
 }
 
 func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T) {
@@ -159,7 +189,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 		}
 	}
 	addBlock("Visible", [4]int16{80, 160, 480, 240})
-	addBlock("", [4]int16{240, 320, 560, 400})
+	addBlock("", [4]int16{240, 320, 240, 400})
 
 	rulers := map[uint16]ppt4Ruler{3: {left: [5]int16{112}, first: [5]int16{96}}}
 	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, nil, rulers, binary.LittleEndian)
@@ -171,7 +201,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	}
 	want := []ppt4TextBlock{
 		{Text: "Visible", Bounds: ppt4TextBox{left: 85, top: 167, width: 400, height: 80}},
-		{Text: "", Bounds: ppt4TextBox{left: 245, top: 327, width: 320, height: 80}},
+		{Text: "", Bounds: ppt4TextBox{left: 245, top: 327, height: 80}},
 	}
 	for i := range want {
 		if got[i].Text != want[i].Text || got[i].Bounds != want[i].Bounds {

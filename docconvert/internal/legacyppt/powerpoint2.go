@@ -13,15 +13,16 @@ import (
 )
 
 const (
-	ppt2HeaderSize       = 24
-	ppt2ZoneEntrySize    = 8
-	ppt2SlideRecordSize  = 64
-	ppt2FrameRecordSize  = 30
-	ppt2MaxZones         = 8192
-	ppt2MaxSlides        = 1000
-	ppt2MaxFrames        = 100_000
-	ppt2MaxTextBytes     = 4 << 20
-	ppt2MaxTextParagraph = 4096
+	ppt2HeaderSize          = 24
+	ppt2ZoneEntrySize       = 8
+	ppt2SlideRecordSize     = 64
+	ppt2LongSlideRecordSize = 96
+	ppt2FrameRecordSize     = 30
+	ppt2MaxZones            = 8192
+	ppt2MaxSlides           = 1000
+	ppt2MaxFrames           = 100_000
+	ppt2MaxTextBytes        = 4 << 20
+	ppt2MaxTextParagraph    = 4096
 )
 
 type ppt2Zone struct{ start, length int }
@@ -48,7 +49,7 @@ type ppt2SlideRef struct {
 
 // readPowerPoint2 reads the Windows PowerPoint 2.0 linked-slide format. It is
 // intentionally separate from the PowerPoint 3/4 graph reader: v2 stores the
-// slide chain in 64-byte slide zones and uses 30-byte frame records.
+// slide chain in 64- or 96-byte slide zones and uses 30-byte frame records.
 func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 	deck, documentID, err := parsePowerPoint2(data)
 	if err != nil {
@@ -87,7 +88,7 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 		}
 		seen[id] = true
 		zone, valid := deck.zone(int(id))
-		if !valid || len(zone) != ppt2SlideRecordSize {
+		if !valid || (len(zone) != ppt2SlideRecordSize && len(zone) != ppt2LongSlideRecordSize) {
 			return nil, malformed("PowerPoint 2.0 slide zone %d has an invalid size", id)
 		}
 		textID := int(binary.LittleEndian.Uint16(zone[12:]))

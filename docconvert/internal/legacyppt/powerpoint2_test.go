@@ -8,7 +8,7 @@ import (
 )
 
 func TestReadPowerPoint2WindowsSlideChainAndSearchableText(t *testing.T) {
-	data := testPowerPoint2Deck("Classic presentation")
+	data := testPowerPoint2Deck(ppt2SlideRecordSize, "Classic presentation")
 	slides, err := readPowerPoint2(context.Background(), data)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func TestReadPowerPoint2WindowsSlideChainAndSearchableText(t *testing.T) {
 }
 
 func TestReadPowerPoint2RejectsCyclicSlideChain(t *testing.T) {
-	data := testPowerPoint2Deck("Cycle")
+	data := testPowerPoint2Deck(ppt2SlideRecordSize, "Cycle")
 	// Slide zone 2 points back to itself instead of to master zone 1.
 	directoryStart := int(binary.LittleEndian.Uint32(data[8:]))
 	zone2Offset := int(binary.LittleEndian.Uint32(data[directoryStart+2*8+4:]))
@@ -40,7 +40,7 @@ func TestReadPowerPoint2RejectsCyclicSlideChain(t *testing.T) {
 }
 
 func TestPowerPoint2FollowsTheSavedPresentationOrder(t *testing.T) {
-	slides, err := readPowerPoint2(t.Context(), testPowerPoint2Deck("Opening", "Closing"))
+	slides, err := readPowerPoint2(t.Context(), testPowerPoint2Deck(ppt2LongSlideRecordSize, "Opening", "Closing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestPowerPoint2PatternFrameProducesVectorTile(t *testing.T) {
 	}
 }
 
-func testPowerPoint2Deck(text string, additional ...string) []byte {
+func testPowerPoint2Deck(slideSize int, text string, additional ...string) []byte {
 	zoneCount := 2 + 3*(1+len(additional))
 	zones := make([][]byte, zoneCount)
 	zones[0] = make([]byte, 192) // Document zone.
@@ -205,14 +205,14 @@ func testPowerPoint2Deck(text string, additional ...string) []byte {
 	binary.LittleEndian.PutUint16(zones[0][40:], 5760)
 	binary.LittleEndian.PutUint16(zones[0][42:], 4320)
 	binary.LittleEndian.PutUint16(zones[0][30:], 1) // Master at the head of the linked list.
-	zones[1] = testPowerPoint2Slide(2, 0xffff, 0xffff, 0, false)
+	zones[1] = testPowerPoint2Slide(slideSize, 2, 0xffff, 0xffff, 0, false)
 	for i, label := range append([]string{text}, additional...) {
 		id := 2 + i*3
 		next := uint32(id + 3)
 		if int(next) >= zoneCount {
 			next = 0xffffffff
 		}
-		zones[id] = testPowerPoint2Slide(next, uint16(id+2), uint16(id+1), 1, true)
+		zones[id] = testPowerPoint2Slide(slideSize, next, uint16(id+2), uint16(id+1), 1, true)
 		zones[id+1] = make([]byte, ppt2FrameRecordSize)
 		binary.LittleEndian.PutUint16(zones[id+1][4:], 5760)
 		binary.LittleEndian.PutUint16(zones[id+1][6:], 4320)
@@ -245,8 +245,8 @@ func testPowerPoint2Deck(text string, additional ...string) []byte {
 	return data
 }
 
-func testPowerPoint2Slide(next uint32, textID, frameID, frameCount uint16, useMaster bool) []byte {
-	data := make([]byte, ppt2SlideRecordSize)
+func testPowerPoint2Slide(size int, next uint32, textID, frameID, frameCount uint16, useMaster bool) []byte {
+	data := make([]byte, size)
 	binary.LittleEndian.PutUint32(data, next)
 	binary.LittleEndian.PutUint16(data[12:], textID)
 	binary.LittleEndian.PutUint16(data[16:], frameID)

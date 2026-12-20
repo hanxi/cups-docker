@@ -26,8 +26,14 @@ jobs:
 
       - name: Test native document conversion
         env:
+          CGO_ENABLED: '0'
           GOTOOLCHAIN: local
-        run: make test-docconvert
+        run: |
+          make test-docconvert
+          # The Go server embeds the frontend even when this test only exercises its handlers.
+          mkdir -p frontend/dist
+          printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
+          go test -count=1 ./cmd/server -run '^TestNativeDocumentsThroughConvertAPIAndScheduledPrinting$'
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

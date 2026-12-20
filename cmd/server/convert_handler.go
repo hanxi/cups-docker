@@ -191,9 +191,8 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	case fileKindOFD:
 		outPath, outCleanup, err = convertOFDToPDF(ctx, inPath)
 	case fileKindPDF:
-		// 默认不再对上传 PDF 走 gs：客户端在 UI 点击"应用 GS 规范化"时
-		// 才会带上 normalize=true 显式触发，用于修复 CJK 字体乱码等问题。
-		// 否则原样回传，预览端使用原始字节，打印端也读同一份字节，预览/打印一致。
+		// normalize=true 显式触发 Go PDF 修复。普通预览直接返回原始 PDF 字节，
+		// 预览与打印使用同一份文件。
 		if r.FormValue("normalize") == "true" {
 			diagnosePDF(inPath)
 			res, normErr := normalizePDFWithPreference(ctx, inPath, allowFontFallback)

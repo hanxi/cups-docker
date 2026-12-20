@@ -13,6 +13,7 @@ import (
 	"cups-web/internal/auth"
 	"cups-web/internal/store"
 	goipp "github.com/OpenPrinting/goipp"
+	rscpdf "rsc.io/pdf"
 )
 
 func requireNativeDocumentPreparation(t *testing.T) {
@@ -145,6 +146,106 @@ func TestDocumentConversionsDoNotUseCompatibilityTools(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("a compatibility tool was invoked or its marker could not be checked: %v", err)
+	}
+}
+
+func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
+	requireNativeDocumentPreparation(t)
+	t.Setenv("CUPS_SOCKET_PATH", "")
+	t.Setenv("PATH", t.TempDir())
+	s, user := scheduledTestStore(t)
+	previousStore := appStore
+	appStore = s
+	t.Cleanup(func() { appStore = previousStore })
+
+	for _, fixture := range []struct {
+		path  string
+		pages int
+	}{
+		{"legacy/SampleDoc.doc", 2},
+		{"legacy/SampleSS.xls", 2},
+		{"legacy/SampleShow.ppt", 2},
+		{"office/SampleDoc.docx", 2},
+		{"office/SampleSS.xlsx", 2},
+		{"office/SampleShow.pptx", 2},
+		{"office/hello.ofd", 1},
+	} {
+		name := filepath.Base(fixture.path)
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "docconvert", "testdata", fixture.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkPDF := func(data []byte) {
+				t.Helper()
+				pdf, err := rscpdf.NewReader(bytes.NewReader(data), int64(len(data)))
+				if err != nil {
+					t.Errorf("invalid PDF: %v", err)
+					return
+				}
+				if pdf.NumPage() != fixture.pages {
+					t.Errorf("pages = %d, want %d", pdf.NumPage(), fixture.pages)
+				}
+				if len(pdf.Page(1).Content().Text) == 0 {
+					t.Error("first page is missing searchable text")
+				}
+			}
+			req := photoUploadRequest(t, "/api/convert", "file", data, 1, map[string]string{"allow_font_fallback": "true"})
+			if err := req.ParseMultipartForm(1 << 20); err != nil {
+				t.Fatal(err)
+			}
+			req.MultipartForm.File["file"][0].Filename = name
+			res := httptest.NewRecorder()
+			convertHandler(res, req)
+			if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "application/pdf" {
+				t.Fatalf("convert status = %d, type = %q: %s", res.Code, res.Header().Get("Content-Type"), res.Body)
+			}
+			checkPDF(res.Body.Bytes())
+
+			uploads := t.TempDir()
+			if err := os.WriteFile(filepath.Join(uploads, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request goipp.Message
+				if err := request.Decode(r.Body); err != nil {
+					t.Error(err)
+					return
+				}
+				if request.Code != goipp.Code(goipp.OpPrintJob) {
+					t.Errorf("IPP operation = %v, want Print-Job", request.Code)
+				}
+				var format string
+				for _, attr := range request.Operation {
+					if attr.Name == "document-format" && len(attr.Values) > 0 {
+						format = attr.Values[0].V.String()
+					}
+				}
+				if format != "application/pdf" {
+					t.Errorf("IPP document format = %q, want application/pdf", format)
+				}
+				pdf, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				checkPDF(pdf)
+				response := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, request.RequestID)
+				response.Job.Add(goipp.MakeAttribute("job-id", goipp.TagInteger, goipp.Integer(17)))
+				w.Header().Set("Content-Type", goipp.ContentType)
+				if err := response.Encode(w); err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(server.Close)
+			task := store.ScheduledPrint{
+				UserID: user.ID, Username: user.Username, Filename: name, StoredPath: name,
+				PrinterURI: server.URL + "/printers/test", Copies: 1, Orientation: "portrait",
+			}
+			if status, err := executeScheduled(s, uploads, task); err != nil || status != "printed" {
+				t.Fatalf("scheduled print status = %q, err = %v", status, err)
+			}
+		})
 	}
 }
 

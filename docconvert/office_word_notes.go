@@ -91,6 +91,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 		for at < stop {
 			end, points := stop, size
 			face := legacydoc.DefaultFont
+			decorated.ignoreLineHeight = false
 			if len(block.FontSizes) != 0 {
 				if run >= len(block.FontSizes) || block.FontSizes[run].End <= at {
 					return ErrInvalidOfficeDocument
@@ -98,6 +99,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 				style := block.FontSizes[run]
 				end = min(end, style.End)
 				face = style.Face
+				decorated.ignoreLineHeight = style.IgnoreLineHeight
 				if style.Size != 0 {
 					points = style.Size
 				}
@@ -132,6 +134,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 		if marker == "" || strings.ContainsRune(marker, '\n') {
 			return wordRunText{}, nil, fmt.Errorf("%w: invalid Word note marker", legacydoc.ErrUnsupportedLayout)
 		}
+		decorated.ignoreLineHeight = false
 		if err := decorated.append(marker, 8, 2.5, legacydoc.DefaultFont); err != nil {
 			return wordRunText{}, nil, err
 		}

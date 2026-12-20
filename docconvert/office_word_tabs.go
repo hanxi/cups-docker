@@ -82,9 +82,11 @@ func (tabs *wordStoryTabs) advance(x float64, offset int) float64 {
 func (l *layout) measureWordTabbedRunLine(text wordRunText, span officeLine) (wordRunLine, error) {
 	tabs := text.tabs
 	text.tabs = nil
-	var result wordRunLine
-	result.indent(text.listIndent(span.start))
-	text.listLeft, text.listFirst = 0, 0
+	defaultSize := text.size
+	text.size = 0
+	result := wordRunLine{rightIndent: text.rightIndent}
+	result.indent(text.paragraphIndent(span.start))
+	text.leftIndent, text.firstIndent, text.rightIndent = 0, 0, 0
 	for start := span.start; start < span.end; {
 		end := span.end
 		if tab := strings.IndexByte(text.text[start:end], '\t'); tab >= 0 {
@@ -108,7 +110,7 @@ func (l *layout) measureWordTabbedRunLine(text wordRunText, span officeLine) (wo
 		start = end
 	}
 	if result.size == 0 {
-		result.size = text.size
+		result.size = defaultSize
 	}
 	return result, nil
 }

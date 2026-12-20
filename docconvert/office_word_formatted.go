@@ -33,6 +33,7 @@ func (l *layout) prepareWordRuns(block legacydoc.Block, size float64, replace fu
 		if run.Size == 0 {
 			run.Size = size
 		}
+		body.ignoreLineHeight = run.IgnoreLineHeight
 		if err := l.appendWordParagraphText(&body, text, run.Size, run.Face, block.DefaultTab > 0); err != nil {
 			return wordRunText{}, err
 		}
@@ -66,7 +67,7 @@ func (l *layout) positionWordParagraph(text wordRunText, block legacydoc.Block) 
 		}
 		text.tabs = tabs
 	}
-	text.listLeft, text.listFirst = block.ListLeft, block.ListFirst
+	text.leftIndent, text.firstIndent, text.rightIndent = block.LeftIndent, block.FirstIndent, block.RightIndent
 	return text, nil
 }
 
@@ -99,7 +100,7 @@ func (l *layout) fitMixedWordRow(text wordRunText, start, end int, regions []wor
 		if err != nil {
 			return nil, start, 0, err
 		}
-		if constrained && line.width > width+.001 {
+		if constrained && line.width+line.rightIndent > width+.001 {
 			continue
 		}
 		lines = append(lines, placedWordRunLine{line, region})

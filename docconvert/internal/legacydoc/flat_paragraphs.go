@@ -180,6 +180,7 @@ func flatWordParaStyles(data []byte, word1 bool) (*[256]paraProps, error) {
 			p.spacing = parent.spacing
 			p.pagination = parent.pagination
 			p.alignment = parent.alignment
+			p.leftIndent, p.rightIndent, p.firstLineIndent = parent.leftIndent, parent.rightIndent, parent.firstLineIndent
 			p.fontSize, p.font, p.emphasis = parent.fontSize, parent.font, parent.emphasis
 		}
 		ch := applyFlatWordCharacter(characterGroups[style], word1, wordCharacterProperties{
@@ -247,6 +248,12 @@ func readFlatParaSprms(p paraProps, data []byte) (paraProps, error) {
 			if change, ok := readTabChange(operand[1:], false); ok {
 				p.tabs = applyTabChanges(p.tabs, []tabChange{change})
 			}
+		case 16:
+			p.rightIndent = int16(le.Uint16(operand))
+		case 17:
+			p.leftIndent = int16(le.Uint16(operand))
+		case 19:
+			p.firstLineIndent = int16(le.Uint16(operand))
 		case 20:
 			p.spacing.line = LineSpacing{Amount: int16(le.Uint16(operand)), Set: true}
 		case 21:

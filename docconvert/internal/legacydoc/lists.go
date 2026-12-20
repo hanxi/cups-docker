@@ -204,8 +204,8 @@ func (d *document) applyListMarker(block *Block, marker string, level wordListLe
 	if indent.index > 0 {
 		indent.inherit(level.paragraph)
 	}
-	block.ListLeft = float64(max(0, indent.left)) / 20
-	block.ListFirst = float64(max(0, int(indent.left)+int(indent.first))) / 20
+	block.LeftIndent = float64(max(0, indent.left)) / 20
+	block.FirstIndent = float64(max(0, int(indent.left)+int(indent.first))) / 20
 	switch level.follow {
 	case 0:
 		marker += "\t"
@@ -214,7 +214,7 @@ func (d *document) applyListMarker(block *Block, marker string, level wordListLe
 		if len(block.Tabs) == 0 {
 			block.Tabs = level.tabs
 		}
-		if len(block.Tabs) == 0 && block.ListLeft > block.ListFirst {
+		if len(block.Tabs) == 0 && block.LeftIndent > block.FirstIndent {
 			block.Tabs = []TabStop{{Position: indent.left, Alignment: TabLeft}}
 		}
 	case 1:

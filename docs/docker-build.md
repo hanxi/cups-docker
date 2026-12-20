@@ -104,18 +104,18 @@ PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保
 
 仓库中的 Excel 3 和 Excel 4 样例通过原生 Go 与生产 WASM 的逐页对照，页面尺寸、可搜索文字和 72 DPI 渲染一致。另用 [Apache OpenOffice 的 BIFF2 单元格样例](https://www.openoffice.org/sc/testdocs/)完成同样检查，可从上游下载样例后用上述命令复现。BIFF2–4 已读取基本打印设置，仍需与原程序输出比较排版。PowerPoint 2.0 和 3.0 仍缺可纳入仓库的真实回归样例。
 
-早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、行距、段前段后间距及分页设置。正文、页眉和页脚使用保存的制表位与默认制表间距。字符保留混合字号、粗体和斜体。Times 系列和未保存字体名称的平面 DOC 使用 Liberation Serif 及其行高，Go 与 WASM 嵌入相同的字体。原字体外观、字符颜色、复杂段落样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 14 页可搜索 PDF，逐页对照一致。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
+早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、左右缩进、首行或悬挂缩进、行距、段前段后间距及分页设置。正文、页眉和页脚使用保存的制表位与默认制表间距。字符保留混合字号、粗体和斜体，并正确读取省略末尾零字节的早期字符格式记录。没有缓存结果的常见 `SYMBOL` 域输出可搜索符号，保留域内字号及不参与行高计算的设置。Times 系列和未保存字体名称的平面 DOC 使用 Liberation Serif，Arial 和 Helvetica 等使用 Liberation Sans，Go 和 WASM 嵌入相同的字体。原字体外观、字符颜色、段落边框、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 18 页可搜索 PDF，逐页对照一致。样例中的 48 磅标题和 10 磅项目符号按保存的字号输出。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
 
 以下 OPF 样例的链接固定到同一个上游提交。前四份原件已收录到 `docconvert/testdata/legacy/`，纳入 `make test-docconvert-parity`。可从上游下载两份 PowerPoint 2001 转存版本后单独复测。 [样例来源和本地文件名](../docconvert/testdata/legacy/SOURCES.md)
 
 | 样例 | Go 与 WASM 验证结果 |
 | --- | --- |
-| [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，14 页均可搜索，逐页一致。 |
+| [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，18 页均可搜索，逐页一致。 |
 | [Reviews.xls](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Access/Reviews.xls) | Excel XLS，12 页均可搜索，逐页一致。 |
 | [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，分别输出 16 页和 38 页，逐页一致。 |
 | [ecdl+paris2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt), [unc-+oxford2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt) | 巴黎样例输出 16 页，牛津样例输出 38 页。两份文件均每页可搜索，原生 Go 与 WASM 输出逐页一致。 |
 
-对照 LibreOffice 26.8.3.1，`newsslid.doc` 的页数为 14 对 17。`reviews.xls` 的 Normal 样式使用旧版 MS Sans Serif，转换器使用 DejaVu Sans 的数字宽度计算默认列宽。两端与参考均输出 12 页，横向分为前八列和后两列，字体和文字裁切仍有差异。两份 Mac PPT 的页数分别同为 16 和 38，文字顺序和页面渲染仍有差异。
+对照 LibreOffice 26.8.3.1，`newsslid.doc` 的页数为 18 对 17，标题字体、页眉和分页仍有差异。全文字符计数中，参考 PDF 额外出现的 57 个间隔点对应 Go PDF 的 57 个 Unicode 项目符号。`reviews.xls` 的 Normal 样式使用旧版 MS Sans Serif，转换器使用 DejaVu Sans 的数字宽度计算默认列宽。两端与参考均输出 12 页，横向分为前八列和后两列，字体和文字裁切仍有差异。两份 Mac PPT 的页数分别同为 16 和 38，文字顺序和页面渲染仍有差异。
 
 Macintosh PP40 使用大端区域目录和 MacRoman 文字。转换保留幻灯片顺序、页面尺寸、文字位置及解析到的配色、基本矢量形状和 QuickDraw 图片。牛津样例第 12、13 页的正文只有图片，现已输出，并且第 2 页的母版页脚、自动日期和页码均可搜索。母版段落样式继承、组合图形、线条和部分 QuickDraw 操作仍需支持。
 

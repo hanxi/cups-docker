@@ -28,7 +28,8 @@ type Block struct {
 	FontSizes                []FontSizeRun
 	Tabs                     []TabStop
 	DefaultTab               float64 // Points between automatic tab stops.
-	ListLeft, ListFirst      float64 // Points from the left margin.
+	LeftIndent, FirstIndent  float64 // Points from the left margin.
+	RightIndent              float64 // Points from the right margin.
 	LineSpacing              LineSpacing
 	SingleLineHeightScale    float64 // Zero when the source font metrics are unavailable.
 	PageBreakBefore          bool
@@ -56,9 +57,10 @@ func (b Block) LineHeight(size, fallback float64) float64 {
 // FontSizeRun ends at a UTF-8 byte offset in Block.Text. Zero size and
 // DefaultFont use the layout's defaults for the story.
 type FontSizeRun struct {
-	End  int
-	Size float64
-	Face FontFace
+	End              int
+	Size             float64
+	Face             FontFace
+	IgnoreLineHeight bool
 }
 
 // Each table level has its own row and current cell. A row at the next
@@ -185,6 +187,14 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		}
 		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font, emphasis: props.emphasis})
 	}
+	appendRun := func(content string, size float64, face FontFace, ignoreLineHeight bool) {
+		text.WriteString(content)
+		if n := len(sizes); n != 0 && sizes[n-1].Size == size && sizes[n-1].Face == face && sizes[n-1].IgnoreLineHeight == ignoreLineHeight {
+			sizes[n-1].End = text.Len()
+		} else {
+			sizes = append(sizes, FontSizeRun{End: text.Len(), Size: size, Face: face, IgnoreLineHeight: ignoreLineHeight})
+		}
+	}
 	putText := func(i int, content string) {
 		if !runSeen || i >= endOfRun {
 			character, endOfRun = resolveCharacter(i)
@@ -197,16 +207,13 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 				singleLineScale = -1
 			}
 		}
-		text.WriteString(content)
-		size := float64(character.size) / 2
-		if n := len(sizes); n != 0 && sizes[n-1].Size == size && sizes[n-1].Face == face {
-			sizes[n-1].End = text.Len()
-		} else {
-			sizes = append(sizes, FontSizeRun{End: text.Len(), Size: size, Face: face})
-		}
+		appendRun(content, float64(character.size)/2, face, false)
 	}
 	takeText := func(block Block) Block {
 		block.Text = text.String()
+		block.LeftIndent = float64(props.leftIndent) / 20
+		block.FirstIndent = float64(int(props.leftIndent)+int(props.firstLineIndent)) / 20
+		block.RightIndent = float64(props.rightIndent) / 20
 		if preserveTabs && strings.ContainsRune(block.Text, '\t') {
 			block.Tabs, block.DefaultTab = props.tabs, defaultTab
 		}
@@ -232,8 +239,11 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		switch len(sizes) {
 		case 0:
 		case 1:
-			block.FontSize = sizes[0].Size
-			if sizes[0].Face != DefaultFont {
+			if !sizes[0].IgnoreLineHeight {
+				block.FontSize = sizes[0].Size
+			}
+			if sizes[0].Face != DefaultFont || sizes[0].IgnoreLineHeight ||
+				block.LeftIndent != 0 || block.FirstIndent != 0 || block.RightIndent != 0 {
 				block.FontSizes = sizes
 				sizes = nil
 			}
@@ -362,6 +372,16 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 					value, err = d.printableField(d.text[field.codeStart:i], header)
 					if err != nil {
 						return nil, err
+					}
+					if value == "" && ch == 0x15 && d.flatParagraphStyles != nil {
+						chp, _ := resolveCharacter(i)
+						symbol, size, ignoreHeight := flatWordSymbol(d.text[field.codeStart:i], d.fontName(chp.font))
+						if symbol != 0 {
+							if size == 0 {
+								size = float64(chp.size) / 2
+							}
+							appendRun(string(symbol), size, DefaultFont, ignoreHeight)
+						}
 					}
 				}
 				if value != "" {

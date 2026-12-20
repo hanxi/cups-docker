@@ -294,3 +294,29 @@ func TestFlatWord1CharacterPropertiesToggleInheritedEmphasis(t *testing.T) {
 		t.Fatalf("character properties = %+v, want %+v", got, want)
 	}
 }
+
+func TestFlatWord2CorpusRetainsStyleSizesAndUncachedSymbolFields(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/newsslid.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sections, err := Read(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sections) != 1 || len(sections[0].Blocks) < 6 {
+		t.Fatalf("unexpected structure: %d sections", len(sections))
+	}
+	blocks := sections[0].Blocks
+	if blocks[0].FontSize != 48 || blocks[1].FontSize != 24 || blocks[3].FontSize != 36 {
+		t.Fatalf("unexpected title sizes: %v, %v, %v", blocks[0].FontSize, blocks[1].FontSize, blocks[3].FontSize)
+	}
+	bullet := blocks[5]
+	if bullet.Text != "•\tWhat is USENET NEWS" || len(bullet.FontSizes) != 2 ||
+		bullet.FontSizes[0] != (FontSizeRun{End: len("•"), Size: 10, IgnoreLineHeight: true}) {
+		t.Fatalf("unexpected SYMBOL result: %q, runs %+v", bullet.Text, bullet.FontSizes)
+	}
+	if bullet.LeftIndent != 54 || bullet.FirstIndent != 36 || bullet.RightIndent != 12.25 {
+		t.Fatalf("unexpected paragraph indents: %v, %v, %v", bullet.LeftIndent, bullet.FirstIndent, bullet.RightIndent)
+	}
+}

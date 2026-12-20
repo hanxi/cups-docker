@@ -600,6 +600,8 @@ type paraProps struct {
 	pagination                paragraphPagination
 	cellEdges                 []int
 	alignment                 string
+	leftIndent, rightIndent   int16 // Twips.
+	firstLineIndent           int16 // Relative to leftIndent.
 	spacing                   paragraphSpacing
 	tabs                      []TabStop
 	tabChanges                []tabChange

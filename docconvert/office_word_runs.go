@@ -9,12 +9,12 @@ import (
 )
 
 type wordRunText struct {
-	text                string
-	runs                []wordTextRun
-	size                float64
-	atoms               map[int]int // indivisible note markers, indexed by start offset
-	tabs                *wordStoryTabs
-	listLeft, listFirst float64
+	text                                 string
+	runs                                 []wordTextRun
+	size                                 float64
+	atoms                                map[int]int // indivisible note markers, indexed by start offset
+	tabs                                 *wordStoryTabs
+	leftIndent, firstIndent, rightIndent float64
 }
 
 type wordTextRun struct {
@@ -23,6 +23,7 @@ type wordTextRun struct {
 	face              legacydoc.FontFace
 	foreground        color.NRGBA
 	underline, strike bool
+	ignoreLineHeight  bool
 }
 
 type wordRunBuilder struct {
@@ -30,6 +31,7 @@ type wordRunBuilder struct {
 	runs              []wordTextRun
 	foreground        color.NRGBA
 	underline, strike bool
+	ignoreLineHeight  bool
 }
 
 func (b *wordRunBuilder) append(text string, size, rise float64, face legacydoc.FontFace) error {
@@ -41,10 +43,12 @@ func (b *wordRunBuilder) append(text string, size, rise float64, face legacydoc.
 	}
 	b.body.WriteString(text)
 	if n := len(b.runs); n != 0 && b.runs[n-1].size == size && b.runs[n-1].rise == rise && b.runs[n-1].face == face && b.runs[n-1].foreground == b.foreground &&
-		b.runs[n-1].underline == b.underline && b.runs[n-1].strike == b.strike {
+		b.runs[n-1].underline == b.underline && b.runs[n-1].strike == b.strike &&
+		b.runs[n-1].ignoreLineHeight == b.ignoreLineHeight {
 		b.runs[n-1].end = b.body.Len()
 	} else {
-		b.runs = append(b.runs, wordTextRun{end: b.body.Len(), size: size, rise: rise, face: face, foreground: b.foreground, underline: b.underline, strike: b.strike})
+		b.runs = append(b.runs, wordTextRun{end: b.body.Len(), size: size, rise: rise, face: face, foreground: b.foreground,
+			underline: b.underline, strike: b.strike, ignoreLineHeight: b.ignoreLineHeight})
 	}
 	return nil
 }
@@ -57,14 +61,15 @@ func (text wordRunText) runAt(offset int) int {
 	return sort.Search(len(text.runs), func(i int) bool { return text.runs[i].end > offset })
 }
 
-func (text wordRunText) listIndent(start int) float64 {
+func (text wordRunText) paragraphIndent(start int) float64 {
 	if start == 0 {
-		return text.listFirst
+		return text.firstIndent
 	}
-	return text.listLeft
+	return text.leftIndent
 }
 
 func (l *layout) fitWordRuns(text wordRunText, line string, start int, width float64) (int, bool, error) {
+	width -= text.rightIndent
 	if text.tabs != nil && strings.ContainsRune(line, '\t') {
 		// Tab fields are positioned using whole-fragment metrics. A field
 		// aligned flush right can look too wide to the per-glyph wrap pass.
@@ -77,7 +82,7 @@ func (l *layout) fitWordRuns(text wordRunText, line string, start int, width flo
 		}
 	}
 	const reference = 12
-	indent := text.listIndent(start)
+	indent := text.paragraphIndent(start)
 	index := text.runAt(start)
 	return fitOfficeLine(line, width-indent, start, text.atoms, func(offset int, fragment string, r rune, measured float64) (float64, error) {
 		for offset >= text.runs[index].end {
@@ -108,17 +113,18 @@ type wordRunFragment struct {
 }
 
 type wordRunLine struct {
-	fragments []wordRunFragment
-	width     float64
-	size      float64
+	fragments   []wordRunFragment
+	width       float64
+	size        float64
+	rightIndent float64
 }
 
 func (l *layout) measureWordRunLine(text wordRunText, span officeLine) (wordRunLine, error) {
 	if text.tabs != nil {
 		return l.measureWordTabbedRunLine(text, span)
 	}
-	var line wordRunLine
-	line.indent(text.listIndent(span.start))
+	line := wordRunLine{rightIndent: text.rightIndent}
+	line.indent(text.paragraphIndent(span.start))
 	for start, index := span.start, text.runAt(span.start); start < span.end; index++ {
 		run := text.runs[index]
 		end := min(run.end, span.end)
@@ -132,7 +138,7 @@ func (l *layout) measureWordRunLine(text wordRunText, span officeLine) (wordRunL
 		}
 		line.fragments = append(line.fragments, wordRunFragment{text: fragment, size: run.size, advance: advance, rise: run.rise, face: run.face, foreground: run.foreground, underline: run.underline, strike: run.strike})
 		line.width += advance
-		if run.rise == 0 {
+		if run.rise == 0 && !run.ignoreLineHeight {
 			line.size = max(line.size, run.size)
 		}
 		start = end
@@ -183,6 +189,7 @@ func (l *layout) wordRunLinesWithFirstWidth(text wordRunText, width, firstWidth 
 // Draw all sizes on one baseline. Uniform lines keep the ordinary Word
 // text placement, including inside mixed-size paragraphs.
 func (l *layout) drawWordRunLine(line wordRunLine, x, y, width, height float64, align string) error {
+	width -= line.rightIndent
 	switch align {
 	case "center":
 		x += max(0, width-line.width) / 2

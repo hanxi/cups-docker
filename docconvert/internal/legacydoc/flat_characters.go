@@ -97,26 +97,25 @@ func applyFlatWordCharacter(data []byte, word1 bool, base wordCharacterPropertie
 	if len(data) == 0 {
 		return base
 	}
-	base.emphasis ^= data[0] & 3 // Bold and italic toggle the inherited style.
+	// A saved CHP can end before its trailing zero bytes, even in the
+	// middle of a two-byte font code or size.
+	var chp [8]byte
+	copy(chp[:], data)
+	base.emphasis ^= chp[0] & 3 // Bold and italic toggle the inherited style.
 	flags, fontOffset, fontMask, sizeMask := 2, 4, byte(2), byte(4)
 	if word1 {
 		flags, fontOffset, fontMask, sizeMask = 1, 2, 8, 16
 	}
-	if len(data) <= flags {
-		return base
-	}
-	if data[flags]&fontMask != 0 && len(data) >= fontOffset+2 {
-		if index := binary.LittleEndian.Uint16(data[fontOffset:]); index < 0x8000 {
+	if chp[flags]&fontMask != 0 {
+		if index := binary.LittleEndian.Uint16(chp[fontOffset:]); index < 0x8000 {
 			base.font = index + 1
 		}
 	}
 	sizeOffset := fontOffset + 2
-	if data[flags]&sizeMask != 0 {
-		var size uint16
-		if word1 && len(data) > sizeOffset {
-			size = uint16(data[sizeOffset])
-		} else if !word1 && len(data) >= sizeOffset+2 {
-			size = binary.LittleEndian.Uint16(data[sizeOffset:])
+	if chp[flags]&sizeMask != 0 {
+		size := uint16(chp[sizeOffset])
+		if !word1 {
+			size = binary.LittleEndian.Uint16(chp[sizeOffset:])
 		}
 		if size >= 2 && size <= 3276 {
 			base.size = size
@@ -129,6 +128,9 @@ func (d *document) characterFace(ch wordCharacterProperties) FontFace {
 	if d.flatWordUsesSerif(ch.font) {
 		return [...]FontFace{LiberationSerif, LiberationSerifBold, LiberationSerifItalic, LiberationSerifBoldItalic}[ch.emphasis&3]
 	}
+	if d.flatWordUsesSans(ch.font) {
+		return [...]FontFace{LiberationSans, LiberationSansBold, LiberationSansItalic, LiberationSansBoldItalic}[ch.emphasis&3]
+	}
 	switch ch.emphasis {
 	case 1:
 		return DejaVuSansBold
@@ -138,6 +140,18 @@ func (d *document) characterFace(ch wordCharacterProperties) FontFace {
 		return DejaVuSansBoldOblique
 	default:
 		return d.fontFace(ch.font)
+	}
+}
+
+func (d *document) flatWordUsesSans(font uint16) bool {
+	if d.flatParagraphStyles == nil {
+		return false
+	}
+	switch d.fontName(font) {
+	case "arial", "arial mt", "helv", "helvetica", "helvetica-narrow", "liberation sans":
+		return true
+	default:
+		return false
 	}
 }
 

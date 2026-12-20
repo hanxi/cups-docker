@@ -17,7 +17,7 @@ func TestWordListTabAndHangingIndentOnContinuation(t *testing.T) {
 	block := legacydoc.Block{
 		Text: "1.\tFirst line followed by words that wrap", FontSize: 12,
 		DefaultTab: 36, Tabs: []legacydoc.TabStop{{Position: 720}},
-		ListFirst: 12, ListLeft: 36,
+		FirstIndent: 12, LeftIndent: 36,
 	}
 	text, err := l.prepareWordRuns(block, 12, nil)
 	if err != nil {

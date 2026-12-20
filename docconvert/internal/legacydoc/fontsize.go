@@ -64,6 +64,9 @@ func (d *document) fontFace(font uint16) FontFace {
 func (d *document) fontLineHeightScale(font uint16) float64 {
 	// Match the ascent, descent and line gap of the same Liberation and
 	// DejaVu substitutes used by the existing conversion environment.
+	if d.flatWordUsesSerif(font) {
+		return 2355.0 / 2048
+	}
 	switch d.fontName(font) {
 	case "times new roman", "liberation serif", "arial", "liberation sans":
 		return 2355.0 / 2048

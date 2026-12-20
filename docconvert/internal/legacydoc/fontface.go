@@ -19,4 +19,8 @@ const (
 	HerosCondensedItalic
 	HerosCondensedBoldItalic
 	CJKFallback
+	LiberationSerif
+	LiberationSerifBold
+	LiberationSerifItalic
+	LiberationSerifBoldItalic
 )

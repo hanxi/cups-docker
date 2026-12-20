@@ -3,6 +3,7 @@ module github.com/hanxi/cups-web/docconvert
 go 1.26.1
 
 require (
+	codeberg.org/go-fonts/liberation v0.6.0
 	github.com/F31/go-pdf v0.6.0
 	github.com/gpdf-dev/gpdf v1.0.20
 	github.com/go-fonts/dejavu v0.3.4

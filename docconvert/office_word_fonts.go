@@ -9,6 +9,10 @@ import (
 	"sync"
 	"unicode"
 
+	"codeberg.org/go-fonts/liberation/liberationserifbold"
+	"codeberg.org/go-fonts/liberation/liberationserifbolditalic"
+	"codeberg.org/go-fonts/liberation/liberationserifitalic"
+	"codeberg.org/go-fonts/liberation/liberationserifregular"
 	"github.com/go-fonts/dejavu/dejavusans"
 	"github.com/go-fonts/dejavu/dejavusansbold"
 	"github.com/go-fonts/dejavu/dejavusansboldoblique"
@@ -77,6 +81,11 @@ var officeFonts = map[legacydoc.FontFace]officeFont{
 	legacydoc.HerosCondensedItalic:     newOfficeFont("HerosTTCondensed-Italic", herosCondensedItalic),
 	legacydoc.HerosCondensedBoldItalic: newOfficeFont("HerosTTCondensed-BoldItalic", herosCondensedBoldItalic),
 	legacydoc.CJKFallback:              newOfficeFontLoader("CUPSWebCJKFallback-Regular", loadCJKFallback),
+
+	legacydoc.LiberationSerif:           newOfficeFont("LiberationSerif", liberationserifregular.TTF),
+	legacydoc.LiberationSerifBold:       newOfficeFont("LiberationSerif-Bold", liberationserifbold.TTF),
+	legacydoc.LiberationSerifItalic:     newOfficeFont("LiberationSerif-Italic", liberationserifitalic.TTF),
+	legacydoc.LiberationSerifBoldItalic: newOfficeFont("LiberationSerif-BoldItalic", liberationserifbolditalic.TTF),
 }
 
 func newOfficeFont(name string, data []byte) officeFont {

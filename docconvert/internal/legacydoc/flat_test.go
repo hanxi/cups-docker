@@ -280,8 +280,8 @@ func TestFlatWordCharacterRunsKeepFontSizeAndEmphasis(t *testing.T) {
 	}
 	block := sections[0].Blocks[0]
 	if block.Text != "Bold plain" || len(block.FontSizes) != 2 ||
-		block.FontSizes[0] != (FontSizeRun{End: 4, Size: 20, Face: DejaVuSansBold}) ||
-		block.FontSizes[1].Face != DefaultFont {
+		block.FontSizes[0] != (FontSizeRun{End: 4, Size: 20, Face: LiberationSerifBold}) ||
+		block.FontSizes[1].Face != LiberationSerif {
 		t.Fatalf("unexpected runs: %+v", block)
 	}
 }

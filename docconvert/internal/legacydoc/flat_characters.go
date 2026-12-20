@@ -126,6 +126,9 @@ func applyFlatWordCharacter(data []byte, word1 bool, base wordCharacterPropertie
 }
 
 func (d *document) characterFace(ch wordCharacterProperties) FontFace {
+	if d.flatWordUsesSerif(ch.font) {
+		return [...]FontFace{LiberationSerif, LiberationSerifBold, LiberationSerifItalic, LiberationSerifBoldItalic}[ch.emphasis&3]
+	}
 	switch ch.emphasis {
 	case 1:
 		return DejaVuSansBold
@@ -135,5 +138,20 @@ func (d *document) characterFace(ch wordCharacterProperties) FontFace {
 		return DejaVuSansBoldOblique
 	default:
 		return d.fontFace(ch.font)
+	}
+}
+
+func (d *document) flatWordUsesSerif(font uint16) bool {
+	if d.flatParagraphStyles == nil {
+		return false
+	}
+	switch d.fontName(font) {
+	case "times new roman", "times", "tms rmn", "liberation serif":
+		return true
+	case "":
+		// Use a Roman face when a flat DOC has no font names.
+		return len(d.fontNames) == 0
+	default:
+		return false
 	}
 }

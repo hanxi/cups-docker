@@ -27,6 +27,7 @@ const (
 )
 
 var ppt4TextPrefix = []byte{0x00, 0xff, 0xff, 0x64, 0, 0, 0, 0, 0}
+var ppt4LineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n")
 
 // readPowerPoint4 reads the PP40 memory-image stream stored inside the OLE
 // compound file. It follows the zone directory and the document's slide list,
@@ -156,11 +157,14 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 	}
 
 	schemeTable := zone(readU32(document, 82))
+	version := readU32(stream, 4)
+	menu := zone(readU32(document, 86))
 	var userColors []byte
+	if len(menu) >= 48 {
+		userColors = ppt4UserColors(zone(readU32(menu, 4)), file.order)
+	}
 	var picture func(uint16) officeart.Picture
 	if mac {
-		menu := zone(readU32(document, 86))
-		userColors = ppt4MacUserColors(zone(readU32(menu, 4)))
 		pictureMain := zone(readU32(document, 74))
 		picture = ppt4MacPictureReader(ctx, zone(readU32(pictureMain, 0)), zone)
 	}
@@ -183,12 +187,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		frameID := readU32(content, 4)
 		textZone := zone(textID)
 		frameZone := zone(frameID)
-		var colorScheme []byte
-		if mac {
-			colorScheme = ppt4MacSlideColors(schemeTable, readU16(content, 20), zone, userColors)
-		} else {
-			colorScheme = ppt4ColorScheme(schemeTable, readU16(content, 8), zone)
-		}
+		colorScheme := ppt4SlideColors(schemeTable, readU16(content, 20), zone, userColors, file.order, version)
 		blocks := []ppt4TextBlock(nil)
 		structured := false
 		var err error
@@ -199,10 +198,8 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			}
 		}
 		page := Slide{Number: index + 1, Width: width, Height: height}
-		if mac {
-			if color, ok := ppt4MacPaletteColor(colorScheme, 0); ok {
-				page.Background = &Background{Color: color}
-			}
+		if color, ok := ppt4PaletteColor(colorScheme, 0); ok {
+			page.Background = &Background{Color: color}
 		}
 		page.Elements = ppt4FrameAndTextElements(frameZone, blocks, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, file.order, picture)
 		if mac && (textID != 0 && len(textZone) < 14 || !structured && len(textZone) > 14) {
@@ -317,7 +314,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 		if err != nil {
 			return nil, false, fmt.Errorf("decode PowerPoint 4.0 text block: %w", err)
 		}
-		text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\r", "\n"))
+		text := strings.TrimSpace(ppt4LineBreaks.Replace(string(decoded)))
 		left := float64(int16(order.Uint16(zone[offset+boundsOffset:]))) / 8
 		top := float64(int16(order.Uint16(zone[offset+boundsOffset+2:]))) / 8
 		right := float64(int16(order.Uint16(zone[offset+boundsOffset+4:]))) / 8
@@ -353,41 +350,6 @@ type ppt4TextBox struct {
 	left, top, width, height float64
 }
 
-// ppt4ColorScheme resolves a one-based scheme slot through the document's
-// scheme table. PowerPoint 4 stores each RGB component in the high byte of a
-// big-endian 16-bit fraction even though the surrounding zone is little-endian.
-func ppt4ColorScheme(table []byte, schemeID uint16, zone func(uint32) []byte) []byte {
-	const (
-		headerSize   = 18
-		recordSize   = 6
-		colorOffset  = 54
-		colorMaxSlot = 7
-	)
-	if schemeID == 0 || len(table) < headerSize || binary.LittleEndian.Uint16(table[6:8]) != 5 {
-		return nil
-	}
-	count := int(binary.LittleEndian.Uint16(table[12:14])) + 1
-	if count < 1 || count > 256 || int(schemeID) > count {
-		return nil
-	}
-	entry := headerSize + (int(schemeID)-1)*recordSize
-	if entry+recordSize > len(table) {
-		return nil
-	}
-	colors := zone(binary.LittleEndian.Uint32(table[entry+2 : entry+recordSize]))
-	if len(colors) < colorOffset+8*recordSize || binary.LittleEndian.Uint16(colors[52:54]) < colorMaxSlot {
-		return nil
-	}
-	palette := make([]byte, 8*4)
-	for index := range 8 {
-		color := colors[colorOffset+index*recordSize : colorOffset+(index+1)*recordSize]
-		palette[index*4] = color[4]
-		palette[index*4+1] = color[2]
-		palette[index*4+2] = color[0]
-	}
-	return palette
-}
-
 func ppt4CharacterStyleFromRecord(record, colorScheme []byte, order binary.ByteOrder) ppt4CharacterStyle {
 	if len(record) < 14 {
 		return ppt4CharacterStyle{}
@@ -396,13 +358,8 @@ func ppt4CharacterStyleFromRecord(record, colorScheme []byte, order binary.ByteO
 	style := ppt4CharacterStyle{
 		count: order.Uint32(record), size: float64(fontSize),
 	}
-	if order == binary.BigEndian {
-		index := order.Uint16(record[10:12])
-		rgb, ok := ppt4MacPaletteColor(colorScheme, index)
-		style.color = TextColor{RGB: rgb, Set: ok}
-	} else {
-		style.color = (colorIndex{value: order.Uint32(record[10:14]), set: true}).resolve(colorScheme)
-	}
+	rgb, ok := ppt4PaletteColor(colorScheme, order.Uint16(record[10:12]))
+	style.color = TextColor{RGB: rgb, Set: ok}
 	if fontSize > 4000 {
 		style.size = 0
 	}
@@ -425,43 +382,41 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 		if total == uint64(len(raw)) {
 			paragraphs := make([]TextParagraph, 0, len(styles))
 			charStart := uint64(0)
+			styleIndex := 0
+			runStart := uint64(0)
 			for _, style := range styles {
 				charEnd := charStart + uint64(style.count)
 				if charEnd > uint64(len(raw)) {
 					return nil
 				}
-				paragraphRaw := bytes.TrimRight(raw[charStart:charEnd], "\r\n\v")
-				decoded, err := codepage.NewDecoder().Bytes(paragraphRaw)
-				if err != nil {
-					return nil
-				}
-				paragraphText := string(decoded)
+				paragraphRaw := bytes.TrimRight(raw[charStart:charEnd], "\r\n")
+				paragraphText, offsets := ppt4DecodeParagraph(paragraphRaw, codepage)
 				paragraph := TextParagraph{Text: paragraphText, FontSize: 18}
 				if style.alignment <= AlignJustify {
 					paragraph.Alignment = style.alignment
 				}
 				paragraph.LineSpacing, paragraph.After = style.lineSpacing, style.after
-				charCursor := charStart
-				runCursor := 0
-				for _, character := range characters {
-					runEnd := charCursor + uint64(character.count)
-					if charCursor < charEnd && runEnd > charStart {
-						start := max(charCursor, charStart) - charStart
+				// The character runs cover the entire block, including each
+				// paragraph terminator. Keep the cursor across paragraphs.
+				for styleIndex < len(characters) && runStart < charEnd {
+					character := characters[styleIndex]
+					runEnd := runStart + uint64(character.count)
+					if runEnd > charStart {
+						if runStart <= charStart && character.size > 0 {
+							paragraph.FontSize = character.size
+						}
+						start := max(runStart, charStart) - charStart
 						end := min(runEnd, charEnd) - charStart
 						end = min(end, uint64(len(paragraphRaw)))
-						if end > start {
-							utf8End, decodeErr := codepage.NewDecoder().Bytes(paragraphRaw[:end])
-							if decodeErr != nil {
-								return nil
-							}
-							paragraph.Runs = append(paragraph.Runs, TextRun{End: len(utf8End), Size: character.size, Color: character.color})
-							if runCursor == 0 && character.size > 0 {
-								paragraph.FontSize = character.size
-							}
-							runCursor++
+						if end > start && offsets[end] > offsets[start] {
+							paragraph.Runs = append(paragraph.Runs, TextRun{End: offsets[end], Size: character.size, Color: character.color})
 						}
 					}
-					charCursor = runEnd
+					if runEnd > charEnd {
+						break
+					}
+					styleIndex++
+					runStart = runEnd
 				}
 				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) &&
 					!paragraph.Runs[0].Color.Set && (paragraph.Runs[0].Size == 0 || paragraph.Runs[0].Size == paragraph.FontSize) {
@@ -491,6 +446,28 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 		paragraphs = append(paragraphs, TextParagraph{Text: paragraph, FontSize: fontSize})
 	}
 	return paragraphs
+}
+
+// Character run positions count the original single-byte encoding. Keep
+// their offsets aligned with the normalized UTF-8 text.
+func ppt4DecodeParagraph(raw []byte, codepage *charmap.Charmap) (string, []int) {
+	var text strings.Builder
+	text.Grow(len(raw))
+	offsets := make([]int, len(raw)+1)
+	for i, b := range raw {
+		switch b {
+		case '\r', '\v':
+			text.WriteByte('\n')
+		case '\n':
+			if i == 0 || raw[i-1] != '\r' {
+				text.WriteByte('\n')
+			}
+		default:
+			text.WriteRune(codepage.DecodeByte(b))
+		}
+		offsets[i+1] = text.Len()
+	}
+	return text.String(), offsets
 }
 
 func ppt4TextElement(block ppt4TextBlock) Element {
@@ -603,7 +580,7 @@ func ppt4TextBlocks(ctx context.Context, stream []byte, start int) ([]string, er
 		if err != nil {
 			return nil, fmt.Errorf("decode PowerPoint 4.0 text: %w", err)
 		}
-		text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\r", "\n"))
+		text := strings.TrimSpace(ppt4LineBreaks.Replace(string(decoded)))
 		if text != "" {
 			blocks = append(blocks, text)
 			if len(blocks) > ppt4MaxTextBlocks {
@@ -618,7 +595,7 @@ func ppt4TextBlocks(ctx context.Context, stream []byte, start int) ([]string, er
 func ppt4PrintableText(raw []byte) bool {
 	var visible int
 	for _, b := range raw {
-		if b == '\r' || b == '\n' || b == '\t' || b >= 0x20 {
+		if b == '\r' || b == '\n' || b == '\v' || b == '\t' || b >= 0x20 {
 			visible++
 			continue
 		}

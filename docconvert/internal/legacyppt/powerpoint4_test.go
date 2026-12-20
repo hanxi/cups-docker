@@ -194,36 +194,56 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 	colorRef := make([]byte, 16)
 	binary.LittleEndian.PutUint32(colorRef, 5)
 	binary.LittleEndian.PutUint16(colorRef[6:], 18)
-	binary.LittleEndian.PutUint32(colorRef[10:], 0xfe123456)
-	if got := ppt4CharacterStyleFromRecord(colorRef, nil, binary.LittleEndian).color; got != (TextColor{RGB: 0x123456, Set: true}) {
-		t.Fatalf("literal character color = %+v", got)
+	binary.LittleEndian.PutUint16(colorRef[10:], 1)
+	binary.LittleEndian.PutUint16(colorRef[12:], 12) // Baseline script, separate from the color index.
+	palette := []byte{0, 0, 0, 0, 0x56, 0x34, 0x12, 1}
+	if got := ppt4CharacterStyleFromRecord(colorRef, palette, binary.LittleEndian).color; got != (TextColor{RGB: 0x123456, Set: true}) {
+		t.Fatalf("indexed character color = %+v", got)
+	}
+}
+
+func TestPowerPoint4CharacterRunsSpanParagraphsAndKeepSoftBreaks(t *testing.T) {
+	raw := []byte("first\r\r\xe9l\xe8ve\vNext\r")
+	paragraphs := ppt4TextParagraphs(raw, "first\n\nélève\nNext", []ppt4CharacterStyle{
+		{count: 6, size: 32},
+		{count: 1, size: 8},
+		{count: 5, size: 28},
+		{count: 6, size: 22},
+	}, []ppt4ParagraphStyle{{count: 6}, {count: 1}, {count: 11}}, charmap.Windows1252)
+	if len(paragraphs) != 3 || paragraphs[0].FontSize != 32 || paragraphs[1].FontSize != 8 ||
+		paragraphs[2].FontSize != 28 || paragraphs[2].Text != "élève\nNext" {
+		t.Fatalf("paragraphs lost their font sizes or breaks: %+v", paragraphs)
+	}
+	runs := paragraphs[2].Runs
+	if len(runs) != 2 || runs[0].End != len("élève") || runs[0].Size != 28 ||
+		runs[1].End != len("élève\nNext") || runs[1].Size != 22 {
+		t.Fatalf("incorrect UTF-8 run boundaries: %+v", runs)
 	}
 }
 
 func TestPowerPoint4ColorSchemeMapsTheSelectedSchemeAndRGBSlots(t *testing.T) {
-	const schemeID = 2
+	const schemeID = 1
 	table := make([]byte, 18+2*6)
-	binary.LittleEndian.PutUint16(table[6:], 5)
+	binary.LittleEndian.PutUint16(table[6:], 2)
 	binary.LittleEndian.PutUint16(table[12:], 1) // two scheme entries
 	binary.LittleEndian.PutUint16(table[18:], 1)
 	binary.LittleEndian.PutUint32(table[20:], 41)
 	binary.LittleEndian.PutUint16(table[24:], 1)
 	binary.LittleEndian.PutUint32(table[26:], 42)
 
-	colors := make([]byte, 54+8*6)
-	binary.LittleEndian.PutUint16(colors[52:], 7)
-	colors[54+3*6], colors[54+3*6+2], colors[54+3*6+4] = 0x33, 0x44, 0x55
-	palette := ppt4ColorScheme(table, schemeID, func(id uint32) []byte {
+	colors := make([]byte, 54+8*8)
+	colors[54+3*8+3], colors[54+3*8+5], colors[54+3*8+7] = 0x33, 0x44, 0x55
+	palette := ppt4SlideColors(table, schemeID, func(id uint32) []byte {
 		if id == 42 {
 			return colors
 		}
 		return nil
-	})
-	if len(palette) != 32 || binary.LittleEndian.Uint32(palette[12:16])&0xffffff != 0x334455 {
+	}, nil, binary.LittleEndian, 4)
+	if len(palette) != 32 || binary.LittleEndian.Uint32(palette[12:16])&0xffffff != 0x554433 {
 		t.Fatalf("scheme palette slot 3 = % x", palette)
 	}
-	if got := (colorIndex{value: 3 << 24, set: true}).resolve(palette); got != (TextColor{RGB: 0x334455, Set: true}) {
-		t.Fatalf("scheme color reference = %+v", got)
+	if got, ok := ppt4PaletteColor(palette, 3); !ok || got != 0x554433 {
+		t.Fatalf("scheme color reference = %#06x, valid %t", got, ok)
 	}
 }
 
@@ -260,7 +280,7 @@ func TestPowerPoint4CorpusColorSchemeDirectoryResolves(t *testing.T) {
 		t.Fatalf("short document zone: %d bytes", len(document))
 	}
 	table := zone(binary.LittleEndian.Uint32(document[82:86]))
-	palette := ppt4ColorScheme(table, 5, zone)
+	palette := ppt4SlideColors(table, 4, zone, nil, binary.LittleEndian, 4)
 	if len(palette) != 32 {
 		t.Fatalf("PP40 document color scheme was not resolved: table % x", table)
 	}
@@ -324,6 +344,25 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	if !paletteTextColor {
 		t.Fatal("the PP40 corpus did not apply slide palette colors to any text run")
 	}
+	slide := slides[18]
+	if slide.Background == nil || slide.Background.Color != 0x66ccff {
+		t.Fatalf("Answer 9 background = %+v, want the saved slide scheme", slide.Background)
+	}
+	want := map[string]uint32{"A": 0xccffff, "Answer 9": 0x000099, "Adjustments will occur if:": 0}
+	for _, element := range slide.Elements {
+		if element.TextBox == nil {
+			continue
+		}
+		for _, paragraph := range element.TextBox.Paragraphs {
+			if expected, ok := want[paragraph.Text]; ok && len(paragraph.Runs) > 0 &&
+				paragraph.Runs[0].Color == (TextColor{RGB: expected, Set: true}) {
+				delete(want, paragraph.Text)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("Answer 9 did not resolve these text colors: %v", want)
+	}
 }
 
 func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
@@ -340,17 +379,17 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 	frames[ppt4FrameSize+12], frames[ppt4FrameSize+14] = 1, 2
 	frames[ppt4FrameSize+16], frames[ppt4FrameSize+18] = 1, 3
 	palette := make([]byte, 32)
-	binary.LittleEndian.PutUint32(palette[8:], 0x123456)
-	binary.LittleEndian.PutUint32(palette[12:], 0xabcdef)
+	binary.LittleEndian.PutUint32(palette[8:], 0x01123456)
+	binary.LittleEndian.PutUint32(palette[12:], 0x01abcdef)
 	blocks := []ppt4TextBlock{
 		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
 		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
 	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette, binary.LittleEndian, nil)
-	if len(got) != 3 || got[0].Text != "title" || got[1].Text != "shape label" || got[2].TextBox != nil {
-		t.Fatalf("frame elements = %#v, want frame text followed by its labeled shape", got)
+	if len(got) != 3 || got[0].Text != "title" || got[1].TextBox != nil || got[2].Text != "shape label" {
+		t.Fatalf("frame elements = %#v, want the title followed by the shape and its label", got)
 	}
-	shape := got[2]
+	shape := got[1]
 	if len(shape.Paths) != 1 || !shape.Style.Filled || !shape.Style.Stroked ||
 		shape.Style.Fill != 0x123456 || shape.Style.Stroke != 0xabcdef ||
 		shape.Width != 100 || shape.Height != 100 {

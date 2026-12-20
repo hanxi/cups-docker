@@ -16,12 +16,6 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 	used := make([]bool, len(blocks))
 	var elements []Element
 	mac := order == binary.BigEndian
-	paletteColor := func(index byte) (uint32, bool) {
-		if mac {
-			return ppt4MacPaletteColor(palette, uint16(index))
-		}
-		return ppt4PaletteColor(palette, index)
-	}
 	if len(frames)%ppt4FrameSize == 0 && len(frames)/ppt4FrameSize <= 16384 {
 		for offset := 0; offset < len(frames); offset += ppt4FrameSize {
 			frame := frames[offset : offset+ppt4FrameSize]
@@ -59,12 +53,12 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 				fillIndex, strokeIndex = frame[13], frame[17]
 			}
 			if solidFill {
-				if color, ok := paletteColor(fillIndex); ok {
+				if color, ok := ppt4PaletteColor(palette, uint16(fillIndex)); ok {
 					style.Fill, style.Filled = color, true
 				}
 			}
 			if solidStroke {
-				if color, ok := paletteColor(strokeIndex); ok {
+				if color, ok := ppt4PaletteColor(palette, uint16(strokeIndex)); ok {
 					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
 				}
 			}
@@ -94,7 +88,7 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 					})
 				}
 			}
-			if mac && len(elements)-frameStart > 1 && elements[frameStart].TextBox != nil {
+			if len(elements)-frameStart > 1 && elements[frameStart].TextBox != nil {
 				text := elements[frameStart]
 				copy(elements[frameStart:], elements[frameStart+1:])
 				elements[len(elements)-1] = text
@@ -113,14 +107,6 @@ func ppt4FrameMatchesText(box ppt4TextBox, left, top, width, height float64) boo
 	const tolerance = 0.125
 	return math.Abs(box.left-left) <= tolerance && math.Abs(box.top-top) <= tolerance &&
 		math.Abs(box.width-width) <= tolerance && math.Abs(box.height-height) <= tolerance
-}
-
-func ppt4PaletteColor(palette []byte, index byte) (uint32, bool) {
-	offset := int(index) * 4
-	if index >= 8 || offset+4 > len(palette) {
-		return 0, false
-	}
-	return binary.LittleEndian.Uint32(palette[offset:]) & 0xffffff, true
 }
 
 func ppt4FrameShape(raw int16) (uint16, []slidegeom.Path, float64, bool, bool) {

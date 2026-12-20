@@ -109,7 +109,7 @@ func TestMacintoshPowerPoint4RetainsSlideGeometryAndText(t *testing.T) {
 	}
 	elements := slides[0].Elements
 	if len(elements) != 3 || elements[0].Kind != Rectangle || !elements[0].Style.Filled ||
-		elements[0].Style.Fill != 0xabcdef || elements[0].Width != 100 || elements[0].Height != 60 {
+		elements[0].Style.Fill != 0xefcdab || elements[0].Width != 100 || elements[0].Height != 60 {
 		t.Fatalf("Macintosh shape and text = %+v", elements)
 	}
 	if elements[1].Text != "Café" || elements[1].TextBox == nil {
@@ -120,7 +120,7 @@ func TestMacintoshPowerPoint4RetainsSlideGeometryAndText(t *testing.T) {
 	}
 	p := elements[1].TextBox.Paragraphs[0]
 	if p.Alignment != AlignCenter || p.FontSize != 24 || len(p.Runs) != 1 ||
-		p.Runs[0].End != len("Café") || p.Runs[0].Color != (TextColor{RGB: 0x123456, Set: true}) {
+		p.Runs[0].End != len("Café") || p.Runs[0].Color != (TextColor{RGB: 0x563412, Set: true}) {
 		t.Fatalf("Macintosh text style = %+v", p)
 	}
 }

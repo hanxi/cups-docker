@@ -39,8 +39,13 @@ func TestBIFFDateAxisHonorsSavedOrAutomaticSettings(t *testing.T) {
 	if axis == nil || *axis != want {
 		t.Fatalf("got axis %+v, want %+v", axis, want)
 	}
+	le.PutUint16(data[12:], uint16(sheetplot.DateYears))
+	want.BaseUnit = sheetplot.DateYears
+	if axis := decodeChartDateAxis(data); axis == nil || *axis != want {
+		t.Fatalf("got explicit year base %+v, want %+v", axis, want)
+	}
 	le.PutUint16(data[16:], 0x00ff)
-	if axis := decodeChartDateAxis(data); axis == nil || axis.FixedMin || axis.FixedMax || axis.Major != 0 {
+	if axis := decodeChartDateAxis(data); axis == nil || axis.FixedMin || axis.FixedMax || axis.Major != 0 || axis.BaseUnit != sheetplot.DateDays {
 		t.Fatalf("automatic date axis used saved bounds or interval: %+v", axis)
 	}
 	le.PutUint16(data[16:], 0x00ef)

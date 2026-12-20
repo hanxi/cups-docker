@@ -30,7 +30,8 @@ func makeChartDateScale(chart sheetplot.Chart) *chartDateScale {
 			if !ok {
 				continue
 			}
-			low, high = min(low, math.Floor(date)), max(high, math.Ceil(date))
+			position := chartDateCoordinate(date, *axis, true)
+			low, high = min(low, math.Floor(position)), max(high, math.Ceil(position))
 			day := math.Floor(date)
 			if i < len(series.Categories) && labels[day] == "" {
 				labels[day] = series.Categories[i]
@@ -69,6 +70,60 @@ func chartDateValue(series sheetplot.ChartSeries, i int) (float64, bool) {
 	return v.Number, v.Valid && v.Number >= 0 && v.Number <= maxChartDate
 }
 
+func chartDateBaseYear(axis sheetplot.ChartDateAxis) int {
+	if axis.Date1904 {
+		return 1904
+	}
+	return 1900
+}
+
+func chartDateCoordinate(serial float64, axis sheetplot.ChartDateAxis, snap bool) float64 {
+	if axis.BaseUnit == sheetplot.DateDays {
+		return serial
+	}
+	date, err := excelize.ExcelDateToTime(serial, axis.Date1904)
+	if err != nil {
+		return 0
+	}
+	year := date.Year() - chartDateBaseYear(axis)
+	// Serial zero in the 1900 system precedes January 1, 1900.
+	if year < 0 {
+		return 0
+	}
+	month := float64(date.Month() - 1)
+	if !snap {
+		days := time.Date(date.Year(), date.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		month += float64(date.Day()-1) / float64(days)
+	}
+	if axis.BaseUnit == sheetplot.DateMonths {
+		return float64(year*12) + month
+	}
+	if snap {
+		return float64(year)
+	}
+	return float64(year) + month/12
+}
+
+func (s *chartDateScale) firstSerial() float64 {
+	year := chartDateBaseYear(s.settings)
+	switch s.settings.BaseUnit {
+	case sheetplot.DateMonths:
+		return chartExcelSerialDay(time.Date(year, 1+time.Month(s.first), 1, 0, 0, 0, 0, time.UTC), s.settings.Date1904)
+	case sheetplot.DateYears:
+		return chartExcelSerialDay(time.Date(year+int(s.first), 1, 1, 0, 0, 0, 0, time.UTC), s.settings.Date1904)
+	default:
+		return s.first
+	}
+}
+
+func (s *chartDateScale) pointPosition(serial float64) float64 {
+	return s.unit(chartDateCoordinate(serial, s.settings, true))
+}
+
+func (s *chartDateScale) tickPosition(serial float64) float64 {
+	return s.unit(chartDateCoordinate(serial, s.settings, false))
+}
+
 type chartDateTick struct {
 	serial float64
 	label  string
@@ -78,19 +133,23 @@ func (s *chartDateScale) dateTicks(available float64) []chartDateTick {
 	step, unit := s.settings.Major, s.settings.MajorUnit
 	if step == 0 {
 		step = max(1, int(math.Ceil((s.max-s.min)/max(1, math.Floor(available/19)))))
-		unit = sheetplot.DateDays
+		unit = s.settings.BaseUnit
+	}
+	first := s.firstSerial()
+	if first > maxChartDate {
+		return nil
 	}
 	var start time.Time
 	if unit != sheetplot.DateDays {
 		var err error
-		start, err = excelize.ExcelDateToTime(s.first, s.settings.Date1904)
+		start, err = excelize.ExcelDateToTime(first, s.settings.Date1904)
 		if err != nil {
 			return nil
 		}
 	}
 	var ticks []chartDateTick
 	for i := range maxChartMajorTicks {
-		serial := s.first + float64(i*step)
+		serial := first + float64(i*step)
 		if unit != sheetplot.DateDays && i > 0 {
 			month := start.Month()
 			year := start.Year()
@@ -103,7 +162,7 @@ func (s *chartDateScale) dateTicks(available float64) []chartDateTick {
 			date := time.Date(year, month, min(start.Day(), lastDay), 0, 0, 0, 0, time.UTC)
 			serial = chartExcelSerialDay(date, s.settings.Date1904)
 		}
-		if serial > s.max || serial > maxChartDate {
+		if serial > maxChartDate || chartDateCoordinate(serial, s.settings, false) > s.max {
 			break
 		}
 		label := s.labels[serial]
@@ -112,7 +171,14 @@ func (s *chartDateScale) dateTicks(available float64) []chartDateTick {
 			if err != nil {
 				break
 			}
-			label = date.Format("2006-01-02")
+			switch min(s.settings.BaseUnit, unit) {
+			case sheetplot.DateMonths:
+				label = date.Format("2006-01")
+			case sheetplot.DateYears:
+				label = date.Format("2006")
+			default:
+				label = date.Format("2006-01-02")
+			}
 		}
 		ticks = append(ticks, chartDateTick{serial: serial, label: label})
 	}
@@ -138,10 +204,10 @@ func (l *layout) drawChartDateTicks(scale *chartDateScale, plot, area chartRect,
 	ticks := scale.dateTicks(length)
 	step := length
 	for i := 1; i < len(ticks); i++ {
-		step = min(step, length*math.Abs(scale.unit(ticks[i].serial)-scale.unit(ticks[i-1].serial)))
+		step = min(step, length*math.Abs(scale.tickPosition(ticks[i].serial)-scale.tickPosition(ticks[i-1].serial)))
 	}
 	for _, tick := range ticks {
-		position := scale.unit(tick.serial)
+		position := scale.tickPosition(tick.serial)
 		if horizontal {
 			y := plot.y + position*plot.h
 			l.pdf.Line(plot.x-2, y, plot.x, y)

@@ -44,6 +44,62 @@ func TestChartDateAxisKeepsUnevenIntervalsAndCalendarTicks(t *testing.T) {
 	}
 }
 
+func TestChartDateAxisUsesMonthAndYearCoordinates(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		axis  sheetplot.ChartDateAxis
+		dates []time.Time
+		ticks []string
+	}{
+		{
+			name: "months from the 1900 system",
+			axis: sheetplot.ChartDateAxis{BaseUnit: sheetplot.DateMonths, Min: 1488, Max: 1490, FixedMin: true, FixedMax: true},
+			dates: []time.Time{
+				time.Date(2024, time.January, 31, 0, 0, 0, 0, time.UTC),
+				time.Date(2024, time.February, 29, 0, 0, 0, 0, time.UTC),
+				time.Date(2024, time.March, 1, 0, 0, 0, 0, time.UTC),
+			},
+			ticks: []string{"2024-01", "2024-02", "2024-03"},
+		},
+		{
+			name: "years from the 1904 system",
+			axis: sheetplot.ChartDateAxis{BaseUnit: sheetplot.DateYears, Date1904: true, Min: 119, Max: 121, FixedMin: true, FixedMax: true},
+			dates: []time.Time{
+				time.Date(2023, time.December, 31, 0, 0, 0, 0, time.UTC),
+				time.Date(2024, time.February, 29, 0, 0, 0, 0, time.UTC),
+				time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC),
+			},
+			ticks: []string{"2023", "2024", "2025"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			series := sheetplot.ChartSeries{Values: make([]sheetplot.ChartValue, len(test.dates))}
+			for _, date := range test.dates {
+				series.X = append(series.X, sheetplot.ChartValue{Number: chartExcelSerialDay(date, test.axis.Date1904), Valid: true})
+			}
+			scale := makeChartDateScale(sheetplot.Chart{DateAxis: &test.axis, Series: []sheetplot.ChartSeries{series}})
+			if scale == nil {
+				t.Fatal("missing date scale")
+			}
+			for i, date := range series.X {
+				if got, want := scale.pointPosition(date.Number), float64(i)/2; got != want {
+					t.Errorf("date %v positioned at %g, want %g", test.dates[i], got, want)
+				}
+			}
+			var labels []string
+			for _, tick := range scale.dateTicks(300) {
+				labels = append(labels, tick.label)
+				if got, want := scale.tickPosition(tick.serial), float64(len(labels)-1)/2; got != want {
+					t.Errorf("tick %q positioned at %g, want %g", tick.label, got, want)
+				}
+			}
+			if !slices.Equal(labels, test.ticks) {
+				t.Errorf("tick labels = %q, want %q", labels, test.ticks)
+			}
+		})
+	}
+}
+
 func TestBIFFChartLabelsPrintOnTheirSavedPages(t *testing.T) {
 	ctx := t.Context()
 	source, err := os.ReadFile("testdata/legacy/SimpleChart.xls")

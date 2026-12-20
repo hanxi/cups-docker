@@ -256,14 +256,15 @@ func decodeChartDateAxis(data []byte) *sheetplot.ChartDateAxis {
 		return nil
 	}
 	flags := le.Uint16(data[16:])
-	// Follow the last saved axis type. Fixed month and year base units
-	// require converting the saved bounds and category coordinates.
-	if flags&0x10 == 0 || flags&0x20 == 0 && le.Uint16(data[12:]) != 0 {
+	if flags&0x10 == 0 {
 		return nil
 	}
 	axis := &sheetplot.ChartDateAxis{
 		Min: float64(le.Uint16(data)), Max: float64(le.Uint16(data[2:])),
 		FixedMin: flags&1 == 0, FixedMax: flags&2 == 0,
+	}
+	if base := le.Uint16(data[12:]); flags&0x20 == 0 && base <= uint16(sheetplot.DateYears) {
+		axis.BaseUnit = sheetplot.DateUnit(base)
 	}
 	if flags&4 == 0 {
 		step, unit := le.Uint16(data[4:]), le.Uint16(data[6:])

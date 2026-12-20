@@ -496,9 +496,6 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 	horizontal := chart.Kind == sheetplot.BarChart
 	scaleX := chartScale{0, float64(count), 1, false}
 	dates := makeChartDateScale(chart)
-	if dates != nil {
-		scaleX = dates.chartScale
-	}
 	if scatter {
 		minX, maxX := math.Inf(1), math.Inf(-1)
 		for _, series := range chart.Series {
@@ -624,7 +621,7 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 			l.chartBars(group, plot, scaleY, dates, series, count, barIndex, barCount)
 			barIndex++
 		} else {
-			l.chartLine(group, plot, scaleX, scaleY, dates != nil, series, count)
+			l.chartLine(group, plot, scaleX, scaleY, dates, series, count)
 		}
 	}
 
@@ -662,7 +659,7 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 			if !ok {
 				continue
 			}
-			position = dates.unit(date)*length - thickness/2 + offset
+			position = dates.pointPosition(date)*length - thickness/2 + offset
 		}
 		if horizontal {
 			l.pdf.RectFromUpperLeftWithStyle(plot.x+low*plot.w, plot.y+position, span*plot.w, size, "F")
@@ -672,7 +669,7 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 	}
 }
 
-func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY chartScale, dateAxis bool, series plotSeries, count int) {
+func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY chartScale, dates *chartDateScale, series plotSeries, count int) {
 	kind := chart.Kind
 	var run []gopdf.Point
 	flush := func() {
@@ -694,7 +691,7 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 		if chart.XAxis.Reverse {
 			x = 1 - x
 		}
-		if dateAxis {
+		if dates != nil {
 			date, ok := chartDateValue(series.series, i)
 			if !ok {
 				if chart.EmptyCells != "span" {
@@ -702,7 +699,7 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 				}
 				continue
 			}
-			x = axisX.unit(date)
+			x = dates.pointPosition(date)
 		} else if kind == sheetplot.ScatterChart {
 			if i >= len(series.series.X) || !series.series.X[i].Valid {
 				if chart.EmptyCells != "span" {

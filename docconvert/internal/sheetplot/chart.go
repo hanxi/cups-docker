@@ -77,14 +77,14 @@ const (
 	DateYears
 )
 
-// ChartDateAxis holds the saved date-axis settings. Bounds use Excel serial
-// days and the major interval uses the selected calendar unit.
+// ChartDateAxis holds the saved date-axis settings. Bounds are counts in the
+// base unit from the workbook's date system. MajorUnit is independent.
 type ChartDateAxis struct {
-	Min, Max           float64
-	FixedMin, FixedMax bool
-	Between, Date1904  bool
-	Major              int // Zero lets the renderer choose an interval.
-	MajorUnit          DateUnit
+	Min, Max            float64
+	FixedMin, FixedMax  bool
+	Between, Date1904   bool
+	Major               int // Zero lets the renderer choose an interval.
+	BaseUnit, MajorUnit DateUnit
 }
 
 func (c Chart) Circular() bool { return c.Kind == PieChart || c.Kind == DoughnutChart }

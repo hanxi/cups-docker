@@ -2,6 +2,8 @@ package docconvert
 
 import (
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hanxi/cups-web/docconvert/internal/legacyxls/biff"
@@ -130,10 +132,10 @@ type chartDateTick struct {
 	label  string
 }
 
-func (s *chartDateScale) dateTicks(available float64) []chartDateTick {
+func (s *chartDateScale) dateTicks(maxIntervals int) []chartDateTick {
 	step, unit := s.settings.Major, s.settings.MajorUnit
 	if step == 0 {
-		step = max(1, int(math.Ceil((s.max-s.min)/max(1, math.Floor(available/19)))))
+		step = max(1, int(math.Ceil((s.max-s.min)/float64(max(1, maxIntervals)))))
 		unit = s.settings.BaseUnit
 	}
 	first := s.firstSerial()
@@ -199,36 +201,156 @@ func chartExcelSerialDay(date time.Time, date1904 bool) float64 {
 	return float64(serial)
 }
 
-func (l *layout) drawChartDateTicks(scale *chartDateScale, plot, area chartRect, labelWidth float64, horizontal bool, labels chartLabelBounds) error {
-	length := plot.w
-	if horizontal {
-		length = plot.h
+const (
+	chartDateLabelSize = 7.0
+	chartDateMinSize   = 4.0
+	chartDateLabelGap  = 2.0
+)
+
+type chartDateLabel struct {
+	text           string
+	center, extent float64
+}
+
+type chartDateLabelSlot struct {
+	chartDateLabel
+	start, end float64
+}
+
+// chartDateLabelSlots allocates space in axis order. The first pass selects
+// complete labels at their minimum size. The second shares the spare space
+// between adjacent labels so they can use larger type when room permits.
+func chartDateLabelSlots(labels []chartDateLabel, first, last float64) []chartDateLabelSlot {
+	var slots []chartDateLabelSlot
+	for _, label := range labels {
+		if label.center < first || label.center >= last || label.extent > last-first {
+			continue
+		}
+		start := max(first, min(label.center-label.extent/2, last-label.extent))
+		if n := len(slots); n != 0 && start < slots[n-1].end+chartDateLabelGap {
+			continue
+		}
+		slots = append(slots, chartDateLabelSlot{label, start, start + label.extent})
 	}
-	ticks := scale.dateTicks(length)
-	step := length
-	for i := 1; i < len(ticks); i++ {
-		step = min(step, length*math.Abs(scale.tickPosition(ticks[i].serial)-scale.tickPosition(ticks[i-1].serial)))
+	start := first
+	for i := range slots {
+		end, next := last, last
+		if i+1 < len(slots) {
+			mid := (slots[i].end + slots[i+1].start) / 2
+			end, next = mid-chartDateLabelGap/2, mid+chartDateLabelGap/2
+		}
+		slots[i].start, slots[i].end = start, end
+		start = next
 	}
+	return slots
+}
+
+func (l *layout) chartDateLabels(scale *chartDateScale, ticks []chartDateTick, length float64, vertical bool) ([]chartDateLabel, float64, error) {
+	if err := l.setFont(chartDateMinSize); err != nil {
+		return nil, 0, err
+	}
+	var labels []chartDateLabel
+	var widest float64
+	for _, tick := range ticks {
+		text := l.printableOfficeText(strings.Join(strings.Fields(tick.label), " "))
+		if text == "" {
+			continue
+		}
+		width, err := l.pdf.MeasureTextWidth(text)
+		if err != nil {
+			return nil, 0, err
+		}
+		widest = max(widest, width+.1)
+		extent := width + .1
+		if vertical {
+			extent = chartDateLabelSize + 2
+		}
+		labels = append(labels, chartDateLabel{text, scale.tickPosition(tick.serial) * length, extent})
+	}
+	if scale.reverse {
+		slices.Reverse(labels)
+	}
+	return labels, widest, nil
+}
+
+func (l *layout) planChartDateTicks(scale *chartDateScale, length float64, vertical bool) ([]chartDateTick, []chartDateLabel, float64, error) {
+	ticks := scale.dateTicks(int(length / (chartDateLabelSize + chartDateLabelGap)))
+	labels, widest, err := l.chartDateLabels(scale, ticks, length, vertical)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	required := widest
+	if vertical {
+		required = chartDateLabelSize + 2
+	}
+	if fit := int(length / (required + chartDateLabelGap)); scale.settings.Major == 0 && len(ticks) > fit+1 {
+		ticks = scale.dateTicks(fit)
+		labels, widest, err = l.chartDateLabels(scale, ticks, length, vertical)
+	}
+	return ticks, labels, widest, err
+}
+
+func (l *layout) printChartDateLabel(text string, x, y, width float64, rightAligned bool) error {
+	size := chartDateLabelSize
+	if err := l.setFont(size); err != nil {
+		return err
+	}
+	advance, err := l.pdf.MeasureTextWidth(text)
+	if err != nil {
+		return err
+	}
+	if advance > width {
+		size *= width / advance
+		if size < chartDateMinSize {
+			return nil
+		}
+		if err := l.setFont(size); err != nil {
+			return err
+		}
+		advance, err = l.pdf.MeasureTextWidth(text)
+		if err != nil {
+			return err
+		}
+	}
+	indent := max(0, width-advance)
+	if rightAligned {
+		x += indent
+	} else {
+		x += indent / 2
+	}
+	l.pdf.SetTextColor(45, 57, 69)
+	return l.line(text, x, y, size+2)
+}
+
+func (l *layout) drawChartDateTicks(scale *chartDateScale, ticks []chartDateTick, dateLabels []chartDateLabel, plot, area chartRect, labelWidth float64, horizontal bool, labels chartLabelBounds) error {
 	for _, tick := range ticks {
 		position := scale.tickPosition(tick.serial)
 		if horizontal {
 			y := plot.y + position*plot.h
 			l.pdf.Line(plot.x-2, y, plot.x, y)
-			if err := l.chartText(tick.label, area.x, y-4, labelWidth-3, 7, "right"); err != nil {
-				return err
-			}
 		} else {
 			x, y := plot.x+position*plot.w, plot.y+plot.h
 			l.pdf.Line(x, y, x, y+2)
-			if x < labels.left || x >= labels.right {
-				continue
-			}
-			// Intersect each label's slot with its print pane, retaining
-			// room for the neighboring labels on that pane.
-			left, right := max(labels.left, x-step/2), min(labels.right, x+step/2)
-			if err := l.chartText(tick.label, left, y+2, right-left, 7, "center"); err != nil {
+		}
+	}
+	if horizontal {
+		if plot.x < labels.left || plot.x >= labels.right {
+			return nil
+		}
+		x := max(area.x, labels.left)
+		width := min(area.x+labelWidth-3, labels.right) - x
+		for _, slot := range chartDateLabelSlots(dateLabels, -5, plot.h+5) {
+			if err := l.printChartDateLabel(slot.text, x, plot.y+slot.center-4, width, true); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+	for _, slot := range chartDateLabelSlots(dateLabels, labels.left-plot.x, labels.right-plot.x) {
+		width := min(slot.end-slot.start, slot.extent*chartDateLabelSize/chartDateMinSize)
+		start := max(slot.start, min(slot.center-width/2, slot.end-width))
+		if err := l.printChartDateLabel(slot.text, plot.x+start, plot.y+plot.h+2, width, false); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -106,6 +106,30 @@ func TestChartDateAxisUsesMonthAndYearCoordinates(t *testing.T) {
 	}
 }
 
+func TestChartDateLabelsUseReadableDisjointSlots(t *testing.T) {
+	labels := []chartDateLabel{
+		{text: "first", center: 3, extent: 18},
+		{text: "overlaps first", center: 20, extent: 18},
+		{text: "middle", center: 45, extent: 20},
+		{text: "near right edge", center: 78, extent: 22},
+		{text: "outside pane", center: 80, extent: 10},
+	}
+	slots := chartDateLabelSlots(labels, 0, 80)
+	if len(slots) != 3 || slots[0].text != "first" || slots[1].text != "middle" || slots[2].text != "near right edge" {
+		t.Fatalf("unexpected labels in pane: %+v", slots)
+	}
+	for _, slot := range slots {
+		if slot.start < 0 || slot.end > 80 || slot.end-slot.start < slot.extent {
+			t.Errorf("label does not fit: %+v", slot)
+		}
+	}
+	for i := 1; i < len(slots); i++ {
+		if gap := slots[i].start - slots[i-1].end; gap < chartDateLabelGap {
+			t.Errorf("labels %q and %q have only %g pt between them", slots[i-1].text, slots[i].text, gap)
+		}
+	}
+}
+
 func TestBIFFChartLabelsPrintOnTheirSavedPages(t *testing.T) {
 	ctx := t.Context()
 	source, err := os.ReadFile("testdata/legacy/SimpleChart.xls")

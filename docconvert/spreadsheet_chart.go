@@ -526,6 +526,17 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 		area.h -= 12
 	}
 	labelWidth := min(42, area.w*.26)
+	var dateTicks []chartDateTick
+	var dateLabels []chartDateLabel
+	if dates != nil && horizontal {
+		var widest float64
+		dateTicks, dateLabels, widest, err = l.planChartDateTicks(dates, area.h-15, true)
+		if err != nil {
+			return err
+		}
+		// Leave space for full date labels to the left of horizontal bars.
+		labelWidth = max(labelWidth, min(widest+3, area.w-24))
+	}
 	plot := chartRect{area.x + labelWidth, area.y + 2, area.w - labelWidth - 3, area.h - 15}
 	if plot.w < 20 || plot.h < 16 {
 		return fmt.Errorf("%w: chart plot area is too small", sheetplot.ErrUnsupported)
@@ -559,7 +570,13 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels ch
 			}
 		}
 	} else if dates != nil {
-		if err := l.drawChartDateTicks(dates, plot, area, labelWidth, horizontal, labels); err != nil {
+		if !horizontal {
+			dateTicks, dateLabels, _, err = l.planChartDateTicks(dates, plot.w, false)
+			if err != nil {
+				return err
+			}
+		}
+		if err := l.drawChartDateTicks(dates, dateTicks, dateLabels, plot, area, labelWidth, horizontal, labels); err != nil {
 			return err
 		}
 	} else {

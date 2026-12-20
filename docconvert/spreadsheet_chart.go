@@ -133,9 +133,12 @@ func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect, scale float6
 		legend, legendColumns = chartLegendFrame(chart, frame, &area, scale)
 	}
 	var err error
-	if chart.Circular() {
+	switch {
+	case chart.Circular():
 		err = l.chartPie(chart, area)
-	} else {
+	case chart.Kind == sheetplot.RadarChart:
+		err = l.chartRadar(chart, area)
+	default:
 		err = l.chartCartesian(chart, area, labels)
 	}
 	if err != nil || !chart.Legend {

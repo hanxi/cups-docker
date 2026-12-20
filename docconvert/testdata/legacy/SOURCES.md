@@ -27,6 +27,10 @@ Six additional files are unchanged samples from the [OPF Format Corpus at `70d28
 | `ecdl-paris2001.ppt` | `powerpoint4-mac/ecdl+paris2001.ppt` |
 | `unc-oxford2001.ppt` | `powerpoint4-mac/unc-+oxford2001.ppt` |
 
+`RadarFilled.xls` was generated for this project by exporting [RadarFilled.xlsx](../office/RadarFilled.xlsx) to Excel 97 format with LibreOffice Calc 26.8.3.1. It exercises the BIFF filled radar chart record and its category labels.
+
+`RadarFilled.xls` 由本项目使用 LibreOffice Calc 26.8.3.1 将 [RadarFilled.xlsx](../office/RadarFilled.xlsx) 导出为 Excel 97 格式，用于验证 BIFF 填充雷达图记录和分类标签。
+
 The mixed-font PowerPoint fixture checks that the supplementary-plane character `𠮟` stays searchable in the PDF. Run `make test-docconvert-parity` from the repository root to compare Go and browser output.
 
 混合字体 PPT 样例验证增补平面汉字 `𠮟` 在 PDF 中仍可搜索。从仓库根目录运行 `make test-docconvert-parity` 可对照 Go 与浏览器输出。

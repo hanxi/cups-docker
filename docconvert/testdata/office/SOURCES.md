@@ -14,6 +14,6 @@ Both projects distribute these files under Apache License 2.0. See the [license 
 
 上表的九份 Office 样例取自所列 Apache POI 提交。三份 OFD 样例取自所列 `ofd-fixtures` 提交的 `testdata/ofd-creator/` 目录。文件均保留原始内容。两个项目均采用 Apache License 2.0，参见[许可证全文](../legacy/LICENSE-APACHE-POI.txt)和 [Apache POI 声明](../legacy/NOTICE-APACHE-POI.txt)。
 
-`plain-text.txt` is an original project fixture for searchable text conversion.
+`plain-text.txt` is an original project fixture for searchable text conversion. `RadarFilled.xlsx` was generated for this project with XlsxWriter and contains a filled radar chart with five categories and two series.
 
-`plain-text.txt` 由本项目编写，用于验证纯文本转换后的 PDF 仍可搜索。
+`plain-text.txt` 由本项目编写，用于验证纯文本转换后的 PDF 仍可搜索。`RadarFilled.xlsx` 由本项目使用 XlsxWriter 生成，包含五个分类和两个系列的填充雷达图。

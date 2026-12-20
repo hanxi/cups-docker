@@ -74,7 +74,7 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 	result := pending.chart
 	if result.DateAxis != nil {
-		if result.Circular() || result.Kind == sheetplot.ScatterChart {
+		if result.Circular() || result.Kind == sheetplot.ScatterChart || result.Kind == sheetplot.RadarChart {
 			result.DateAxis = nil
 		} else {
 			axis := *result.DateAxis
@@ -105,7 +105,7 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 		if d.chartPointsRemaining < 0 {
 			return sheetplot.Chart{}, fmt.Errorf("%w: workbook exceeds the chart data budget", ErrUnsupportedLayout)
 		}
-		item := sheetplot.ChartSeries{Name: series.text, Color: series.color, HasColor: series.hasColor}
+		item := sheetplot.ChartSeries{Name: series.text, Color: series.color, HasColor: series.hasColor, Markers: series.markers}
 		if series.sources[0].linked {
 			if values, err := d.readSource(pending.source, series.sources[0], 1); err == nil && len(values) == 1 && values[0].text != "" {
 				item.Name = values[0].text

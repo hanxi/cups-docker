@@ -41,6 +41,7 @@ type chartSourceSeries struct {
 	categories int
 	color      [3]uint8
 	hasColor   bool
+	markers    bool
 }
 
 type chartSource struct {
@@ -58,6 +59,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 	depth, seriesDepth, axis, cacheKind := 0, -1, -1, 0
 	legendDepth := -1
 	axisDepth := -1
+	seriesStyleDepth := -1
 	legendVertical := false
 	var categoryFlags uint16
 	cacheRecords := 0
@@ -114,6 +116,9 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 			if depth == seriesDepth {
 				seriesDepth = -1
+			}
+			if depth == seriesStyleDepth {
+				seriesStyleDepth = -1
 			}
 			if depth == legendDepth {
 				legendDepth = -1
@@ -192,6 +197,14 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 				copy(series.color[:], rec.data[:3])
 				series.hasColor = true
 			}
+		case 0x1006: // DataFormat. A point index of 0xffff formats the whole series.
+			if seriesRecord() != nil && len(rec.data) >= 6 && le.Uint16(rec.data) == 0xffff {
+				seriesStyleDepth = depth
+			}
+		case 0x1009: // MarkerFormat.
+			if series := seriesRecord(); series != nil && seriesStyleDepth >= 0 && depth == seriesStyleDepth+1 && len(rec.data) >= 10 {
+				series.markers = le.Uint16(rec.data[8:]) != 0
+			}
 		case 0x101d: // Axis.
 			if len(rec.data) >= 2 {
 				axis = int(le.Uint16(rec.data))
@@ -239,12 +252,12 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			if legendDepth >= 0 && depth == legendDepth+1 {
 				result.chart.LegendPosition = decodeLegendPosition(rec.data, legendVertical)
 			}
-		case 0x1017, 0x1018, 0x1019, 0x101a, 0x101b:
+		case 0x1017, 0x1018, 0x1019, 0x101a, 0x101b, 0x103e, 0x1040:
 			if err := readBIFFChartKind(&result.chart, rec); err != nil {
 				return pendingChart{}, err
 			}
-		case 0x103a, 0x103e, 0x103f, 0x1061, 0x1063:
-			// 3-D, surface/radar, pie-of-pie, and drop-bar groups require
+		case 0x103a, 0x103f, 0x1061, 0x1063:
+			// 3-D, surface, and pie-of-pie groups require
 			// geometry outside the supported two-dimensional chart layout.
 			return pendingChart{}, fmt.Errorf("%w: chart record 0x%04x", ErrUnsupportedLayout, rec.code)
 		case 0x1065: // SIIndex: values, categories, or bubbles.
@@ -383,6 +396,14 @@ func readBIFFChartKind(chart *sheetplot.Chart, rec record) error {
 			return fmt.Errorf("%w: bubble chart", ErrUnsupportedLayout)
 		}
 		chart.Kind = sheetplot.ScatterChart
+	case 0x103e, 0x1040:
+		// Calc writes the flags alone and omits the reserved trailing word.
+		if len(rec.data) != 2 && len(rec.data) != 4 {
+			return errors.New("invalid BIFF radar chart")
+		}
+		chart.Kind = sheetplot.RadarChart
+		chart.FillRadar = rec.code == 0x1040
+		chart.HideRadarLabels = le.Uint16(rec.data)&1 == 0
 	}
 	return nil
 }

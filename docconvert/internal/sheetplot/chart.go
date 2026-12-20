@@ -14,6 +14,7 @@ const (
 	ComboChart    = "combo"
 	ScatterChart  = "scatter"
 	AreaChart     = "area"
+	RadarChart    = "radar"
 )
 
 // ChartAnchor locates an embedded chart using one-based worksheet coordinates.
@@ -33,6 +34,7 @@ type Chart struct {
 	LegendPosition              *ChartLegendPosition
 	LinkScatterPoints           bool
 	HideScatterMarkers          bool
+	FillRadar, HideRadarLabels  bool
 	FirstSlice, HolePercent     float64
 	EmptyCells                  string
 	XAxis, YAxis                ChartAxis
@@ -55,6 +57,7 @@ type ChartSeries struct {
 	Values, X  []ChartValue
 	Color      [3]uint8
 	HasColor   bool
+	Markers    bool
 }
 
 type ChartValue struct {

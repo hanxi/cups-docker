@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/png"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -211,6 +212,66 @@ func TestScatterChartNumericAxisTicks(t *testing.T) {
 				t.Fatalf("got ticks %v, want %d from %s to %s", ticks, test.count, test.first, test.last)
 			}
 		})
+	}
+}
+
+func TestSpreadsheetFilledRadarChartKeepsVectorSeriesAndLabels(t *testing.T) {
+	for _, path := range []string{"testdata/legacy/RadarFilled.xls", "testdata/office/RadarFilled.xlsx"} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			checkSpreadsheetFilledRadarChart(t, path)
+		})
+	}
+}
+
+func checkSpreadsheetFilledRadarChart(t *testing.T, path string) {
+	t.Helper()
+	ctx := t.Context()
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	converter := NewOfficeConverter(goregular.TTF, "")
+	if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, filepath.Ext(path)[1:], filepath.Base(path)); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := page.Text(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Speed", "Quality", "Cost", "Range", "Reliability"} {
+		if strings.Count(text.Text, label) != 2 {
+			t.Errorf("expected %q both in its worksheet cell and in the chart", label)
+		}
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fills := 0
+	for _, item := range list.Items {
+		switch item := item.(type) {
+		case *displaylist.Path:
+			// Five angular values plus the repeated starting point make
+			// these fills distinct from the surrounding rectangles.
+			if item.Fill != nil && len(item.Segments) >= 6 {
+				fills++
+			}
+		case *displaylist.Image:
+			t.Fatal("radar chart was rasterized")
+		}
+	}
+	if fills != 2 {
+		t.Errorf("expected two filled vector polygons, got %d", fills)
 	}
 }
 

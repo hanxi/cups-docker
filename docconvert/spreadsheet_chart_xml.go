@@ -73,14 +73,15 @@ type chartXMLText struct {
 }
 
 type chartXMLSeries struct {
-	Index *chartXMLNumber `xml:"idx"`
-	Order *chartXMLNumber `xml:"order"`
-	Text  chartXMLText    `xml:"tx"`
-	Cat   chartXMLData    `xml:"cat"`
-	Val   chartXMLData    `xml:"val"`
-	X     chartXMLData    `xml:"xVal"`
-	Y     chartXMLData    `xml:"yVal"`
-	Style struct {
+	Index  *chartXMLNumber `xml:"idx"`
+	Order  *chartXMLNumber `xml:"order"`
+	Text   chartXMLText    `xml:"tx"`
+	Cat    chartXMLData    `xml:"cat"`
+	Val    chartXMLData    `xml:"val"`
+	X      chartXMLData    `xml:"xVal"`
+	Y      chartXMLData    `xml:"yVal"`
+	Marker *chartXMLValue  `xml:"marker>symbol"`
+	Style  struct {
 		Fill chartXMLValue `xml:"solidFill>srgbClr"`
 		Line chartXMLValue `xml:"ln>solidFill>srgbClr"`
 	} `xml:"spPr"`
@@ -88,6 +89,7 @@ type chartXMLSeries struct {
 
 type chartXMLAxis struct {
 	Position chartXMLValue   `xml:"axPos"`
+	Labels   chartXMLValue   `xml:"tickLblPos"`
 	Title    chartXMLText    `xml:"title>tx"`
 	Major    *chartXMLNumber `xml:"majorUnit"`
 	Scale    struct {
@@ -103,6 +105,7 @@ type chartXMLGroup struct {
 	Group       chartXMLValue    `xml:"grouping"`
 	Direction   chartXMLValue    `xml:"barDir"`
 	Scatter     chartXMLValue    `xml:"scatterStyle"`
+	Radar       chartXMLValue    `xml:"radarStyle"`
 	FirstSlice  *chartXMLNumber  `xml:"firstSliceAng"`
 	HolePercent *chartXMLNumber  `xml:"holeSize"`
 	Series      []chartXMLSeries `xml:"ser"`
@@ -186,6 +189,9 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 			return chart, err
 		}
 		chart.XAxis.Reverse = axis.Scale.Orientation.Value == "maxMin"
+		if chart.Kind == sheetplot.RadarChart {
+			chart.HideRadarLabels = axis.Labels.Value == "none"
+		}
 	}
 	for _, axis := range source.Chart.Plot.Value {
 		if axis.Scale.LogBase != nil {
@@ -229,6 +235,12 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 				series.Name = fmt.Sprintf("Series %d", len(chart.Series)+1)
 			}
 			series.Kind = plot.Kind
+			if plot.Kind == sheetplot.RadarChart {
+				series.Markers = group.Radar.Value == "marker"
+				if source.Marker != nil {
+					series.Markers = source.Marker.Value != "none"
+				}
+			}
 			chart.Series = append(chart.Series, series)
 		}
 	}
@@ -293,6 +305,9 @@ func (g chartXMLGroup) plotType() (sheetplot.Chart, error) {
 		chart.LinkScatterPoints = g.Scatter.Value == "line" || g.Scatter.Value == "lineMarker" ||
 			g.Scatter.Value == "smooth" || g.Scatter.Value == "smoothMarker"
 		chart.HideScatterMarkers = g.Scatter.Value == "line" || g.Scatter.Value == "smooth"
+	case "radarChart":
+		chart.Kind = sheetplot.RadarChart
+		chart.FillRadar = g.Radar.Value == "filled"
 	default:
 		return chart, fmt.Errorf("%w: %s", sheetplot.ErrUnsupported, g.XMLName.Local)
 	}

@@ -88,7 +88,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 推送镜像前，`docker-publish.yml` 用 amd64 构建运行 `scripts/release/smoke-split.sh`。它通过桥接 Compose 启动独立 CUPS，检查 Web 和 Web Lite 提供 gzip 压缩的 WASM 资源，验证 Web 转换文本后提交 PDF，再验证 Lite 拒绝原文档并向同一 CUPS 队列提交成品 PDF。
 
-同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。通过这些检查后，仍按独立参考 PDF 验收版式。
+同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。PDF.js 还会独立读取提交的 PDF，检查可搜索文字。PDF 修复测试验证文字和矢量描边得到保留，并验证取消图像版时预览保留原件，确认后才生成图像版。版式仍按独立参考 PDF 验收。
 
 旧格式细节集中记录在下方。已知差异包括 Excel 的三维图表与多轴组合图、早期 PowerPoint 的部分母版效果和嵌入对象，以及旧 Word 混合字体、分栏和脚注的分页。OFD 文件未嵌入专用字体时可能采用替代字形。原生 Go 与 WASM 比对验证两端一致，版式与独立参考 PDF 另行对照。Web Lite 保持预览，直到浏览器版式验收通过。
 

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const baseURL = process.argv[2]
 assert.ok(baseURL && process.env.SMOKE_PLAYWRIGHT, 'Pass the Lite URL and set SMOKE_PLAYWRIGHT to the Playwright module path')
 const { chromium } = createRequire(import.meta.url)(process.env.SMOKE_PLAYWRIGHT)
+const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
+const pdfjsEntry = pathToFileURL(frontendRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'))
+const { getDocument, OPS } = await import(pdfjsEntry.href)
+const standardFontDataUrl = fileURLToPath(new URL('../../standard_fonts/', pdfjsEntry))
 const corpus = new URL('../../docconvert/testdata/', import.meta.url)
 const fixtures = [
   ['legacy/SampleDoc.doc', 2],
@@ -18,8 +22,10 @@ const fixtures = [
   ['office/plain-text.txt', 1]
 ]
 const layoutWarning = 'The page layout may change during conversion. Continue with the generated PDF?'
+const fontWarning = 'The PDF is missing a font program. Embed a replacement font in the browser? Text will stay searchable, but glyphs may look different.'
+const imageWarning = 'Create an image-only PDF in the browser? Text will no longer be searchable and vectors will become images.'
 
-async function checkFixture(context, file, expectedPages) {
+async function withPrintPage(context, name, handleDialog, check) {
   const page = await context.newPage()
   const blocked = []
   const unexpectedDialogs = []
@@ -36,57 +42,148 @@ async function checkFixture(context, file, expectedPages) {
       await route.continue()
     })
     page.on('dialog', async dialog => {
-      if (dialog.type() === 'confirm' && dialog.message() === layoutWarning) {
-        await dialog.accept()
-      } else {
-        unexpectedDialogs.push(dialog.message())
-        await dialog.dismiss()
-      }
+      const action = dialog.type() === 'confirm' && handleDialog(dialog.message())
+      if (!action) unexpectedDialogs.push(dialog.message())
+      if (action === 'accept') await dialog.accept()
+      else await dialog.dismiss()
     })
     await page.goto('/#/print')
-    await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL(file, corpus)))
-    await page.getByRole('button', { name: 'Convert to PDF', exact: true }).click()
-
-    const preview = page.locator('a[download][href^="blob:"]')
-    const previewHash = await preview.evaluate(async link => {
-      const bytes = await (await fetch(link.href)).arrayBuffer()
-      const hash = await crypto.subtle.digest('SHA-256', bytes)
-      return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('')
-    })
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('canvas')).some(canvas => {
-      if (!canvas.style.width || !canvas.getBoundingClientRect().width) return false
-      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
-      return data.some((value, index) => index % 4 === 0 && value < 240 && data[index + 3] > 0)
-    }), undefined, { polling: 200 })
-
-    const [response] = await Promise.all([
-      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
-      page.getByRole('button', { name: 'Start printing', exact: true }).click()
-    ])
-    const request = response.request()
-    const form = await new Response(request.postDataBuffer(), {
-      headers: { 'content-type': request.headers()['content-type'] }
-    }).formData()
-    const uploadedFiles = [...form.values()].filter(value => typeof value !== 'string')
-    assert.equal(uploadedFiles.length, 1, 'print submits one file')
-    assert.equal(form.get('file'), uploadedFiles[0])
-    assert.match(uploadedFiles[0].name, /\.pdf$/i)
-    const pdf = Buffer.from(await uploadedFiles[0].arrayBuffer())
-    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
-    assert.equal(createHash('sha256').update(pdf).digest('hex'), previewHash, 'print and preview use identical bytes')
-    assert.ok(response.ok(), `print returned ${response.status()}: ${await response.text()}`)
-    const result = await response.json()
-    assert.equal(result.ok, true)
-    assert.equal(result.pages, expectedPages)
-    assert.match(String(result.jobId).split('/').at(-1), /^\d+$/)
-    console.log(`${file}: ${expectedPages} page(s), preview matches printed PDF`)
+    await check(page)
   } catch (error) {
-    throw new Error(`${file}: ${error.message}`, { cause: error })
+    throw new Error(`${name}: ${error.message}`, { cause: error })
   } finally {
     await page.close()
-    assert.deepEqual(blocked, [], `${file}: attempted an upload outside printing`)
-    assert.deepEqual(unexpectedDialogs, [], `${file}: unexpected confirmation`)
+    assert.deepEqual(blocked, [], `${name}: attempted an upload outside printing`)
+    assert.deepEqual(unexpectedDialogs, [], `${name}: unexpected confirmation`)
   }
+}
+
+function previewHash(page) {
+  return page.locator('a[download][href^="blob:"]').evaluate(async link => {
+    const bytes = await (await fetch(link.href)).arrayBuffer()
+    const hash = await crypto.subtle.digest('SHA-256', bytes)
+    return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('')
+  })
+}
+
+async function printPreview(page, expectedPages) {
+  const hash = await previewHash(page)
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('canvas')).some(canvas => {
+    if (!canvas.style.width || !canvas.getBoundingClientRect().width) return false
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+    return data.some((value, index) => index % 4 === 0 && value < 240 && data[index + 3] > 0)
+  }), undefined, { polling: 200 })
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
+    page.getByRole('button', { name: 'Start printing', exact: true }).click()
+  ])
+  const request = response.request()
+  const form = await new Response(request.postDataBuffer(), {
+    headers: { 'content-type': request.headers()['content-type'] }
+  }).formData()
+  const uploadedFiles = [...form.values()].filter(value => typeof value !== 'string')
+  assert.equal(uploadedFiles.length, 1, 'print submits one file')
+  assert.equal(form.get('file'), uploadedFiles[0])
+  assert.match(uploadedFiles[0].name, /\.pdf$/i)
+  const pdf = Buffer.from(await uploadedFiles[0].arrayBuffer())
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.equal(createHash('sha256').update(pdf).digest('hex'), hash, 'print and preview use identical bytes')
+  assert.ok(response.ok(), `print returned ${response.status()}: ${await response.text()}`)
+  const result = await response.json()
+  assert.equal(result.ok, true)
+  assert.equal(result.pages, expectedPages)
+  assert.match(String(result.jobId).split('/').at(-1), /^\d+$/)
+  return pdf
+}
+
+async function inspectPDF(pdf, check) {
+  const task = getDocument({ data: Uint8Array.from(pdf), standardFontDataUrl, useSystemFonts: false })
+  try {
+    await check(await task.promise)
+  } finally {
+    await task.destroy()
+  }
+}
+
+async function checkFixture(context, file, expectedPages) {
+  await withPrintPage(context, file, message => message === layoutWarning && 'accept', async page => {
+    await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL(file, corpus)))
+    await page.getByRole('button', { name: 'Convert to PDF', exact: true }).click()
+    const pdf = await printPreview(page, expectedPages)
+    await inspectPDF(pdf, async doc => {
+      assert.equal(doc.numPages, expectedPages)
+      const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)))
+      const contents = await Promise.all(pages.map(source => source.getTextContent()))
+      assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
+    })
+    console.log(`${file}: ${expectedPages} page(s), searchable PDF matches the preview`)
+  })
+}
+
+// Use ASCII so byte offsets in the PDF cross-reference table match string lengths.
+function repairFixture(font) {
+  const drawing = '0 0 0 RG 12 20 m 180 20 l S\nBT /F1 16 Tf 12 40 Td (Vector repair smoke) Tj ET\n'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>`,
+    `<< /Length ${drawing.length} >>\nstream\n${drawing}endstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+    return `${String(offset).padStart(10, '0')} 00000 n \n`
+  })
+  return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`)
+}
+
+async function checkRepair(context, image) {
+  const name = image ? 'image-fallback.pdf' : 'vector-repair.pdf'
+  let acceptImage = false
+  let imagePrompts = 0
+  function handleDialog(message) {
+    if (image && message === fontWarning) return 'dismiss'
+    if (image && message === imageWarning) {
+      imagePrompts++
+      return acceptImage ? 'accept' : 'dismiss'
+    }
+  }
+  await withPrintPage(context, name, handleDialog, async page => {
+    const buffer = repairFixture(image ? 'UnembeddedSmokeFont' : 'Helvetica')
+    await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/pdf', buffer })
+    const original = await previewHash(page)
+    const prepare = page.getByRole('button', { name: 'Prepare PDF for printing', exact: true })
+    if (image) {
+      await prepare.click()
+      await prepare.and(page.locator(':enabled')).waitFor()
+      assert.equal(imagePrompts, 1)
+      assert.equal(await previewHash(page), original, 'declining the image conversion keeps the original preview')
+      acceptImage = true
+    }
+    await prepare.click()
+    await page.getByRole('button', { name: 'Repaired', exact: true }).waitFor()
+    if (image) assert.equal(imagePrompts, 2)
+    const pdf = await printPreview(page, 1)
+    await inspectPDF(pdf, async doc => {
+      const source = await doc.getPage(1)
+      const content = await source.getTextContent()
+      const operations = await source.getOperatorList()
+      if (image) {
+        assert.equal(content.items.length, 0, 'image-only PDF has no text operations')
+        assert.ok(operations.fnArray.includes(OPS.paintImageXObject), 'image-only PDF contains a page image')
+      } else {
+        assert.ok(content.items.some(item => item.str === 'Vector repair smoke'), 'repair preserves searchable text')
+        const hasStroke = operations.fnArray.some((operation, index) => {
+          return operation === OPS.stroke ||
+            (operation === OPS.constructPath && operations.argsArray[index][0] === OPS.stroke)
+        })
+        assert.ok(hasStroke, 'repair preserves the vector stroke')
+      }
+    })
+    console.log(`${name}: ${image ? 'decline kept the original and approval produced an image-only PDF' : 'repair preserved searchable text and vectors'}`)
+  })
 }
 
 const browser = await chromium.launch()
@@ -96,6 +193,8 @@ try {
   const login = await context.request.post('/api/login', { data: { username: 'admin', password: 'admin' } })
   assert.ok(login.ok(), `test login returned ${login.status()}`)
   for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
+  await checkRepair(context, false)
+  await checkRepair(context, true)
 } finally {
   await browser.close()
 }

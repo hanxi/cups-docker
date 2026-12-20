@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/extraction"
+
 	"github.com/xuri/excelize/v2"
 )
 
@@ -21,7 +23,16 @@ type ColumnWidths struct {
 
 func (s *sink) readSheetGeometry(offset int) error {
 	first, err := nextRecord(s.workbookData, &offset)
-	if err != nil || first.code != 0x0809 {
+	if err != nil {
+		return err
+	}
+	switch first.code {
+	case 0x0009, 0x0209, 0x0409:
+		if !s.oldBIFF || len(first.data) < 4 || le.Uint16(first.data[2:]) != 0x0010 {
+			return errors.New("invalid early BIFF worksheet BOF")
+		}
+	case 0x0809:
+	default:
 		return errors.New("invalid worksheet BOF")
 	}
 	margins, err := s.book.GetPageMargins(s.sheet)
@@ -41,6 +52,9 @@ func (s *sink) readSheetGeometry(offset int) error {
 	var printScale int
 	fitWidth, fitHeight := 1, 1
 	var columns ColumnWidths
+	if s.oldBIFF {
+		printScale = 100
+	}
 	var furniture excelize.HeaderFooterOptions
 	hasFurniture := false
 	for {
@@ -93,6 +107,19 @@ func (s *sink) readSheetGeometry(offset int) error {
 				}
 			}
 			return s.book.SetPageMargins(s.sheet, &margins)
+		case 0x0031, 0x0231: // FONT in a standalone worksheet; the first is the default.
+			if s.oldBIFF && s.earlyFontSize == 0 && len(r.data) >= 2 {
+				height := le.Uint16(r.data)
+				if height >= 20 && height <= 8180 {
+					s.earlyFontSize = float64(height) / 20
+				}
+			}
+		case 0x0042: // CODEPAGE in a standalone worksheet.
+			if s.oldBIFF && len(r.data) == 2 {
+				s.codePage = le.Uint16(r.data)
+			}
+		case 0x002f: // FILEPASS precedes encrypted record payloads.
+			return fmt.Errorf("%w: password-protected workbook", extraction.ErrEncrypted)
 		case 0x0014, 0x0015: // HEADER, FOOTER
 			value, err := s.printBand(r.data)
 			if err != nil {
@@ -110,6 +137,9 @@ func (s *sink) readSheetGeometry(offset int) error {
 			}
 			hasFurniture = hasFurniture || furniture.DifferentFirst || furniture.DifferentOddEven
 		case 0x005d:
+			if s.oldBIFF {
+				continue // Early OBJ records are independent of the cell and print geometry.
+			}
 			if !s.biff8 {
 				return ErrUnsupportedLayout
 			}
@@ -145,6 +175,14 @@ func (s *sink) readSheetGeometry(offset int) error {
 			}
 			offset = start
 			objects[len(objects)-1].chart = &chart
+		case 0x0024: // BIFF2 COLWIDTH
+			if first.code != 0x0009 {
+				continue
+			}
+			if len(r.data) != 4 || r.data[0] > r.data[1] {
+				return errors.New("invalid BIFF2 column dimensions")
+			}
+			columns.setRange(int(r.data[0]), int(r.data[1]), le.Uint16(r.data[2:]))
 		case 0x007d: // COLINFO
 			if err := s.columnWidth(r.data, &columns); err != nil {
 				return err
@@ -163,13 +201,17 @@ func (s *sink) readSheetGeometry(offset int) error {
 			}
 			width := le.Uint16(r.data)
 			columns.Default, columns.DefaultNeedsPadding = &width, false
-		case 0x0208: // ROW
-			if err := s.rowHeight(r.data); err != nil {
+		case 0x0008, 0x0208: // ROW (BIFF2 and BIFF3+)
+			if r.code == 0x0008 && first.code != 0x0009 {
+				continue
+			}
+			if err := s.rowHeight(r.data, r.code == 0x0008); err != nil {
 				return err
 			}
-		case 0x0225: // DEFAULTROWHEIGHT
-			if len(r.data) == 4 {
-				height := float64(le.Uint16(r.data[2:])&0x7fff) / 20
+		case 0x0025, 0x0225: // DEFAULTROWHEIGHT (BIFF2 and BIFF3+)
+			if r.code == 0x0025 && first.code == 0x0009 && len(r.data) == 2 ||
+				r.code == 0x0225 && len(r.data) == 4 {
+				height := float64(le.Uint16(r.data[len(r.data)-2:])&0x7fff) / 20
 				if height > 0 && height <= excelize.MaxRowHeight {
 					customHeight := true
 					if err := s.book.SetSheetProps(s.sheet, &excelize.SheetPropsOptions{DefaultRowHeight: &height, CustomHeight: &customHeight}); err != nil {
@@ -326,21 +368,25 @@ func (s *sink) columnWidth(data []byte, columns *ColumnWidths) error {
 	if err := s.book.SetColVisible(s.sheet, first+":"+last, le.Uint16(data[8:])&1 == 0); err != nil {
 		return err
 	}
+	columns.setRange(start, end, width)
+	return nil
+}
+
+func (columns *ColumnWidths) setRange(start, end int, width uint16) {
 	if columns.Explicit == nil {
 		columns.Explicit = make(map[int]uint16)
 	}
 	for index := start + 1; index <= end+1; index++ {
 		columns.Explicit[index] = width
 	}
-	return nil
 }
 
-func (s *sink) rowHeight(data []byte) error {
-	if len(data) < 16 {
+func (s *sink) rowHeight(data []byte, biff2 bool) error {
+	if len(data) < 8 || !biff2 && len(data) < 16 {
 		return errors.New("invalid row dimensions")
 	}
 	row := int(le.Uint16(data)) + 1
-	if le.Uint16(data[12:])&0x20 != 0 {
+	if !biff2 && le.Uint16(data[12:])&0x20 != 0 {
 		return s.book.SetRowVisible(s.sheet, row, false)
 	}
 	height := le.Uint16(data[6:])

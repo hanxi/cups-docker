@@ -44,6 +44,7 @@ type sink struct {
 	workbookData   []byte
 	biff8          bool
 	oldBIFF        bool
+	earlyFontSize  float64
 	codePage       uint16
 	charts         map[int][]pendingChart
 	pictures       map[string][]Picture
@@ -68,6 +69,7 @@ type PageBreak struct{ After, Min, Max int }
 
 // Workbook carries an in-memory OOXML sheet and BIFF print metadata.
 type Workbook struct {
+	EarlyBIFF        bool
 	Cells            *bytes.Buffer
 	BandFontSize     float64
 	NormalFontSize   float64
@@ -166,10 +168,18 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	if err != nil {
 		return nil, err
 	}
+	rendered.EarlyBIFF = oldBIFF
 	rendered.ColumnBreaks = adapter.columnBreaks
 	rendered.BandFontSize = catalog.bandFontSize
 	rendered.NormalFontSize = catalog.normalFontSize
 	rendered.NormalDigitWidth = catalog.normalDigitWidth
+	if oldBIFF {
+		rendered.NormalFontSize = adapter.earlyFontSize
+		if rendered.NormalFontSize == 0 {
+			rendered.NormalFontSize = 10
+		}
+		rendered.BandFontSize = rendered.NormalFontSize
+	}
 	rendered.ColumnWidths = adapter.columnWidths
 	rendered.RowBreaks = adapter.rowBreaks
 	rendered.PrintScales = adapter.printScales
@@ -230,9 +240,6 @@ func (s *sink) Sheet(label string) error {
 		}); err != nil {
 			return err
 		}
-	}
-	if s.oldBIFF {
-		return nil // BIFF2–4 have no BIFF5+ page-geometry record sequence.
 	}
 	return s.readSheetGeometry(sheet.offset)
 }

@@ -201,6 +201,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			metadata.printGridlines = legacy.PrintGrids[name]
 			metadata.printHeadings = legacy.PrintHeadings[name]
 			metadata.printScale = legacy.PrintScales[name]
+			metadata.earlyBIFF = legacy.EarlyBIFF
 			metadata.legacyBandFontSize = legacy.BandFontSize
 			metadata.cellFormats = legacy.CellFormats[name]
 			metadata.rowBreaks = legacy.RowBreaks[name]
@@ -533,6 +534,7 @@ type sheetPrintData struct {
 	printHeadings      bool
 	xlsx               bool
 	printScale         int
+	earlyBIFF          bool
 	legacyBandFontSize float64
 	cellFormats        map[int]biff.CellFormat
 	drawingID          string

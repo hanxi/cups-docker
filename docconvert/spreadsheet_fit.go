@@ -33,7 +33,9 @@ func (sheet *sheetPagination) preparePages(area cellRange, titleRows, titleCols 
 		return nil, err
 	}
 	sheet.panes, sheet.scale = panes, scale
-	sheet.fixedRowGeometry = paneOptions.printScale > 0 && !sheet.metadata.xlsx
+	// Early BIFF preserves row heights as minimums while the renderer
+	// still uses replacement fonts and has no early XF wrapping data.
+	sheet.fixedRowGeometry = paneOptions.printScale > 0 && !sheet.metadata.xlsx && !sheet.metadata.earlyBIFF
 	sheet.clipDrawingColumns = paneOptions.printScale > 0 && titleCols.first == 0
 	if err := sheet.reserveFurniture(); err != nil {
 		return nil, err

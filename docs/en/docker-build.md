@@ -104,6 +104,8 @@ Office glyph fallback also uses a supplemental CJK font for characters missing f
 
 Native Go and WASM share DejaVu Sans faces for bold and italic Western text in DOCX. Bold text is written once in the PDF, including text in tables and headers, so it remains searchable. Chinese text and symbols continue to use their respective fallback fonts.
 
+Binary DOC files from Word 6/95 use saved point sizes, bold and italic settings, and palette text colors. Liberation Serif substitutes for Times New Roman. Newer binary DOC files also preserve saved 24-bit text colors. In `Word95.doc`, the red text, bold blue text, and following black text remain searchable. `Word6_sections2.doc` remains two pages and uses the saved 14-point bold heading on its first page. [MS-DOC character properties](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/7022285b-9621-42e9-ad4d-4e02c115ef18)
+
 XLSX printing honors the saved default row height, individual row heights, and plain-cell font sizes. Chart, shape, and picture offsets use the same row heights. Rows without an individual saved height can grow to fit wrapped text. With an automatic print area, unwrapped text in the last column can flow into blank space on the same page. An explicit print area still clips to the selected columns. Cell B2 in `SampleSS.xls` now displays the full text “2nd row 2nd column.”
 
 PPTX renders supported two-dimensional charts from the data saved in their chart parts. Artwork stays vector, and series names and category labels remain searchable. Conversion reports an error when the chart lacks the data points it needs.

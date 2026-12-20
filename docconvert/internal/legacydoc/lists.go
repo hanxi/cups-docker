@@ -230,7 +230,7 @@ func (d *document) applyListMarker(block *Block, marker string, level wordListLe
 	}
 	prefix := len(marker)
 	runs := make([]FontSizeRun, 1, 1+max(1, len(block.FontSizes)))
-	runs[0] = FontSizeRun{End: prefix, Size: size, Face: face}
+	runs[0] = FontSizeRun{End: prefix, Size: size, Face: face, Foreground: level.character.foreground}
 	for _, run := range block.FontSizes {
 		run.End += prefix
 		runs = append(runs, run)

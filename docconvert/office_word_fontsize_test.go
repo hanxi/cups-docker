@@ -3,6 +3,7 @@ package docconvert
 import (
 	"bytes"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -11,6 +12,63 @@ import (
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestLegacyWordKeepsSavedTextColors(t *testing.T) {
+	tests := []struct {
+		file string
+		page int
+		want map[string]uint32
+	}{
+		{"Word95.doc", 0, map[string]uint32{"RED": 0xff0000, "BLUE BOLD": 0x0000ff, "text in it.": 0}},
+		{"SampleDoc.doc", 1, map[string]uint32{"It’s also in blue": 0x548dd4}},
+	}
+	for _, test := range tests {
+		t.Run(test.file, func(t *testing.T) {
+			ctx := t.Context()
+			source, err := os.ReadFile("testdata/legacy/" + test.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			converter := NewOfficeConverter(goregular.TTF, "")
+			if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, "doc", test.file); err != nil {
+				t.Fatal(err)
+			}
+			document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer document.Close()
+			page, err := document.Page(test.page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := page.DisplayList(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make(map[string]uint32)
+			for _, item := range list.Items {
+				run, ok := item.(*displaylist.TextRun)
+				if !ok {
+					continue
+				}
+				var text strings.Builder
+				for _, glyph := range run.Glyphs {
+					text.WriteString(glyph.Text)
+				}
+				rgb := run.Fill.RGBA
+				got[strings.TrimSpace(text.String())] = uint32(math.Round(255*rgb[0]))<<16 |
+					uint32(math.Round(255*rgb[1]))<<8 | uint32(math.Round(255*rgb[2]))
+			}
+			for label, want := range test.want {
+				if color, found := got[label]; !found || color != want {
+					t.Errorf("%q PDF color = #%06x (found %t), want #%06x", label, color, found, want)
+				}
+			}
+		})
+	}
+}
 
 func TestWordMixedSizesWrapUsingSharedBaseline(t *testing.T) {
 	ctx := t.Context()

@@ -130,13 +130,13 @@ func applyFlatWordCharacter(data []byte, word1 bool, base wordCharacterPropertie
 }
 
 func (d *document) characterFace(ch wordCharacterProperties) FontFace {
-	if d.flatWordUsesCondensedSans(ch.font) {
+	if d.earlyWordUsesCondensedSans(ch.font) {
 		return [...]FontFace{HerosCondensed, HerosCondensedBold, HerosCondensedItalic, HerosCondensedBoldItalic}[ch.emphasis&3]
 	}
-	if d.flatWordUsesSerif(ch.font) {
+	if d.earlyWordUsesSerif(ch.font) {
 		return [...]FontFace{LiberationSerif, LiberationSerifBold, LiberationSerifItalic, LiberationSerifBoldItalic}[ch.emphasis&3]
 	}
-	if d.flatWordUsesSans(ch.font) {
+	if d.earlyWordUsesSans(ch.font) {
 		return [...]FontFace{LiberationSans, LiberationSansBold, LiberationSansItalic, LiberationSansBoldItalic}[ch.emphasis&3]
 	}
 	switch ch.emphasis {
@@ -151,8 +151,8 @@ func (d *document) characterFace(ch wordCharacterProperties) FontFace {
 	}
 }
 
-func (d *document) flatWordUsesCondensedSans(font uint16) bool {
-	if d.flatParagraphStyles == nil {
+func (d *document) earlyWordUsesCondensedSans(font uint16) bool {
+	if d.flatParagraphStyles == nil && !d.word6 {
 		return false
 	}
 	switch d.fontName(font) {
@@ -163,8 +163,8 @@ func (d *document) flatWordUsesCondensedSans(font uint16) bool {
 	}
 }
 
-func (d *document) flatWordUsesSans(font uint16) bool {
-	if d.flatParagraphStyles == nil {
+func (d *document) earlyWordUsesSans(font uint16) bool {
+	if d.flatParagraphStyles == nil && !d.word6 {
 		return false
 	}
 	switch d.fontName(font) {
@@ -175,16 +175,16 @@ func (d *document) flatWordUsesSans(font uint16) bool {
 	}
 }
 
-func (d *document) flatWordUsesSerif(font uint16) bool {
-	if d.flatParagraphStyles == nil {
+func (d *document) earlyWordUsesSerif(font uint16) bool {
+	if d.flatParagraphStyles == nil && !d.word6 {
 		return false
 	}
 	switch d.fontName(font) {
-	case "times new roman", "times", "tms rmn", "liberation serif":
+	case "times new roman", "times", "tms rmn", "liberation serif", "nimbus roman no9 l":
 		return true
 	case "":
 		// Use a Roman face when a flat DOC has no font names.
-		return len(d.fontNames) == 0
+		return d.flatParagraphStyles != nil && len(d.fontNames) == 0
 	default:
 		return false
 	}

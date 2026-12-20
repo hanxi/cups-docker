@@ -110,6 +110,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 DOCX 的西文粗体和斜体使用 Go 后端与 WASM 共用的 DejaVu Sans 字体。粗体使用单份 PDF 文字，表格和页眉里的粗体正文仍可搜索。中文和符号继续使用对应的回退字体。
 
+Word 6/95 的二进制 DOC 使用保存的字号、粗体、斜体和调色板文字颜色，Times New Roman 使用 Liberation Serif。较新的二进制 DOC 也保留保存的 24 位文字颜色。已确认 `Word95.doc` 中的红字、蓝色粗体及其后的黑字均可搜索，`Word6_sections2.doc` 的首页标题使用保存的 14 磅粗体，文档保持两页。[MS-DOC 字符属性](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/7022285b-9621-42e9-ad4d-4e02c115ef18)
+
 XLSX 打印沿用工作表保存的默认行高、单独指定的行高和普通单元格字号。图表、形状和图片的行内偏移也按同一份行高计算。未保存独立行高的行可以随换行文本增高。 自动确定打印区域时，末列的非换行文本可以延伸到同页的空白区域。显式打印范围仍按指定列裁切。已确认 `SampleSS.xls` 的 B2 完整显示「2nd row 2nd column」。
 
 PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保持矢量，系列名称和分类标签仍可搜索。图表没有保存所需的数据点时会报告转换错误。

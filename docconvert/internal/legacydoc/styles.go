@@ -1,6 +1,9 @@
 package legacydoc
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"image/color"
+)
 
 // LineSpacing is the Word LSPD setting, in twips or units of 1/240 of the font size.
 type LineSpacing struct {
@@ -80,6 +83,7 @@ type wordStyle struct {
 	kind       uint16
 	size       uint16 // half-points
 	font       uint16 // One-based ASCII font index.
+	foreground color.NRGBA
 	spacing    paragraphSpacing
 	pagination paragraphPagination
 	tabs       []TabStop
@@ -148,6 +152,7 @@ func wordStyles(table []byte) []wordStyle {
 		chpx, _ := wordStyleUPX(entry, upx)
 		character := scanWordCharacterProperties(chpx, nil, wordCharacterProperties{})
 		styles[i].size, styles[i].font = character.size, character.font
+		styles[i].foreground = character.foreground
 	}
 	result := make([]wordStyle, count)
 	for i := range styles {
@@ -171,8 +176,8 @@ func wordStyles(table []byte) []wordStyle {
 			if result[i].font == 0 {
 				result[i].font = style.font
 			}
-			if result[i].size != 0 && result[i].font != 0 && style.kind == wordCharacterStyle {
-				break
+			if result[i].foreground.A == 0 {
+				result[i].foreground = style.foreground
 			}
 			parent = int(style.parent)
 		}

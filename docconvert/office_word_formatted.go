@@ -34,6 +34,7 @@ func (l *layout) prepareWordRuns(block legacydoc.Block, size float64, replace fu
 			run.Size = size
 		}
 		body.ignoreLineHeight = run.IgnoreLineHeight
+		body.foreground = run.Foreground
 		if err := l.appendWordParagraphText(&body, text, run.Size, run.Face, block.DefaultTab > 0); err != nil {
 			return wordRunText{}, err
 		}
@@ -60,6 +61,7 @@ func (l *layout) appendWordParagraphText(body *wordRunBuilder, text string, size
 }
 
 func (l *layout) positionWordParagraph(text wordRunText, block legacydoc.Block) (wordRunText, error) {
+	text.defaultBlack = true
 	if block.DefaultTab > 0 {
 		tabs, err := l.measureWordTabs(text, block.Tabs, block.DefaultTab)
 		if err != nil {

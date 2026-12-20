@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/color"
 	"path"
 	"slices"
 	"strings"
@@ -61,6 +62,7 @@ type FontSizeRun struct {
 	End              int
 	Size             float64
 	Face             FontFace
+	Foreground       color.NRGBA // Unset uses the default text color.
 	IgnoreLineHeight bool
 }
 
@@ -186,14 +188,14 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		if font == 0 {
 			font = d.defaultFont
 		}
-		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font, emphasis: props.emphasis})
+		return d.characterRunAt(i, wordCharacterProperties{size: props.fontSize, font: font, emphasis: props.emphasis, foreground: props.foreground})
 	}
-	appendRun := func(content string, size float64, face FontFace, ignoreLineHeight bool) {
+	appendRun := func(content string, size float64, face FontFace, foreground color.NRGBA, ignoreLineHeight bool) {
 		text.WriteString(content)
-		if n := len(sizes); n != 0 && sizes[n-1].Size == size && sizes[n-1].Face == face && sizes[n-1].IgnoreLineHeight == ignoreLineHeight {
+		if n := len(sizes); n != 0 && sizes[n-1].Size == size && sizes[n-1].Face == face && sizes[n-1].Foreground == foreground && sizes[n-1].IgnoreLineHeight == ignoreLineHeight {
 			sizes[n-1].End = text.Len()
 		} else {
-			sizes = append(sizes, FontSizeRun{End: text.Len(), Size: size, Face: face, IgnoreLineHeight: ignoreLineHeight})
+			sizes = append(sizes, FontSizeRun{End: text.Len(), Size: size, Face: face, Foreground: foreground, IgnoreLineHeight: ignoreLineHeight})
 		}
 	}
 	putText := func(i int, content string) {
@@ -208,7 +210,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 				singleLineScale = -1
 			}
 		}
-		appendRun(content, float64(character.size)/2, face, false)
+		appendRun(content, float64(character.size)/2, face, character.foreground, false)
 	}
 	takeText := func(block Block) Block {
 		block.Text = text.String()
@@ -244,7 +246,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			if !sizes[0].IgnoreLineHeight {
 				block.FontSize = sizes[0].Size
 			}
-			if sizes[0].Face != DefaultFont || sizes[0].IgnoreLineHeight ||
+			if sizes[0].Face != DefaultFont || sizes[0].Foreground.A != 0 || sizes[0].IgnoreLineHeight ||
 				block.LeftIndent != 0 || block.FirstIndent != 0 || block.RightIndent != 0 {
 				block.FontSizes = sizes
 				sizes = nil
@@ -382,7 +384,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 							if size == 0 {
 								size = float64(chp.size) / 2
 							}
-							appendRun(string(symbol), size, DefaultFont, ignoreHeight)
+							appendRun(string(symbol), size, DefaultFont, chp.foreground, ignoreHeight)
 						}
 					}
 				}

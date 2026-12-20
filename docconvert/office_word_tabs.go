@@ -84,7 +84,7 @@ func (l *layout) measureWordTabbedRunLine(text wordRunText, span officeLine) (wo
 	text.tabs = nil
 	defaultSize := text.size
 	text.size = 0
-	result := wordRunLine{rightIndent: text.rightIndent}
+	result := wordRunLine{rightIndent: text.rightIndent, defaultBlack: text.defaultBlack}
 	result.indent(text.paragraphIndent(span.start))
 	text.leftIndent, text.firstIndent, text.rightIndent = 0, 0, 0
 	for start := span.start; start < span.end; {

@@ -28,6 +28,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"image/color"
 	"slices"
 	"sort"
 	"unicode/utf16"
@@ -88,7 +89,9 @@ const (
 	fib6FtnText     = 0x70
 	fib6PlcfSed     = 0x88
 	fib6PlcfHdd     = 0xB0
+	fib6PlcfBteChpx = 0xB8
 	fib6PlcfBtePapx = 0xC0
+	fib6Fonts       = 0xD0
 	fib6Dop         = 0x150
 	fib6Clx         = 0x160
 	fib6MinLength   = 0x168
@@ -397,6 +400,15 @@ func (d *document) parseWord6(flags uint16) error {
 		}
 		return slice(s, int(binary.LittleEndian.Uint32(s[field:])), size, name)
 	}
+	if d.bteChpx, err = readTable(fib6PlcfBteChpx, "Word 6 PlcfBteChpx"); err != nil {
+		return err
+	}
+	if fonts, err := readTable(fib6Fonts, "Word 6 SttbFfn"); err == nil {
+		d.fontNames = d.word6FontNames(fonts)
+		if len(d.fontNames) != 0 {
+			d.defaultFont = 1
+		}
+	}
 	plc, err := readTable(fib6PlcfSed, "Word 6 PlcfSed")
 	if err != nil {
 		return err
@@ -610,6 +622,7 @@ type paraProps struct {
 	fontSize                  uint16 // half-points
 	font                      uint16 // One-based ASCII font index.
 	emphasis                  byte
+	foreground                color.NRGBA
 }
 
 // paraPropsAt returns the properties of the paragraph containing index i.
@@ -646,6 +659,7 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 		props.tabs = d.styles[style].tabs
 		props.fontSize = d.styles[style].size
 		props.font = d.styles[style].font
+		props.foreground = d.styles[style].foreground
 	}
 	props.tabs = applyTabChanges(props.tabs, props.tabChanges)
 	return props, nil

@@ -2,6 +2,7 @@ package docconvert
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
@@ -92,6 +93,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 			end, points := stop, size
 			face := legacydoc.DefaultFont
 			decorated.ignoreLineHeight = false
+			decorated.foreground = color.NRGBA{}
 			if len(block.FontSizes) != 0 {
 				if run >= len(block.FontSizes) || block.FontSizes[run].End <= at {
 					return ErrInvalidOfficeDocument
@@ -100,6 +102,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 				end = min(end, style.End)
 				face = style.Face
 				decorated.ignoreLineHeight = style.IgnoreLineHeight
+				decorated.foreground = style.Foreground
 				if style.Size != 0 {
 					points = style.Size
 				}
@@ -135,6 +138,7 @@ func (n *wordNoteLayout) referenceText(block legacydoc.Block, size float64) (wor
 			return wordRunText{}, nil, fmt.Errorf("%w: invalid Word note marker", legacydoc.ErrUnsupportedLayout)
 		}
 		decorated.ignoreLineHeight = false
+		decorated.foreground = color.NRGBA{}
 		if err := decorated.append(marker, 8, 2.5, legacydoc.DefaultFont); err != nil {
 			return wordRunText{}, nil, err
 		}

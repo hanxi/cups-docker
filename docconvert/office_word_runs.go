@@ -15,6 +15,7 @@ type wordRunText struct {
 	atoms                                map[int]int // indivisible note markers, indexed by start offset
 	tabs                                 *wordStoryTabs
 	leftIndent, firstIndent, rightIndent float64
+	defaultBlack                         bool
 }
 
 type wordTextRun struct {
@@ -113,17 +114,18 @@ type wordRunFragment struct {
 }
 
 type wordRunLine struct {
-	fragments   []wordRunFragment
-	width       float64
-	size        float64
-	rightIndent float64
+	fragments    []wordRunFragment
+	width        float64
+	size         float64
+	rightIndent  float64
+	defaultBlack bool
 }
 
 func (l *layout) measureWordRunLine(text wordRunText, span officeLine) (wordRunLine, error) {
 	if text.tabs != nil {
 		return l.measureWordTabbedRunLine(text, span)
 	}
-	line := wordRunLine{rightIndent: text.rightIndent}
+	line := wordRunLine{rightIndent: text.rightIndent, defaultBlack: text.defaultBlack}
 	line.indent(text.paragraphIndent(span.start))
 	for start, index := span.start, text.runAt(span.start); start < span.end; index++ {
 		run := text.runs[index]
@@ -190,6 +192,9 @@ func (l *layout) wordRunLinesWithFirstWidth(text wordRunText, width, firstWidth 
 // Draw all sizes on one baseline. Uniform lines keep the ordinary Word
 // text placement, including inside mixed-size paragraphs.
 func (l *layout) drawWordRunLine(line wordRunLine, x, y, width, height float64, align string) error {
+	if line.defaultBlack {
+		defer l.pdf.SetTextColor(0, 0, 0)
+	}
 	width -= line.rightIndent
 	switch align {
 	case "center":
@@ -207,6 +212,8 @@ func (l *layout) drawWordRunLine(line wordRunLine, x, y, width, height float64, 
 		}
 		if c := fragment.foreground; c.A != 0 {
 			l.pdf.SetTextColor(c.R, c.G, c.B)
+		} else if line.defaultBlack {
+			l.pdf.SetTextColor(0, 0, 0)
 		}
 		if len(line.fragments) == 1 && fragment.rise == 0 && !fragment.underline && !fragment.strike {
 			return l.line(fragment.text, x, y, height)

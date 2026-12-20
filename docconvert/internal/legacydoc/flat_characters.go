@@ -75,6 +75,11 @@ func (d *document) readFlatCharacters(data []byte) error {
 		d.fontNames = append(d.fontNames, string(text))
 		fonts = fonts[n:]
 	}
+	if !d.flatWord1 {
+		// An omitted font property uses Word 2's font code zero, the
+		// first entry in the saved font table.
+		d.defaultFont = 1
+	}
 	return nil
 }
 
@@ -125,6 +130,9 @@ func applyFlatWordCharacter(data []byte, word1 bool, base wordCharacterPropertie
 }
 
 func (d *document) characterFace(ch wordCharacterProperties) FontFace {
+	if d.flatWordUsesCondensedSans(ch.font) {
+		return [...]FontFace{HerosCondensed, HerosCondensedBold, HerosCondensedItalic, HerosCondensedBoldItalic}[ch.emphasis&3]
+	}
 	if d.flatWordUsesSerif(ch.font) {
 		return [...]FontFace{LiberationSerif, LiberationSerifBold, LiberationSerifItalic, LiberationSerifBoldItalic}[ch.emphasis&3]
 	}
@@ -143,12 +151,24 @@ func (d *document) characterFace(ch wordCharacterProperties) FontFace {
 	}
 }
 
+func (d *document) flatWordUsesCondensedSans(font uint16) bool {
+	if d.flatParagraphStyles == nil {
+		return false
+	}
+	switch d.fontName(font) {
+	case "helvetica-narrow", "helvetica-narro":
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *document) flatWordUsesSans(font uint16) bool {
 	if d.flatParagraphStyles == nil {
 		return false
 	}
 	switch d.fontName(font) {
-	case "arial", "arial mt", "helv", "helvetica", "helvetica-narrow", "liberation sans":
+	case "arial", "arial mt", "helv", "helvetica", "liberation sans":
 		return true
 	default:
 		return false

@@ -155,6 +155,15 @@ func (l *layout) renderLegacyWord(sections []legacydoc.Section, totalPages int) 
 				}
 			}
 			gap := wordSpaceBefore(section.Blocks, blockIndex)
+			if blockIndex+1 < len(section.Blocks) && section.Blocks[blockIndex+1].PageBreakBefore &&
+				l.y > l.top && l.y+gap+lineHeight+l.pageNoteHeight > l.height-l.bottom &&
+				p.Text == "" && !p.PageBreakBefore && !p.ColumnBreak &&
+				p.Image.Empty() && len(p.Cells) == 0 && len(p.Notes) == 0 && len(p.Floating) == 0 &&
+				p.TopRule.Width == 0 && p.BottomRule.Width == 0 {
+				// A trailing spacer has no printable content to carry to a
+				// new page immediately before the next explicit break.
+				continue
+			}
 			if l.y > l.top && len(l.wordPictureBands) == 0 && (p.KeepLines || p.KeepWithNext) {
 				pageHeight := l.height - l.top - l.bottom
 				required, err := l.wordKeepHeight(section.Blocks, blockIndex, l.width-l.left-l.right, pageHeight, true)

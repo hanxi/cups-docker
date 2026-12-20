@@ -22,7 +22,9 @@ func flatWordTable(data []byte, slot int) ([]byte, error) {
 func flatWordSections(data, dop []byte, bodyLength int, word1 bool) ([]sectionRange, error) {
 	le := binary.LittleEndian
 	base := defaultSection()
-	base.StartingNumber = 1
+	if word1 {
+		base.StartingNumber = 1
+	}
 	if word1 && len(dop) != 0 {
 		if len(dop) < 24 {
 			return nil, fmt.Errorf("%w: truncated Word 1 document properties", extraction.ErrMalformedDocument)

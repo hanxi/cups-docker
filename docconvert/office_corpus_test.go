@@ -29,7 +29,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		sheetArtwork bool
 	}{
 		{file: "word2.doc", searchable: "PARTICIPANTS LIST", pages: 4},
-		{file: "newsslid.doc", pages: 18, searchable: "•"},
+		{file: "newsslid.doc", pages: 13, searchable: "•"},
 		{file: "Word6.doc", searchable: "quick brown fox"},
 		{file: "Word95.doc", searchable: "Paragraph 2"},
 		{file: "SampleDoc.doc", searchable: "I am a test document"},

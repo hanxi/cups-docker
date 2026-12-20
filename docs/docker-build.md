@@ -116,12 +116,12 @@ PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保
 
 | 样例 | Go 与 WASM 验证结果 |
 | --- | --- |
-| [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，18 页均可搜索，逐页一致。 |
+| [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，13 页均可搜索，逐页一致。 |
 | [Reviews.xls](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Access/Reviews.xls) | Excel XLS，12 页均可搜索，逐页一致。 |
 | [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，分别输出 16 页和 38 页，逐页一致。 |
 | [ecdl+paris2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt), [unc-+oxford2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt) | 巴黎样例输出 16 页，牛津样例输出 38 页。两份文件均每页可搜索，原生 Go 与 WASM 输出逐页一致。 |
 
-对照 LibreOffice 26.8.3.1，`newsslid.doc` 的页数为 18 对 17，标题字体、页眉和分页仍有差异。全文字符计数中，参考 PDF 额外出现的 57 个间隔点对应 Go PDF 的 57 个 Unicode 项目符号。`reviews.xls` 的 Normal 样式使用旧版 MS Sans Serif，转换器使用 DejaVu Sans 的数字宽度计算默认列宽。两端与参考均输出 12 页，横向分为前八列和后两列，字体和文字裁切仍有差异。两份 Mac PPT 的页数分别同为 16 和 38，文字顺序和页面渲染仍有差异。
+`newsslid.doc` 在 Go 中输出 13 页，与文件保存的分页缓存及逐页标题一致。Helvetica Narrow 用 TeX Gyre Heros Condensed 替代，标题保留在一行，页眉和页脚按文件设置从 0 重新编号，标题页隐藏页码。LibreOffice 26.8.3.1 输出 17 页，副标题换行和页脚表现仍有差异。全文字符计数中，参考 PDF 额外出现的 57 个间隔点对应 Go PDF 的 57 个 Unicode 项目符号。`reviews.xls` 的 Normal 样式使用旧版 MS Sans Serif，转换器使用 DejaVu Sans 的数字宽度计算默认列宽。两端与参考均输出 12 页，横向分为前八列和后两列，字体和文字裁切仍有差异。两份 Mac PPT 的页数分别同为 16 和 38，文字顺序和页面渲染仍有差异。
 
 Macintosh PP40 使用大端区域目录和 MacRoman 文字。转换保留幻灯片顺序、页面尺寸、文字位置及解析到的配色、基本矢量形状和 QuickDraw 图片。牛津样例第 12、13 页的正文只有图片，现已输出，并且第 2 页的母版页脚、自动日期和页码均可搜索。PowerPoint 3/4 使用保存的端点、配色和笔宽绘制实线、支持的点划线、复合线及三角箭头。牛津样例第 26 至 29 页恢复了 59 条矢量线，包括第 27 页的点线和第 28 页的单端箭头。母版段落样式继承、组级效果、图案描边和部分 QuickDraw 操作仍需支持。
 

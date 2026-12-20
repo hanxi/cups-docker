@@ -186,7 +186,7 @@ func TestFlatWord2ReadsHeaderAndFooterAfterFootnotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sections[0].StartingNumber != 1 || !sections[0].RestartNumber {
+	if sections[0].StartingNumber != 0 || !sections[0].RestartNumber {
 		t.Fatalf("unexpected page restart: %+v", sections[0])
 	}
 	h, f := sections[0].Furniture[OddHeader], sections[0].Furniture[OddFooter]
@@ -310,6 +310,12 @@ func TestFlatWord2CorpusRetainsStyleSizesAndUncachedSymbolFields(t *testing.T) {
 	blocks := sections[0].Blocks
 	if blocks[0].FontSize != 48 || blocks[1].FontSize != 24 || blocks[3].FontSize != 36 {
 		t.Fatalf("unexpected title sizes: %v, %v, %v", blocks[0].FontSize, blocks[1].FontSize, blocks[3].FontSize)
+	}
+	if len(blocks[0].FontSizes) != 1 || blocks[0].FontSizes[0].Face != HerosCondensedBold {
+		t.Fatalf("Helvetica Narrow title lost its condensed face: %+v", blocks[0].FontSizes)
+	}
+	if !sections[0].RestartNumber || sections[0].StartingNumber != 0 {
+		t.Fatalf("unexpected saved numbering: restart=%t start=%d", sections[0].RestartNumber, sections[0].StartingNumber)
 	}
 	bullet := blocks[5]
 	if bullet.Text != "•\tWhat is USENET NEWS" || len(bullet.FontSizes) != 2 ||

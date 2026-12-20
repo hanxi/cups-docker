@@ -220,30 +220,18 @@ func (l *layout) officeGlyphFallback(r rune) (legacydoc.FontFace, bool) {
 	if fallback, ok := l.glyphFallbacks[r]; ok {
 		return fallback.font, fallback.supported
 	}
-	previousFamily, previousSize := l.fontFamily, l.fontSize
-	if previousFamily == "" {
-		if err := l.setFont(max(1, previousSize)); err != nil {
-			return legacydoc.DefaultFont, false
-		}
-		previousFamily, previousSize = l.fontFamily, l.fontSize
+	if l.glyphFallbacks == nil {
+		l.glyphFallbacks = make(map[rune]cachedGlyphFallback)
 	}
-	for _, face := range []legacydoc.FontFace{legacydoc.DejaVuSans, legacydoc.NotoSansGothic} {
-		if err := l.setWordFont(face, max(1, previousSize)); err != nil {
+	for _, face := range []legacydoc.FontFace{legacydoc.DejaVuSans, legacydoc.NotoSansGothic, legacydoc.CJKFallback} {
+		font, err := l.officeFontMetrics(face)
+		if err != nil {
 			continue
 		}
-		ok, _ := l.pdf.IsCurrFontContainGlyph(r)
-		if ok {
-			_ = l.setTextFont(previousFamily, previousSize)
-			if l.glyphFallbacks == nil {
-				l.glyphFallbacks = make(map[rune]cachedGlyphFallback)
-			}
+		if glyph, err := font.GlyphIndex(nil, r); err == nil && glyph != 0 {
 			l.glyphFallbacks[r] = cachedGlyphFallback{font: face, supported: true}
 			return face, true
 		}
-	}
-	_ = l.setTextFont(previousFamily, previousSize)
-	if l.glyphFallbacks == nil {
-		l.glyphFallbacks = make(map[rune]cachedGlyphFallback)
 	}
 	l.glyphFallbacks[r] = cachedGlyphFallback{}
 	return legacydoc.DefaultFont, false

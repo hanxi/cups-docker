@@ -59,6 +59,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "WithMaster.ppt", pages: 2, minTextChars: 1},
 		{file: "backgrounds.ppt", pages: 4},
 		{file: "table_test.ppt", pages: 1},
+		{file: "bug55902-mixedFontChineseCharacters.ppt", pages: 1, searchable: "𠮟"},
 		{file: "SampleDoc.docx", searchable: "I am a test document", pages: 2},
 		{file: "SimpleHeadThreeColFoot.docx", searchable: "FooterMiddle", pages: 2},
 		{file: "TestTableCellAlign.docx", searchable: "Top Center Bottom", pages: 1},

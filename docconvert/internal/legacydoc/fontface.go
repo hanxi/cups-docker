@@ -18,4 +18,5 @@ const (
 	HerosCondensedBold
 	HerosCondensedItalic
 	HerosCondensedBoldItalic
+	CJKFallback
 )

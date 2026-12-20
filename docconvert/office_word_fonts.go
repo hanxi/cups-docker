@@ -1,7 +1,10 @@
 package docconvert
 
 import (
+	"bytes"
+	"compress/gzip"
 	_ "embed"
+	"io"
 	"strings"
 	"sync"
 	"unicode"
@@ -46,6 +49,12 @@ var herosCondensedItalic []byte
 //go:embed assets/HerosCondensed-BoldItalic.ttf
 var herosCondensedBoldItalic []byte
 
+// Regular glyph subset from Noto Sans CJK JP 2.004 at
+// 165c01b46ea533872e002e0785ff17e44f6d97d8, excluding Noto Sans SC's cmap.
+//
+//go:embed assets/CUPSWebCJKFallback-Regular.ttf.gz
+var cjkFallbackGzip []byte
+
 type officeFont struct {
 	name    string
 	load    func() (*gopdf.FontContainer, error)
@@ -67,19 +76,43 @@ var officeFonts = map[legacydoc.FontFace]officeFont{
 	legacydoc.HerosCondensedBold:       newOfficeFont("HerosTTCondensed-Bold", herosCondensedBold),
 	legacydoc.HerosCondensedItalic:     newOfficeFont("HerosTTCondensed-Italic", herosCondensedItalic),
 	legacydoc.HerosCondensedBoldItalic: newOfficeFont("HerosTTCondensed-BoldItalic", herosCondensedBoldItalic),
+	legacydoc.CJKFallback:              newOfficeFontLoader("CUPSWebCJKFallback-Regular", loadCJKFallback),
 }
 
 func newOfficeFont(name string, data []byte) officeFont {
+	return newOfficeFontLoader(name, func() ([]byte, error) { return data, nil })
+}
+
+var loadCJKFallback = sync.OnceValues(func() ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(cjkFallbackGzip))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+})
+
+func newOfficeFontLoader(name string, data func() ([]byte, error)) officeFont {
 	return officeFont{
 		name: name,
 		load: sync.OnceValues(func() (*gopdf.FontContainer, error) {
+			raw, err := data()
+			if err != nil {
+				return nil, err
+			}
 			font := new(gopdf.FontContainer)
-			if err := font.AddTTFFontData(name, data); err != nil {
+			if err := font.AddTTFFontData(name, raw); err != nil {
 				return nil, err
 			}
 			return font, nil
 		}),
-		metrics: sync.OnceValues(func() (*sfnt.Font, error) { return sfnt.Parse(data) }),
+		metrics: sync.OnceValues(func() (*sfnt.Font, error) {
+			raw, err := data()
+			if err != nil {
+				return nil, err
+			}
+			return sfnt.Parse(raw)
+		}),
 	}
 }
 

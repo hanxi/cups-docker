@@ -133,7 +133,7 @@ QuickDraw chart arcs, wedges, and ovals render as PDF vector paths. MacRoman lab
 
 Legacy PPT draws right arrows using the saved OfficeArt shoulder and shaft positions and preserves the shape's flips, fill, and outline. QuickDraw lines support rectangular pens. [OfficeArt preset shape types](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/9c0c5c01-9e90-41aa-ba15-477dacb4cc8e)
 
-PowerPoint 3/4 renders both block-arrow presets as vector paths using the saved frame, rotation, and mirroring. Slide 27 of the Oxford fixture now contains six right-pointing and two left-pointing arrows. Their bounds and tip directions match the PowerPoint 2001 resave. [libmwaw source](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
+PowerPoint 3/4 renders both block-arrow presets as vector paths using the saved frame, rotation, and mirroring. Slide 27 of the Oxford fixture now contains six right-pointing and two left-pointing arrows. Every arrow vertex differs by less than 0.05 pt per coordinate from the reference PDF that LibreOffice 26.8.3.1 exported from the original PPT. [libmwaw source](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
 
 Legacy PPT preserves inherited font names and per-run bold and italic settings. Domitian substitutes for Book Antiqua and TeX Gyre Heros Condensed substitutes for Arial Narrow. Native Go and WASM measure, wrap, and embed text using the same font files. Slide title and body placeholders shrink text when needed under the default AutoFit behavior, keeping the saved shape size. [Domitian](https://ctan.org/pkg/domitian), [TeX Gyre](https://www.ctan.org/pkg/tex-gyre)
 

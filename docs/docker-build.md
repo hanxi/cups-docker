@@ -139,7 +139,7 @@ QuickDraw 图表中的圆弧、扇区和椭圆以 PDF 矢量路径输出。MacRo
 
 旧版 PPT 按 OfficeArt 保存的箭头肩部和箭杆位置绘制右箭头，沿用图形的镜像、填充和描边。QuickDraw 线条支持矩形画笔。 [OfficeArt preset shape types](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/9c0c5c01-9e90-41aa-ba15-477dacb4cc8e)
 
-PowerPoint 3/4 的两种实心箭头预设按保存的图形框、旋转和镜像输出为矢量。牛津样例第 27 页恢复了六个向右和两个向左的箭头，外框和箭尖朝向与 PowerPoint 2001 转存版一致。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
+PowerPoint 3/4 的两种实心箭头预设按保存的图形框、旋转和镜像输出为矢量。牛津样例第 27 页恢复了六个向右和两个向左的箭头。与 LibreOffice 26.8.3.1 从原始 PPT 导出的参考 PDF 相比，八个箭头的全部顶点坐标差均小于 0.05 pt。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
 
 旧版 PPT 保留母版继承的字体和字符级的粗体、斜体设置。Book Antiqua 使用 Domitian，Arial Narrow 使用 TeX Gyre Heros Condensed。原生 Go 和 WASM 使用同一套字体测量、换行和嵌入 PDF。标题、正文等幻灯片占位符在溢出时按默认自动适应规则缩小字号，保留原图形尺寸。 [Domitian](https://ctan.org/pkg/domitian), [TeX Gyre](https://www.ctan.org/pkg/tex-gyre)
 

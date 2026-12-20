@@ -90,6 +90,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 镜像、可执行文件和飞牛 FPK 的发布工作流在构建前运行 `make test-docconvert-parity`，使用实际前端 worker 逐页比对仓库中的 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD 样例。新增样例覆盖 Word 页眉页脚和表格、Excel 图表页和工作表内嵌图片及基本矢量形状、PowerPoint 图表及主题表格，以及 OFD 多文档和渐变。原版打印版式仍通过参考 PDF 单独核对。[样例来源和许可](../docconvert/testdata/office/SOURCES.md)
 
+新增的 13 份 Apache POI 旧版 Office 样例覆盖 Word 分节、合并表格、脚注和浮动图片，Excel 多图表、散点图和数组公式，以及 PowerPoint 母版、背景和表格。11 份纳入发布前 Go/WASM 回归，其中 10 份也与隔离运行的 LibreOffice 26.8.3.1 参考 PDF 做了对照，9 份页数相同。散点图样例在 Go 和 WASM 均输出 2 页，参考为 3 页。另两份样例保存在 `docconvert/testdata/legacy/review/`，可复现 Word 2.0 样式表解析失败和 PPT 缺字警告。[样例来源与复测命令](../docconvert/testdata/legacy/SOURCES.md)
+
 DOCX 的西文粗体和斜体使用 Go 后端与 WASM 共用的 DejaVu Sans 字体。粗体使用单份 PDF 文字，表格和页眉里的粗体正文仍可搜索。中文和符号继续使用对应的回退字体。
 
 PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保持矢量，系列名称和分类标签仍可搜索。图表没有保存所需的数据点时会报告转换错误。

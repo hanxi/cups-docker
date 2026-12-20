@@ -87,6 +87,8 @@ self.onmessage = async ({ data }) => {
         : self.cupsWebPreparePDF(input, data.mode)
     } else if (data.task === 'scalePDF') {
       result = self.cupsWebScalePDF(input, data.percent)
+    } else if (data.task === 'text') {
+      result = self.cupsWebConvertText(input, await loadOfficeFont(), data.width, data.height)
     } else if (data.task === 'renderPDF') {
       result = self.cupsWebRenderPDFPage(input, data.page)
     } else {

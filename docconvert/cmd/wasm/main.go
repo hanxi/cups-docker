@@ -19,9 +19,30 @@ func main() {
 	js.Global().Set("cupsWebDOCXStyleFonts", js.FuncOf(docxStyleFonts))
 	js.Global().Set("cupsWebPreparePDF", js.FuncOf(preparePDF))
 	js.Global().Set("cupsWebScalePDF", js.FuncOf(scalePDF))
+	js.Global().Set("cupsWebConvertText", js.FuncOf(convertText))
 	js.Global().Set("cupsWebComposeDocuments", js.FuncOf(composeDocuments))
 	js.Global().Set("cupsWebRenderPDFPage", js.FuncOf(renderPDFPage))
 	select {}
+}
+
+func convertText(_ js.Value, args []js.Value) any {
+	if len(args) != 4 || !isByteArray(args[0]) || !isByteArray(args[1]) ||
+		args[2].Type() != js.TypeNumber || args[3].Type() != js.TypeNumber {
+		return map[string]any{"error": "expected text bytes, font and page dimensions"}
+	}
+	size, fontSize := args[0].Get("byteLength").Int(), args[1].Get("byteLength").Int()
+	w, h := args[2].Float(), args[3].Float()
+	if size > 64<<20 || fontSize < 1 || fontSize > 24<<20 || !(w > 0 && w <= 2500 && h > 0 && h <= 2500) {
+		return map[string]any{"error": "text, font or paper exceeds browser conversion limits"}
+	}
+	source, font := make([]byte, size), make([]byte, fontSize)
+	js.CopyBytesToGo(source, args[0])
+	js.CopyBytesToGo(font, args[1])
+	var output bytes.Buffer
+	if err := docconvert.ConvertTextPDF(context.Background(), bytes.NewReader(source), &output, font, w, h); err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return documentResult(output.Bytes(), 0)
 }
 
 func docxStyleFonts(_ js.Value, _ []js.Value) any {

@@ -258,6 +258,81 @@ test('print settings are remembered after printing and restored per printer (iss
   }
 })
 
+test('text preview and printing share a PDF in Web and Lite', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'text-print-view-test' }).content
+  for (const scenario of ['lite-preview', 'lite-direct', 'lite-quick-text', 'lite-failure', 'web-preview', 'web-declined', 'web-confirmed', 'web-batch']) {
+    const lite = scenario.startsWith('lite')
+    const failed = ['lite-failure', 'web-declined', 'web-confirmed'].includes(scenario)
+    const original = new File(['中文 test'], 'sample.txt', { type: 'text/plain' })
+    const prepared = new Blob(['%PDF searchable text'], { type: 'application/pdf' })
+    const requests = []
+    const confirmations = []
+    let attempts = 0
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: key => key === 'print_mode' && scenario === 'lite-quick-text' ? 'text' : null,
+      writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController,
+      appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
+      useToast: () => ({ add: () => {} }),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      __CUPS_WEB_LITE__: lite,
+      browserOfficeFormat: () => '',
+      paperDimensions: () => ({ width: 210, height: 297 }),
+      convertTextLocally: async (file, width, height, signal) => {
+        attempts++
+        assert.equal(await file.text(), await original.text())
+        assert.deepEqual([width, height, signal.aborted], [297, 210, false])
+        if (failed) throw new Error('browser text conversion failed')
+        return prepared
+      },
+      window: { confirm: message => { confirmations.push(message); return scenario === 'web-confirmed' } },
+      apiFetch: async (url, options) => {
+        requests.push({ url, options })
+        return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
+      }
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printer.value = 'ipp://localhost:631/printers/test'
+      state.orientation.value = 'landscape'
+      if (scenario === 'web-batch') {
+        state.batchFiles.value = [original]
+      } else if (scenario === 'lite-quick-text') {
+        assert.equal(state.printMode.value, 'text')
+        state.quickText.value = await original.text()
+        await state.convertQuickText()
+        assert.equal(state.pdfBlob.value, prepared)
+      } else {
+        state.processFile(original)
+      }
+      if (scenario.endsWith('-preview')) {
+        await state.convertToPdf()
+        assert.equal(state.pdfBlob.value, prepared)
+      }
+      await state.uploadAndPrint()
+      assert.equal(attempts, 1, scenario)
+      assert.equal(confirmations.length, failed && !lite ? 1 : 0, scenario)
+      const conversions = requests.filter(({ url }) => url === '/api/convert')
+      assert.equal(conversions.length, scenario === 'web-confirmed' ? 1 : 0, scenario)
+      if (conversions.length) assert.equal(await conversions[0].options.body.get('file').text(), await original.text())
+      const prints = requests.filter(({ url }) => url === '/api/print')
+      assert.equal(prints.length, !failed || scenario === 'web-confirmed' ? 1 : 0, scenario)
+      if (prints.length) {
+        const file = prints[0].options.body.get('file')
+        assert.equal(file.type, 'application/pdf')
+        assert.equal(await file.text(), await prepared.text())
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
 test('Office printing uses the prepared PDF and asks before uploading an original', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'legacy-office-print-view-test' }).content

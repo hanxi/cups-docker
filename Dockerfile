@@ -40,7 +40,7 @@ RUN mkdir -p /out \
 FROM frontend-source AS frontend-document-assets
 COPY --from=wasm-builder /out ./public/docconvert/
 COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./public/docconvert/
-COPY docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-DejaVu.txt docconvert/LICENSE-Go-fonts.txt docconvert/LICENSE-Liberation-Go.txt docconvert/LICENSE-Liberation-OFL.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-inquire.txt docconvert/LICENSE-PDF-Workbench docconvert/LICENSE-pptx-ts.txt docconvert/assets/NotoSansGothic-OFL.txt docconvert/assets/Domitian-OFL.txt docconvert/assets/Heros-GFL.txt docconvert/assets/CJKFallback-OFL.txt ./public/docconvert/
+COPY docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-DejaVu.txt docconvert/LICENSE-Go-fonts.txt docconvert/LICENSE-Liberation-Go.txt docconvert/LICENSE-Liberation-OFL.txt docconvert/LICENSE-gofpdf.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-inquire.txt docconvert/LICENSE-PDF-Workbench docconvert/LICENSE-pptx-ts.txt docconvert/assets/NotoSansGothic-OFL.txt docconvert/assets/Domitian-OFL.txt docconvert/assets/Heros-GFL.txt docconvert/assets/CJKFallback-OFL.txt ./public/docconvert/
 
 FROM frontend-document-assets AS frontend-build
 ARG VITE_EXPERIMENTAL_GO_OFFICE=true

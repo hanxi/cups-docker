@@ -25,6 +25,11 @@ export async function scalePDFLocally(file, percent, signal) {
   return new Blob([result.data], { type: 'application/pdf' })
 }
 
+export async function convertTextLocally(file, width, height, signal) {
+  const result = await processDocument(file, { task: 'text', width, height }, signal)
+  return new Blob([result.data], { type: 'application/pdf' })
+}
+
 export async function renderPDFPageLocally(file, page, signal) {
   const result = await processDocument(file, { task: 'renderPDF', page }, signal)
   return { image: new Blob([result.data], { type: 'image/png' }), count: result.pages }

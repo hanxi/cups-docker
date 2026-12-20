@@ -39,7 +39,9 @@ global.postMessage = result => {
 runInThisContext(readFileSync(worker, 'utf8'), { filename: worker })
 const data = readFileSync(input)
 self.onmessage({ data: {
-  task: format === 'ofd' ? 'ofd' : 'office',
+  task: format === 'ofd' ? 'ofd' : format === 'txt' ? 'text' : 'office',
+  width: 210,
+  height: 297,
   format,
   filename: basename(input),
   bytes: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)

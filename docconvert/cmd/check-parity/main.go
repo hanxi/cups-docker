@@ -61,7 +61,7 @@ func check(worker, assets, referenceDir string, paths []string) error {
 func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, assets, referenceDir, path string) error {
 	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
 	switch format {
-	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd":
+	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd", "txt":
 	default:
 		return fmt.Errorf("unsupported input format %q", format)
 	}
@@ -80,9 +80,12 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, worker, a
 	var native bytes.Buffer
 	var warnings []docconvert.OfficeWarning
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	if format == "ofd" {
+	switch format {
+	case "ofd":
 		_, err = docconvert.ConvertOFDWithFallbackFont(ctx, source, info.Size(), &native, font)
-	} else {
+	case "txt":
+		err = docconvert.ConvertTextPDF(ctx, source, &native, font, 210, 297)
+	default:
 		warnings, err = converter.ConvertNamed(ctx, source, info.Size(), &native, format, filepath.Base(path))
 	}
 	cancel()

@@ -18,6 +18,8 @@ Build Web with `make docker-build-web`, then start the split deployment with `do
 
 The Lite executable omits the print-upload conversion paths for Office, OFD, images, and text, along with server-side custom scaling. It accepts browser-prepared PDFs and keeps the check that prevents cropping an already laid-out photo PDF twice.
 
+Web and Web Lite prepare plain-text files and Quick Text Print locally in the browser. Preview and printing use the same searchable PDF. The full edition asks before uploading text after local conversion fails. Server APIs and scheduled jobs use the same Go layout function.
+
 ### Web-Only Image
 
 `make docker-build-web` builds `web-runtime`. BuildKit runs only the stages the selected target needs, so Web skips `cups-builder` and does not run a CUPS service.
@@ -69,7 +71,7 @@ Create a tag with `bump-version.sh`.
 
 PDF repair and scaling preserve vectors and searchable text when possible. If safe repair fails, the full edition asks before uploading the original file. Creating an image-only PDF requires separate confirmation. The separate CUPS image retains Ghostscript for print filters that require it; Web conversion and PDF processing do not invoke Ghostscript.
 
-Run `make docconvert-wasm` to generate browser assets. Before release, compare native Go and WASM output for DOC/DOCX, XLS/XLSX, PPT/PPTX, and OFD samples, including page dimensions, searchable text, and rendered output. Current coverage notes and parity commands follow.
+Run `make docconvert-wasm` to generate browser assets. Before release, compare native Go and WASM output for DOC/DOCX, XLS/XLSX, PPT/PPTX, OFD, and TXT samples, including page dimensions, searchable text, and rendered output. Current coverage notes and parity commands follow.
 
 Use Go 1.26 and Node.js 22 to compare native and WASM output on a local corpus. The command loads the frontend's production worker in Node.js and compares dimensions, searchable text, and 72 DPI rendering for each page. It reports how many pages contain searchable text and lists native conversion warnings. The command reads documents locally. Pass `-reference-dir` to compare pure Go output against PDF files from the previous engine or an approved source. Name each reference by appending `.pdf` to the full input filename, for example `book.xls.pdf`. The report lists page-size, text-order, and 72 DPI rendering differences. It counts missing and extra visible characters across the entire document so repagination does not count as lost text. Use the report to review layout. The command fails when native Go and WASM differ or a reference file is missing or unreadable.
 

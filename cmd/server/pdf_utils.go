@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"image"
 	"image/color"
@@ -339,80 +338,6 @@ func drawPDFImage(pdf *gofpdf.Fpdf, path string, cfg image.Config, x, y, width, 
 
 func convertImageToPDF(inputPath string, orientation string, paperSize string, invert bool, compress bool, options ...imagePDFOptions) (string, func(), error) {
 	return convertImagePathsToPDF([]string{inputPath}, orientation, paperSize, nil, invert, 1, compress, options...)
-}
-
-func convertTextToPDF(inputPath string, orientation string, paperSize string) (string, func(), error) {
-	tmpDir, err := os.MkdirTemp("", "convert-text-")
-	if err != nil {
-		return "", nil, err
-	}
-	cleanup := func() { _ = os.RemoveAll(tmpDir) }
-
-	f, err := os.Open(inputPath)
-	if err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	defer f.Close()
-
-	// 处理方向和纸张大小
-	orientCode := getOrientationCode(orientation)
-	paperName, customSize := paperSizeToGofpdf(paperSize)
-
-	var pdf *gofpdf.Fpdf
-	if paperName != "" {
-		// 使用标准纸张
-		pdf = gofpdf.New(orientCode, "mm", paperName, "")
-	} else {
-		// 使用自定义尺寸
-		pdf = gofpdf.NewCustom(&gofpdf.InitType{
-			UnitStr:        "mm",
-			Size:           customSize,
-			OrientationStr: orientCode,
-		})
-	}
-
-	pdf.SetMargins(pdfPageMarginMM, pdfPageMarginMM, pdfPageMarginMM)
-	pdf.SetAutoPageBreak(false, pdfPageMarginMM)
-	pdf.AddPage()
-	if err := setPdfTextFont(pdf, 10); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-
-	_, pageH := pdf.GetPageSize()
-	lineHeight := (pageH - 2*pdfPageMarginMM) / float64(textLinesPerPage)
-	if lineHeight <= 0 {
-		lineHeight = 4
-	}
-
-	pageW, _ := pdf.GetPageSize()
-	cellW := pageW - 2*pdfPageMarginMM
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	lineIndex := 0
-	for scanner.Scan() {
-		if lineIndex >= textLinesPerPage {
-			pdf.AddPage()
-			lineIndex = 0
-		}
-		y := pdfPageMarginMM + lineHeight*float64(lineIndex)
-		pdf.SetXY(pdfPageMarginMM, y)
-		pdf.CellFormat(cellW, lineHeight, scanner.Text(), "", 0, "LM", false, 0, "")
-		lineIndex++
-	}
-	if err := scanner.Err(); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-
-	outPath := filepath.Join(tmpDir, "text.pdf")
-	if err := pdf.OutputFileAndClose(outPath); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	return outPath, cleanup, nil
 }
 
 // convertImagesMultiToPDF 将多张图片合并为单个 PDF。

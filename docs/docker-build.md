@@ -18,6 +18,8 @@ CUPS 使用 root 访问 USB 打印机及安装驱动。Compose 将 Web 放在独
 
 即时打印的 Office、OFD、图片和文本转换分支以及服务端自定义缩放不会链接到 Lite 可执行文件。Lite 接收浏览器生成的 PDF，并保留成品照片 PDF 的防重复裁切检查。
 
+Web 和 Web Lite 都在浏览器内处理纯文本文件和文字速印。预览与打印共用一份可搜索的 PDF。完整版在本地文本转换失败时会先征求上传许可。API 和定时任务使用同一个 Go 排版函数。
+
 ### 仅 Web 镜像
 
 `make docker-build-web` 构建 `web-runtime`。BuildKit 只构建目标所需的阶段，Web 不依赖 `cups-builder`，因此不会编译或运行 CUPS 服务。
@@ -75,7 +77,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时，完整版征得用户同意后才将原始文件上传服务端。图像版 PDF 必须单独确认。CUPS 独立镜像为部分打印过滤器保留 Ghostscript；Web 转换和 PDF 处理不调用 Ghostscript。
 
-运行 `make docconvert-wasm` 生成浏览器资源。发布前对 DOC/DOCX、XLS/XLSX、PPT/PPTX、OFD 样本验证原生 Go 与 WASM 的页面尺寸、可搜索文字和渲染一致性。当前实现范围和验收工具见下文。
+运行 `make docconvert-wasm` 生成浏览器资源。发布前对 DOC/DOCX、XLS/XLSX、PPT/PPTX、OFD 和 TXT 样本验证原生 Go 与 WASM 的页面尺寸、可搜索文字和渲染一致性。当前实现范围和验收工具见下文。
 
 使用 Go 1.26 和 Node.js 22，可以对本地样本运行原生和 WASM 输出的一致性检查。命令在 Node.js 中加载前端实际使用的 worker，并逐页比较尺寸、可搜索文字和 72 DPI 渲染结果。它会列出带有可搜索文字的页数和原生转换警告。样本在本地读取。可传入 `-reference-dir`，将Go 结果与历史或已验收的 PDF 对照。参考文件名在源文件全名后加 `.pdf`，例如 `book.xls.pdf`。报告逐页列出尺寸、文字顺序和 72 DPI 渲染差异，并统计整份文档缺失和新增的可见字符，避免把重新分页误计为文字丢失。报告用于版式复核。原生 Go 与 WASM 不一致、参考文件缺失或不可读时，命令会失败。
 

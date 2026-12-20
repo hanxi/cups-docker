@@ -136,7 +136,8 @@ const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-select
 
 const liteFileAccept = computed(() => {
   if (!props.webLite) return undefined
-  return props.localLegacyOffice ? '.pdf,.ofd,.docx,.xlsx,.pptx,.doc,.xls,.ppt' : '.pdf,.ofd,.docx,.xlsx,.pptx'
+  const formats = '.pdf,.ofd,.docx,.xlsx,.pptx,.txt,.md,.html,text/*'
+  return props.localLegacyOffice ? formats + ',.doc,.xls,.ppt' : formats
 })
 const supportedFormatsLabel = computed(() => {
   if (!props.webLite) return 'ui.supports_pdf_word_excel_powerpoint_ofd_and_images_multiple_images'

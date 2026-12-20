@@ -416,7 +416,7 @@ import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
 import { isOfficeFile, isOFDFile } from '../utils/file'
-import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, preparePDFLocally, scalePDFLocally } from '../utils/document-worker'
+import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertTextLocally, preparePDFLocally, scalePDFLocally } from '../utils/document-worker'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload'
 import FileUpload from '../components/print/FileUpload.vue'
 import IdCardUpload from '../components/print/IdCardUpload.vue'
@@ -618,14 +618,13 @@ const localOFD = webLite || (typeof __CUPS_GO_OFD__ !== 'undefined' && __CUPS_GO
 const localLegacyOffice = typeof __CUPS_GO_LEGACY_OFFICE__ !== 'undefined' && __CUPS_GO_LEGACY_OFFICE__
 const localModernOffice = webLite || (typeof __CUPS_GO_OFFICE__ !== 'undefined' && __CUPS_GO_OFFICE__)
 const localPDFRepair = webLite || (typeof __CUPS_GO_PDF_REPAIR__ !== 'undefined' && __CUPS_GO_PDF_REPAIR__)
-const savedPrintMode = readPreference('print_mode')
-const printMode = ref(webLite && savedPrintMode === 'text' ? 'standard' : (savedPrintMode || 'standard'))
-const printModeItems = computed(() => ([
+const printMode = ref(readPreference('print_mode') || 'standard')
+const printModeItems = computed(() => [
   { label: t('ui.standard_printing'), value: 'standard', icon: 'i-lucide-file-text' },
   { label: t('ui.quick_text_printing'), value: 'text', icon: 'i-lucide-clipboard-type' },
   { label: t('ui.invoice_printing'), value: 'invoice', icon: 'i-lucide-receipt' },
   { label: t('ui.identity_card_printing'), value: 'id_card', icon: 'i-lucide-id-card' }
-].filter(mode => !webLite || mode.value !== 'text')))
+])
 // 文字速印(issue #70):用户直接粘贴一段文字就能打,省去先建 .txt 再上传的步骤。
 // 内容用 File 包装喂给现有 processFile 流程,后端已支持 fileKindText。
 const quickText = ref('')
@@ -748,14 +747,17 @@ function isSourceDocument(file) {
   return !!file && (isOfficeFile(file) || isOFDFile(file))
 }
 
+function isTextFile(file) {
+  return !!file && (file.type.startsWith('text/') || /\.(txt|md|html)$/i.test(file.name)) &&
+    !isSourceDocument(file)
+}
+
 // 当前是否为图片场景（单图图片或多图合一），决定「黑白反转」是否可用
 const isImageKind = computed(() =>
   isMultiImage.value ||
   (isPhotoFile(selectedFile.value) && !isSourceDocument(selectedFile.value))
 )
-const isTextKind = computed(() => selectedFile.value &&
-  (selectedFile.value.type.startsWith('text/') || /\.(txt|md|html)$/i.test(selectedFile.value.name)) &&
-  !isSourceDocument(selectedFile.value))
+const isTextKind = computed(() => isTextFile(selectedFile.value))
 // 黑白反转仅对图片转 PDF 且黑白模式有效
 const isInvertible = computed(() => isImageKind.value && !isColor.value)
 // 切换到非「图片+黑白」场景时重置反转，避免彩色时残留反色
@@ -778,8 +780,7 @@ function invalidatePhotoPreview() {
 watch([compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
 // Only fill changes the photo layout; the other modes share the existing fit PDF.
 watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, () => printScaling.value === 'fill'], () => {
-  if (printMode.value !== 'standard') return
-  if (isImageKind.value) {
+  if (printMode.value === 'standard' && isImageKind.value) {
     invalidatePhotoPreview()
     return
   }
@@ -826,7 +827,7 @@ function onPrinterSelect(val) {
 const canConvert = computed(() => {
   if (isMultiImage.value) return !converting.value && !converted.value
   return !!selectedFile.value && !converting.value &&
-    (webLite ? (isOFDFile(selectedFile.value) || !!browserOfficeFormat(selectedFile.value, localLegacyOffice)) && !converted.value
+    (webLite ? (isTextKind.value || isOFDFile(selectedFile.value) || !!browserOfficeFormat(selectedFile.value, localLegacyOffice)) && !converted.value
       : isSourceDocument(selectedFile.value) || selectedFile.value.type !== 'application/pdf')
 })
 
@@ -971,7 +972,7 @@ function clearFile() {
 function processFile(f) {
   const sourceDocument = isSourceDocument(f)
   const pdf = !sourceDocument && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
-  if (webLite && !pdf && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
+  if (webLite && !pdf && !isTextFile(f) && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
     toast.add({ title: t(localLegacyOffice ? 'ui.web_lite_supported_legacy_formats' : 'ui.web_lite_supported_formats'), color: 'warning' })
     return
   }
@@ -1021,13 +1022,11 @@ function processFile(f) {
       previewUrl.value = URL.createObjectURL(f)
       previewType.value = 'image'
     }
-  } else if (f.type.startsWith('text/') || /\.(txt|md|html)$/i.test(f.name)) {
-    const reader = new FileReader()
-    reader.onload = () => {
-      textPreview.value = reader.result
-      previewType.value = 'text'
-    }
-    reader.readAsText(f)
+  } else if (isTextFile(f)) {
+    previewType.value = 'text'
+    f.text().then(text => {
+      if (selectedFile.value === f && !pdfBlob.value) textPreview.value = text
+    }).catch(() => {})
   } else {
     previewType.value = 'text'
     textPreview.value = { key: 'ui.this_file_type_cannot_be_previewed_you_can_still_submit', params: {} }
@@ -1188,8 +1187,8 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       let fileToSend = file
       const document = isSourceDocument(file)
       let browserPDF
-      if (document) {
-        browserPDF = await prepareBrowserDocument(file)
+      if (document || isTextFile(file)) {
+        browserPDF = document ? await prepareBrowserDocument(file) : await prepareTextPDF(file)
         if (version !== imageConversionVersion) break
         if (!browserPDF) continue
       }
@@ -1197,6 +1196,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       if (browserPDF instanceof Blob) {
         fileToSend = new File([browserPDF], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       } else if (browserPDF === 'upload' || file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name) && !photo) {
+        if (webLite) throw new Error(t('ui.web_lite_supported_formats'))
         const fd = new FormData()
         fd.append('file', file, file.name)
         fd.append('orientation', orientation.value)
@@ -1347,14 +1347,34 @@ async function convertImagesToPdfViaServer(files, orient, pSize, name, rotations
 }
 
 // 通过后端 /api/convert 将文本文件转成 PDF（使用后端内嵌中文字体，避免 jsPDF 中文乱码）。
-async function convertTextViaServer(file, orient, pSize) {
+async function convertTextViaServer(file, orient, pSize, signal) {
   const fd = new FormData()
   fd.append('file', file, file.name)
   if (orient) fd.append('orientation', orient)
   if (pSize) fd.append('paper_size', pSize)
-  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (!resp.ok) throw new Error(await readError(resp))
   return resp.blob()
+}
+
+async function prepareTextPDF(file) {
+  const orient = orientation.value
+  const size = paperSize.value
+  const { width, height } = paperDimensions(size) || paperDimensions('A4')
+  const landscape = orient === 'landscape'
+  const controller = new AbortController()
+  localConversion = controller
+  try {
+    return await convertTextLocally(file, landscape ? height : width, landscape ? width : height, controller.signal)
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (webLite) throw error
+    if (window.confirm(t('ui.local_conversion_failed_confirm_upload'))) {
+      return await convertTextViaServer(file, orient, size, controller.signal)
+    }
+  } finally {
+    if (localConversion === controller) localConversion = undefined
+  }
 }
 
 // 通过后端 /api/convert 将 Office / OFD 文件转成 PDF。
@@ -1425,10 +1445,12 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
       if (blob === 'upload') blob = await convertOfficeToPdf(f, forceAllowFallback)
     } else if (isPhotoFile(f)) {
       blob = await convertImagesToPdfViaServer([f], orientation.value, paperSize.value, null, null, invert.value)
+    } else if (isTextFile(f)) {
+      blob = await prepareTextPDF(f)
     } else {
       blob = await convertTextViaServer(f, orientation.value, paperSize.value)
     }
-    if (conversionVersion !== imageConversionVersion) return
+    if (!blob || conversionVersion !== imageConversionVersion) return
     pdfBlob.value = blob
     clearPreviewUrl()
     previewUrl.value = URL.createObjectURL(blob)
@@ -1541,7 +1563,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
     printing.value = true
     try {
       if (!pdfBlob.value) {
-        if ((isImageKind.value || isTextKind.value) && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
+        if (isImageKind.value && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
         await convertToPdf(forceAllowFallback)
       }
       const base = pdfBlob.value
@@ -1566,7 +1588,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
       printing.value = false
     }
   } else {
-    if (!pdfBlob.value && isSourceDocument(selectedFile.value)) {
+    if (!pdfBlob.value && (isSourceDocument(selectedFile.value) || isTextKind.value)) {
       const source = selectedFile.value
       await convertToPdf(forceAllowFallback)
       if (source !== selectedFile.value || sourceVersion !== imageConversionVersion ||
@@ -1577,7 +1599,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const photos = !printPDF && isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
-  const convertedFile = printPDF || (isTextKind.value ? null : pdfBlob.value)
+  const convertedFile = printPDF || pdfBlob.value
   const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()

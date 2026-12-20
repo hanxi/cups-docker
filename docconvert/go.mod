@@ -5,15 +5,15 @@ go 1.26.1
 require (
 	codeberg.org/go-fonts/liberation v0.6.0
 	github.com/F31/go-pdf v0.6.0
-	github.com/gpdf-dev/gpdf v1.0.20
 	github.com/go-fonts/dejavu v0.3.4
+	github.com/gpdf-dev/gpdf v1.0.20
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/zc310/ofd v0.2.1
 )
 
 require (
 	github.com/phpdave11/gofpdi v1.0.14-0.20211212211723-1f10f9844311 // indirect
-	github.com/pkg/errors v0.8.1 // indirect
+	github.com/pkg/errors v0.9.1 // indirect
 	github.com/richardlehane/mscfb v1.0.9 // indirect
 	github.com/richardlehane/msoleps v1.0.6 // indirect
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect
@@ -46,6 +46,7 @@ require (
 	github.com/kovidgoyal/go-parallel v1.1.1 // indirect
 	github.com/kovidgoyal/imaging v1.9.0 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
+	github.com/phpdave11/gofpdf v1.4.2
 	github.com/signintech/gopdf v0.38.4
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
 	github.com/srwiley/scanx v0.0.0-20190309010443-e94503791388 // indirect

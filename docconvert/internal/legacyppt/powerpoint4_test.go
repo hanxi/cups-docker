@@ -147,7 +147,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	addBlock("Visible", [4]int16{80, 160, 480, 240})
 	addBlock("", [4]int16{240, 320, 560, 400})
 
-	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, binary.LittleEndian)
+	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, nil, binary.LittleEndian)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +197,49 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 	binary.LittleEndian.PutUint16(colorRef[10:], 1)
 	binary.LittleEndian.PutUint16(colorRef[12:], 12) // Baseline script, separate from the color index.
 	palette := []byte{0, 0, 0, 0, 0x56, 0x34, 0x12, 1}
-	if got := ppt4CharacterStyleFromRecord(colorRef, palette, binary.LittleEndian).color; got != (TextColor{RGB: 0x123456, Set: true}) {
+	if got := ppt4CharacterStyleFromRecord(colorRef, palette, nil, binary.LittleEndian).color; got != (TextColor{RGB: 0x123456, Set: true}) {
 		t.Fatalf("indexed character color = %+v", got)
+	}
+}
+
+func TestPowerPoint34FontTablesPreserveIDsAndStyles(t *testing.T) {
+	for _, version := range []uint32{3, 4} {
+		headerSize, countAt := 18, 6
+		if version == 3 {
+			headerSize, countAt = 16, 4
+		}
+		const stride = 66
+		table := make([]byte, headerSize+2*stride)
+		le := binary.LittleEndian
+		le.PutUint16(table, 0x8001)
+		le.PutUint16(table[countAt:], 2)
+		le.PutUint16(table[countAt+6:], 64)
+		entry := table[headerSize+stride:]
+		le.PutUint16(entry, 1)
+		le.PutUint16(entry[10:], 700)
+		copy(entry[20:], "Times New Roman")
+		fonts := ppt4Fonts(table, nil, le, version)
+		record := make([]byte, 16)
+		le.PutUint16(record[4:], 1)
+		le.PutUint16(record[8:], 2)
+		got := ppt4CharacterStyleFromRecord(record, nil, fonts, le)
+		if len(fonts) != 2 || fonts[0] != (ppt4Font{}) || got.font != (ppt4Font{name: "Times New Roman", style: 3}) {
+			t.Fatalf("PowerPoint %d font table %v and run font %+v", version, fonts, got.font)
+		}
+	}
+	table := make([]byte, 24)
+	be := binary.BigEndian
+	be.PutUint16(table, 0x8001)
+	be.PutUint16(table[6:], 1)
+	be.PutUint16(table[12:], 4)
+	be.PutUint16(table[18:], 1)
+	be.PutUint32(table[20:], 1)
+	definition := make([]byte, 12)
+	be.PutUint32(definition, 2)
+	zones := map[uint32][]byte{1: definition, 2: {9, 'H', 'e', 'l', 'v', 'e', 't', 'i', 'c', 'a'}}
+	fonts := ppt4Fonts(table, func(id uint32) []byte { return zones[id] }, be, 4)
+	if len(fonts) != 1 || fonts[0].name != "Helvetica" {
+		t.Fatalf("Macintosh font table: %v", fonts)
 	}
 }
 
@@ -349,6 +390,7 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 		t.Fatalf("Answer 9 background = %+v, want the saved slide scheme", slide.Background)
 	}
 	want := map[string]uint32{"A": 0xccffff, "Answer 9": 0x000099, "Adjustments will occur if:": 0}
+	wantFont := map[string]string{"A": "Times New Roman", "Answer 9": "Arial Black", "Adjustments will occur if:": "Arial Black"}
 	for _, element := range slide.Elements {
 		if element.TextBox == nil {
 			continue
@@ -358,6 +400,9 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 				paragraph.Runs[0].Color == (TextColor{RGB: expected, Set: true}) {
 				if paragraph.Runs[0].Shadow != (paragraph.Text == "Answer 9") {
 					t.Errorf("unexpected shadow flag on %q", paragraph.Text)
+				}
+				if run := paragraph.Runs[0]; run.FontFamily != wantFont[paragraph.Text] {
+					t.Errorf("%q font = %q, want %q", paragraph.Text, run.FontFamily, wantFont[paragraph.Text])
 				}
 				delete(want, paragraph.Text)
 			}

@@ -23,4 +23,8 @@ const (
 	LiberationSerifBold
 	LiberationSerifItalic
 	LiberationSerifBoldItalic
+	LiberationSans
+	LiberationSansBold
+	LiberationSansItalic
+	LiberationSansBoldItalic
 )

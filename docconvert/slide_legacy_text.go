@@ -469,6 +469,12 @@ func (l *layout) measureSlideTextRuns(body string, runs []legacyppt.TextRun, spa
 
 func legacySlideFontFace(family string, style uint16) legacydoc.FontFace {
 	switch strings.ToLower(strings.TrimSpace(family)) {
+	case "arial", "arial mt", "helvetica", "helv", "liberation sans":
+		return [4]legacydoc.FontFace{legacydoc.LiberationSans, legacydoc.LiberationSansBold, legacydoc.LiberationSansItalic, legacydoc.LiberationSansBoldItalic}[style&3]
+	case "times", "times new roman", "tms rmn", "liberation serif":
+		return [4]legacydoc.FontFace{legacydoc.LiberationSerif, legacydoc.LiberationSerifBold, legacydoc.LiberationSerifItalic, legacydoc.LiberationSerifBoldItalic}[style&3]
+	case "arial black":
+		return [2]legacydoc.FontFace{legacydoc.DejaVuSansBold, legacydoc.DejaVuSansBoldOblique}[(style>>1)&1]
 	case "book antiqua", "palatino", "palatino linotype", "domitian", "tex gyre pagella":
 		return [4]legacydoc.FontFace{legacydoc.DomitianRoman, legacydoc.DomitianBold, legacydoc.DomitianItalic, legacydoc.DomitianBoldItalic}[style&3]
 	case "arial narrow", "liberation sans narrow", "tex gyre heros cn":

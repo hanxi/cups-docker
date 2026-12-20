@@ -158,6 +158,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 
 	schemeTable := zone(readU32(document, 82))
 	version := readU32(stream, 4)
+	fonts := ppt4Fonts(zone(readU32(document, 98)), zone, file.order, version)
 	menu := zone(readU32(document, 86))
 	var userColors []byte
 	if len(menu) >= 48 {
@@ -192,7 +193,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		structured := false
 		var err error
 		if len(textZone) > 0 {
-			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, file.order)
+			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, fonts, file.order)
 			if err != nil {
 				return nil, false
 			}
@@ -235,6 +236,7 @@ type ppt4CharacterStyle struct {
 	size   float64
 	color  TextColor
 	shadow bool
+	font   ppt4Font
 }
 
 type ppt4ParagraphStyle struct {
@@ -244,7 +246,7 @@ type ppt4ParagraphStyle struct {
 	after       int16
 }
 
-func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64, colorScheme []byte, order binary.ByteOrder) ([]ppt4TextBlock, bool, error) {
+func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64, colorScheme []byte, fonts []ppt4Font, order binary.ByteOrder) ([]ppt4TextBlock, bool, error) {
 	const (
 		maxBlocks    = 512
 		maxTextBytes = 128 << 10
@@ -301,7 +303,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 				start := next + 12 + int(index*stride)
 				record := zone[start : start+min(int(stride), int(extent-index*stride))]
 				if list == 0 {
-					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record, colorScheme, order))
+					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record, colorScheme, fonts, order))
 					continue
 				}
 				paragraphStyles = append(paragraphStyles, ppt4ParagraphStyle{
@@ -351,15 +353,20 @@ type ppt4TextBox struct {
 	left, top, width, height float64
 }
 
-func ppt4CharacterStyleFromRecord(record, colorScheme []byte, order binary.ByteOrder) ppt4CharacterStyle {
+func ppt4CharacterStyleFromRecord(record, colorScheme []byte, fonts []ppt4Font, order binary.ByteOrder) ppt4CharacterStyle {
 	if len(record) < 14 {
 		return ppt4CharacterStyle{}
 	}
 	fontSize := order.Uint16(record[6:8])
+	flags := order.Uint16(record[8:10])
 	style := ppt4CharacterStyle{
 		count: order.Uint32(record), size: float64(fontSize),
-		shadow: order.Uint16(record[8:10])&0x10 != 0,
+		shadow: flags&0x10 != 0,
 	}
+	if id := int(order.Uint16(record[4:6])); id < len(fonts) {
+		style.font = fonts[id]
+	}
+	style.font.style |= flags & 3
 	rgb, ok := ppt4PaletteColor(colorScheme, order.Uint16(record[10:12]))
 	style.color = TextColor{RGB: rgb, Set: ok}
 	if fontSize > 4000 {
@@ -404,15 +411,19 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 					character := characters[styleIndex]
 					runEnd := runStart + uint64(character.count)
 					if runEnd > charStart {
-						if runStart <= charStart && character.size > 0 {
-							paragraph.FontSize = character.size
+						if runStart <= charStart {
+							if character.size > 0 {
+								paragraph.FontSize = character.size
+							}
+							paragraph.FontFamily, paragraph.FontStyle = character.font.name, character.font.style
 						}
 						start := max(runStart, charStart) - charStart
 						end := min(runEnd, charEnd) - charStart
 						end = min(end, uint64(len(paragraphRaw)))
 						if end > start && offsets[end] > offsets[start] {
 							paragraph.Runs = append(paragraph.Runs, TextRun{
-								End: offsets[end], Size: character.size, Color: character.color, Shadow: character.shadow,
+								End: offsets[end], Size: character.size, FontFamily: character.font.name, FontStyle: character.font.style,
+								Color: character.color, Shadow: character.shadow,
 							})
 						}
 					}
@@ -424,6 +435,7 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 				}
 				if len(paragraph.Runs) == 1 && paragraph.Runs[0].End == len(paragraphText) &&
 					!paragraph.Runs[0].Color.Set && !paragraph.Runs[0].Shadow &&
+					paragraph.Runs[0].FontFamily == paragraph.FontFamily && paragraph.Runs[0].FontStyle == paragraph.FontStyle &&
 					(paragraph.Runs[0].Size == 0 || paragraph.Runs[0].Size == paragraph.FontSize) {
 					paragraph.Runs = nil
 				}
@@ -453,7 +465,8 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 	}
 	for _, paragraph := range strings.Split(text, "\n") {
 		paragraphs = append(paragraphs, TextParagraph{
-			Text: paragraph, FontSize: fontSize, Color: character.color, Shadow: character.shadow,
+			Text: paragraph, FontSize: fontSize, FontFamily: character.font.name, FontStyle: character.font.style,
+			Color: character.color, Shadow: character.shadow,
 		})
 	}
 	return paragraphs

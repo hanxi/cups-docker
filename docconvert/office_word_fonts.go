@@ -9,6 +9,10 @@ import (
 	"sync"
 	"unicode"
 
+	"codeberg.org/go-fonts/liberation/liberationsansbold"
+	"codeberg.org/go-fonts/liberation/liberationsansbolditalic"
+	"codeberg.org/go-fonts/liberation/liberationsansitalic"
+	"codeberg.org/go-fonts/liberation/liberationsansregular"
 	"codeberg.org/go-fonts/liberation/liberationserifbold"
 	"codeberg.org/go-fonts/liberation/liberationserifbolditalic"
 	"codeberg.org/go-fonts/liberation/liberationserifitalic"
@@ -86,6 +90,11 @@ var officeFonts = map[legacydoc.FontFace]officeFont{
 	legacydoc.LiberationSerifBold:       newOfficeFont("LiberationSerif-Bold", liberationserifbold.TTF),
 	legacydoc.LiberationSerifItalic:     newOfficeFont("LiberationSerif-Italic", liberationserifitalic.TTF),
 	legacydoc.LiberationSerifBoldItalic: newOfficeFont("LiberationSerif-BoldItalic", liberationserifbolditalic.TTF),
+
+	legacydoc.LiberationSans:           newOfficeFont("LiberationSans", liberationsansregular.TTF),
+	legacydoc.LiberationSansBold:       newOfficeFont("LiberationSans-Bold", liberationsansbold.TTF),
+	legacydoc.LiberationSansItalic:     newOfficeFont("LiberationSans-Italic", liberationsansitalic.TTF),
+	legacydoc.LiberationSansBoldItalic: newOfficeFont("LiberationSans-BoldItalic", liberationsansbolditalic.TTF),
 }
 
 func newOfficeFont(name string, data []byte) officeFont {

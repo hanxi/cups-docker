@@ -106,7 +106,7 @@ PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保
 
 早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、左右缩进、首行或悬挂缩进、行距、段前段后间距及分页设置。正文、页眉和页脚使用保存的制表位与默认制表间距。字符保留混合字号、粗体和斜体，并正确读取省略末尾零字节的早期字符格式记录。没有缓存结果的常见 `SYMBOL` 域输出可搜索符号，保留域内字号及不参与行高计算的设置。Times 系列和未保存字体名称的平面 DOC 使用 Liberation Serif，Arial 和 Helvetica 等使用 Liberation Sans，Go 和 WASM 嵌入相同的字体。单栏正文和文字页眉页脚中的实线段落上下边框按保存的线宽、颜色和间距输出为矢量。NEWS 讲义样例的首页标题线、后续标题线和页脚线分别保留 6、2.25 和 1.5 磅的线宽。原字体外观、字符颜色、其他边框样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 18 页可搜索 PDF，逐页对照一致。样例中的 48 磅标题和 10 磅项目符号按保存的字号输出。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
 
-以下 OPF 样例的链接固定到同一个上游提交。前四份原件已收录到 `docconvert/testdata/legacy/`，纳入 `make test-docconvert-parity`。可从上游下载两份 PowerPoint 2001 转存版本后单独复测。 [样例来源和本地文件名](../docconvert/testdata/legacy/SOURCES.md)
+以下 OPF 样例的链接固定到同一个上游提交。六份样例均已收录到 `docconvert/testdata/legacy/`，纳入 `make test-docconvert-parity`，其中两份是 PowerPoint 2001 保存的版本。 [样例来源和本地文件名](../docconvert/testdata/legacy/SOURCES.md)
 
 | 样例 | Go 与 WASM 验证结果 |
 | --- | --- |

@@ -60,6 +60,8 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "PowerPoint4.pp40.ppt", searchable: "COMMUNITY ORGANISATIONS", pages: 87},
 		{file: "ecdl-paris.ppt", pages: 16, minTextChars: 1},
 		{file: "unc-oxford.ppt", pages: 38, searchable: "Chris Rusbridge: Electronic Libraries Program (eLib)"},
+		{file: "ecdl-paris2001.ppt", pages: 16, searchable: "JISC Digital Library initiatives"},
+		{file: "unc-oxford2001.ppt", pages: 38, searchable: "Chris Rusbridge"},
 		{file: "WithMaster.ppt", pages: 2, minTextChars: 1},
 		{file: "backgrounds.ppt", pages: 4},
 		{file: "table_test.ppt", pages: 1},

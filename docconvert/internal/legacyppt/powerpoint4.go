@@ -202,7 +202,8 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		if color, ok := ppt4PaletteColor(colorScheme, 0); ok {
 			page.Background = &Background{Color: color}
 		}
-		page.Elements = ppt4FrameAndTextElements(frameZone, blocks, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, file.order, picture)
+		formats := zone(readU32(content, 30))
+		page.Elements = ppt4FrameAndTextElements(frameZone, formats, blocks, -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom), colorScheme, file.order, version, picture)
 		if mac && (textID != 0 && len(textZone) < 14 || !structured && len(textZone) > 14) {
 			return nil, false
 		}

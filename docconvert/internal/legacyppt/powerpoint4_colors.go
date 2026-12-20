@@ -26,11 +26,14 @@ func ppt4UserColors(table []byte, order binary.ByteOrder) []byte {
 
 func ppt4SlideColors(table []byte, schemeID uint16, zone func(uint32) []byte, userColors []byte, order binary.ByteOrder, version uint32) []byte {
 	const (
-		headerSize = 18
-		entrySize  = 6
-		colors     = 8
+		entrySize = 6
+		colors    = 8
 	)
-	if len(table) < headerSize || schemeID >= order.Uint16(table[6:]) {
+	headerSize, countAt := 18, 6
+	if version <= 3 && order == binary.LittleEndian {
+		headerSize, countAt = 16, 4
+	}
+	if len(table) < headerSize || schemeID >= order.Uint16(table[countAt:]) {
 		return userColors
 	}
 	entry := headerSize + int(schemeID)*entrySize

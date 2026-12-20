@@ -553,7 +553,7 @@ func (l *layout) drawShapeSlideFill(box legacyppt.Element, bg *legacyppt.Backgro
 
 func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) error {
 	w, h := box.Width, box.Height
-	if box.Gradient != nil {
+	if box.Gradient != nil || box.Rectangular != nil {
 		if err := l.drawLegacyShapeGradient(box, x, y); err != nil {
 			return err
 		}
@@ -623,12 +623,27 @@ func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) 
 func (l *layout) drawLegacyShapeGradient(box legacyppt.Element, x, y float64) error {
 	if box.Kind != legacyppt.Rectangle {
 		points := legacyPrimitivePoints(box.Kind, x, y, box.Width, box.Height)
+		if box.Kind == 0 && len(box.Paths) == 1 {
+			for _, segment := range box.Paths[0].Segments {
+				switch segment.Op {
+				case slidegeom.MoveTo, slidegeom.LineTo:
+					p := segment.Points[0]
+					points = append(points, gopdf.Point{X: x + p.X*box.Width, Y: y + p.Y*box.Height})
+				case slidegeom.ClosePath:
+				default:
+					return legacyppt.ErrUnsupportedLayout
+				}
+			}
+		}
 		if len(points) < 3 {
 			return legacyppt.ErrUnsupportedLayout
 		}
 		l.pdf.SaveGraphicsState()
 		defer l.pdf.RestoreGraphicsState()
 		l.pdf.ClipPolygon(points)
+	}
+	if box.Rectangular != nil {
+		return l.drawRectangularFill(box.Rectangular, x, y, box.Width, box.Height)
 	}
 	return l.drawLinearFill(box.Gradient, x, y, box.Width, box.Height)
 }
@@ -670,6 +685,8 @@ func legacyPrimitivePoints(kind uint16, x, y, w, h float64) []gopdf.Point {
 		return []gopdf.Point{{X: x, Y: y}, {X: x + w, Y: y}, {X: x + w, Y: y + h}, {X: x, Y: y + h}}
 	case officeart.Ellipse:
 		return slideEllipsePoints(x, y, w, h)
+	case officeart.RoundRectangle:
+		return slideRoundRectanglePoints(x, y, w, h)
 	case officeart.Diamond:
 		return []gopdf.Point{{X: x + w/2, Y: y}, {X: x + w, Y: y + h/2}, {X: x + w/2, Y: y + h}, {X: x, Y: y + h/2}}
 	case officeart.Triangle:

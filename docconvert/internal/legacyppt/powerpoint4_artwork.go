@@ -12,16 +12,27 @@ const ppt4FrameSize = 32
 
 // ppt4FrameAndTextElements joins the positioned text blocks back to their
 // frames and emits supported basic frames in their recorded drawing order.
-func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, picture func(uint16) officeart.Picture) []Element {
+func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, version uint32, picture func(uint16) officeart.Picture) []Element {
 	used := make([]bool, len(blocks))
 	var elements []Element
 	mac := order == binary.BigEndian
+	formatSize, formatFlag := 26, byte(4)
+	if version == 3 {
+		formatSize = 20
+	}
+	if mac {
+		formatFlag = 0x20
+	}
 	if len(frames)%ppt4FrameSize == 0 && len(frames)/ppt4FrameSize <= 16384 {
 		for offset := 0; offset < len(frames); offset += ppt4FrameSize {
 			frame := frames[offset : offset+ppt4FrameSize]
-			frameType := order.Uint16(frame)
-			if mac {
-				frameType >>= 13
+			frameType, fillMode := ppt4FramePaintKind(frame, order, version)
+			var tone *int16
+			// Format records run in frame order, including frames we cannot draw.
+			if frame[2]&formatFlag != 0 && len(formats) >= formatSize {
+				value := int16(order.Uint16(formats[10:]))
+				tone = &value
+				formats = formats[formatSize:]
 			}
 			if frameType != 1 {
 				continue
@@ -45,14 +56,21 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 			shapeID := int16(order.Uint16(frame[24:]))
 			kind, paths, degrees, flipH, ok := ppt4FrameShape(shapeID)
 			style := ShapeStyle{}
-			solidFill, solidStroke := frame[12] == 1, frame[16] == 1
-			fillIndex, strokeIndex := frame[14], frame[18]
+			solidStroke := frame[16] == 1
+			fillIndex, strokeIndex := frame[13], frame[18]
 			if mac {
 				typ := order.Uint16(frame)
-				solidFill, solidStroke = (typ>>10)&7 == 1, (typ>>6)&7 == 1 && frame[15] != 0
-				fillIndex, strokeIndex = frame[13], frame[17]
+				solidStroke = (typ>>6)&7 == 1 && frame[15] != 0
+				strokeIndex = frame[17]
+			} else if fillMode == 0 && order.Uint16(frame) == 1 && frame[12] == 1 {
+				// Keep the paint exposed by the Windows PP40 frame records
+				// whose type word and paint slot both carry the value 1.
+				fillMode, fillIndex = 1, frame[14]
 			}
-			if solidFill {
+			if fillMode == 1 || fillMode == 2 {
+				if fillMode == 2 {
+					fillIndex = 0
+				}
 				if color, ok := ppt4PaletteColor(palette, uint16(fillIndex)); ok {
 					style.Fill, style.Filled = color, true
 				}
@@ -73,9 +91,20 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 					break
 				}
 			}
-			if ok && (style.Filled || style.Stroked) {
+			var gradient *LinearGradient
+			var rectangular *RectangularGradient
+			if fillMode == 4 {
+				if color, valid := ppt4PaletteColor(palette, uint16(fillIndex)); valid {
+					gradient, rectangular = ppt4FrameGradient(frame[12], color, tone)
+					if gradient == nil && rectangular == nil {
+						style.Fill, style.Filled = color, true
+					}
+				}
+			}
+			if ok && (style.Filled || style.Stroked || gradient != nil || rectangular != nil) {
 				item := Element{
 					Kind: kind, Width: width, Height: height, Style: style, Paths: paths,
+					Gradient: gradient, Rectangular: rectangular,
 					Transform: slidegeom.Shape(slidegeom.Rect{X: originX + left, Y: originY + top, W: width, H: height}, degrees, flipH, false),
 				}
 				elements = append(elements, item)
@@ -101,6 +130,61 @@ func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, or
 		}
 	}
 	return elements
+}
+
+func ppt4FramePaintKind(frame []byte, order binary.ByteOrder, version uint32) (uint16, byte) {
+	mac := order == binary.BigEndian
+	if version == 3 {
+		if mac {
+			return uint16(frame[0]>>4) & 7, frame[0] & 7
+		}
+		return uint16(frame[0] & 7), (frame[0] >> 4) & 7
+	}
+	typ := order.Uint16(frame)
+	if mac {
+		return typ >> 13, byte(typ>>10) & 7
+	}
+	return typ & 7, byte(typ>>3) & 7
+}
+
+func ppt4FrameGradient(pattern byte, color uint32, tone *int16) (*LinearGradient, *RectangularGradient) {
+	kind, variant := pattern>>4, pattern&15
+	if variant > 3 {
+		return nil, nil
+	}
+	shade := uint32(0)
+	if tone != nil {
+		delta := max(-10, min(10, int(*tone)))
+		for shift := range 3 {
+			c := int(uint8(color >> (8 * shift)))
+			if delta >= 0 {
+				c += (255 - c) * delta / 10
+			} else {
+				c += c * delta / 10
+			}
+			shade |= uint32(c) << (8 * shift)
+		}
+	}
+	a, b := color, shade
+	if variant&1 != 0 && kind != 5 {
+		a, b = b, a
+	}
+	stops := []GradientStop{{Position: 0, Color: a}, {Position: 1, Color: b}}
+	switch kind {
+	case 1, 2, 3, 4:
+		if variant >= 2 {
+			stops[1].Position = .5
+			stops = append(stops, GradientStop{Position: 1, Color: a})
+		}
+		angles := [...]float64{0, 90, 45, 315}
+		return &LinearGradient{Angle: angles[kind-1], Stops: stops}, nil
+	case 5:
+		return nil, &RectangularGradient{FocusX: float64(variant & 1), FocusY: float64(variant >> 1), Stops: stops}
+	case 7:
+		return nil, &RectangularGradient{FocusX: .5, FocusY: .5, Stops: stops}
+	default:
+		return nil, nil
+	}
 }
 
 func ppt4FrameMatchesText(box ppt4TextBox, left, top, width, height float64) bool {

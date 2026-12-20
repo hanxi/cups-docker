@@ -40,6 +40,7 @@ type Element struct {
 	Paths         []slidegeom.Path
 	SlideFill     bool
 	Gradient      *LinearGradient
+	Rectangular   *RectangularGradient
 	Tile          *TileFill
 	// FillTransparency is the fraction of underlying artwork visible through
 	// a solid fill. Line and text paint retain their own opacity.

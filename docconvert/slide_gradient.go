@@ -80,7 +80,10 @@ func (l *layout) drawLinearFill(gradient *legacyppt.LinearGradient, x, y, width,
 }
 
 func (l *layout) drawRectangularSlideGradient(gradient *legacyppt.RectangularGradient) error {
-	w, h := l.width, l.height
+	return l.drawRectangularFill(gradient, 0, 0, l.width, l.height)
+}
+
+func (l *layout) drawRectangularFill(gradient *legacyppt.RectangularGradient, x, y, w, h float64) error {
 	// Adjacent bands share vertex coordinates. A single mesh interpolates
 	// the stop colors through them without blending with the underlying page.
 	focus := gopdf.Point{X: gradient.FocusX, Y: 1 - gradient.FocusY}
@@ -125,7 +128,7 @@ func (l *layout) drawRectangularSlideGradient(gradient *legacyppt.RectangularGra
 		opacity = &mask
 	}
 	page := officeart.TriangleMeshPage(w, h, &mesh, opacity)
-	return l.drawImage(localImage{vector: page}, 0, 0, &gopdf.Rect{W: w, H: h})
+	return l.drawImage(localImage{vector: page}, x, y, &gopdf.Rect{W: w, H: h})
 }
 
 func slideGradientSections(stops []legacyppt.GradientStop) [][]legacyppt.GradientStop {

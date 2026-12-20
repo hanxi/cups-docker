@@ -327,6 +327,45 @@ func TestPowerPoint4CorpusColorSchemeDirectoryResolves(t *testing.T) {
 	}
 }
 
+func TestWindowsPowerPoint3PaintUsesSchemeAndSequentialFormatRecords(t *testing.T) {
+	le := binary.LittleEndian
+	table := make([]byte, 22)
+	le.PutUint16(table[4:], 1)
+	le.PutUint16(table[16:], 1)
+	le.PutUint32(table[18:], 1)
+	scheme := make([]byte, 94)
+	scheme[33], scheme[35], scheme[37] = 0x20, 0x60, 0xa0
+	palette := ppt4SlideColors(table, 0, func(uint32) []byte { return scheme }, nil, le, 3)
+	frames := make([]byte, 3*ppt4FrameSize)
+	for i := range 3 {
+		frame := frames[i*ppt4FrameSize:]
+		frame[0], frame[2] = 0x41, 4 // Shape with gradient and a format record.
+		le.PutUint16(frame[8:], 800)
+		le.PutUint16(frame[10:], 800)
+		le.PutUint16(frame[24:], 0xfffd) // Rectangle.
+	}
+	frames[0] = 4 // An unsupported group still consumes its format record.
+	frames[ppt4FrameSize+12] = 0x22
+	frames[2*ppt4FrameSize+12] = 0x51
+	formats := make([]byte, 60)
+	le.PutUint16(formats[30:], 0xfffb) // -5, halfway to black.
+	le.PutUint16(formats[50:], 10)     // +10, white.
+	got := ppt4FrameAndTextElements(frames, formats, nil, 0, 0, palette, le, 3, nil)
+	if len(got) != 2 || got[0].Gradient == nil || got[1].Rectangular == nil {
+		t.Fatalf("expected linear and rectangular fills, got %+v", got)
+	}
+	linear := got[0].Gradient
+	if linear.Angle != 90 || len(linear.Stops) != 3 || linear.Stops[0].Color != 0xa06020 ||
+		linear.Stops[1] != (GradientStop{Position: .5, Color: 0x503010}) || linear.Stops[2].Color != 0xa06020 {
+		t.Fatalf("unexpected reflected ramp %+v", linear)
+	}
+	rect := got[1].Rectangular
+	if rect.FocusX != 1 || rect.FocusY != 0 || len(rect.Stops) != 2 ||
+		rect.Stops[0].Color != 0xa06020 || rect.Stops[1].Color != 0xffffff {
+		t.Fatalf("unexpected corner gradient %+v", rect)
+	}
+}
+
 func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/legacy/PowerPoint4.pp40.ppt")
 	if err != nil {
@@ -433,7 +472,7 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
 		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
-	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette, binary.LittleEndian, nil)
+	got := ppt4FrameAndTextElements(frames, nil, blocks, 0, 0, palette, binary.LittleEndian, 4, nil)
 	if len(got) != 3 || got[0].Text != "title" || got[1].TextBox != nil || got[2].Text != "shape label" {
 		t.Fatalf("frame elements = %#v, want the title followed by the shape and its label", got)
 	}

@@ -635,16 +635,7 @@ func (l *layout) pptGeometry(shape pptShape, x, y, w, h float64, grouped bool) e
 	case "rect":
 		l.pdf.RectFromUpperLeftWithStyle(x, y, w, h, paint)
 	case "roundRect":
-		radius := math.Min(w, h) / 6
-		points := make([]gopdf.Point, 0, 36)
-		corners := [...]gopdf.Point{{X: x + w - radius, Y: y + radius}, {X: x + w - radius, Y: y + h - radius}, {X: x + radius, Y: y + h - radius}, {X: x + radius, Y: y + radius}}
-		for corner, center := range corners {
-			for i := range 9 {
-				sin, cos := math.Sincos(float64((corner-1)*8+i) * math.Pi / 16)
-				points = append(points, gopdf.Point{X: center.X + radius*cos, Y: center.Y + radius*sin})
-			}
-		}
-		l.pdf.Polygon(points, paint)
+		l.pdf.Polygon(slideRoundRectanglePoints(x, y, w, h), paint)
 	case "ellipse":
 		drawSlideEllipse(&l.pdf, x, y, w, h, paint)
 	case "triangle", "flowChartExtract":

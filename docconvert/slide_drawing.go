@@ -97,6 +97,19 @@ func drawSlideEllipse(pdf *gopdf.GoPdf, x, y, w, h float64, style string) {
 	pdf.Polygon(slideEllipsePoints(x, y, w, h), style)
 }
 
+func slideRoundRectanglePoints(x, y, w, h float64) []gopdf.Point {
+	radius := math.Min(w, h) / 6
+	points := make([]gopdf.Point, 0, 36)
+	corners := [...]gopdf.Point{{X: x + w - radius, Y: y + radius}, {X: x + w - radius, Y: y + h - radius}, {X: x + radius, Y: y + h - radius}, {X: x + radius, Y: y + radius}}
+	for corner, center := range corners {
+		for i := range 9 {
+			sin, cos := math.Sincos(float64((corner-1)*8+i) * math.Pi / 16)
+			points = append(points, gopdf.Point{X: center.X + radius*cos, Y: center.Y + radius*sin})
+		}
+	}
+	return points
+}
+
 func slideEllipsePoints(x, y, w, h float64) []gopdf.Point {
 	points := make([]gopdf.Point, 48)
 	for i := range points {

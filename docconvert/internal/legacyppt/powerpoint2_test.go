@@ -1,10 +1,9 @@
 package legacyppt
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
-	"image/png"
+	"math/bits"
 	"testing"
 )
 
@@ -40,6 +39,61 @@ func TestReadPowerPoint2RejectsCyclicSlideChain(t *testing.T) {
 	}
 }
 
+func TestPowerPoint2FollowsTheSavedPresentationOrder(t *testing.T) {
+	slides, err := readPowerPoint2(t.Context(), testPowerPoint2Deck("Opening", "Closing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slides) != 2 || len(slides[0].Elements) != 1 || len(slides[1].Elements) != 1 ||
+		slides[0].Elements[0].Text != "Opening" || slides[1].Elements[0].Text != "Closing" {
+		t.Fatalf("slide chain = %+v", slides)
+	}
+}
+
+func TestPowerPoint2KeepsSavedSchemeAndCharacterRuns(t *testing.T) {
+	le := binary.LittleEndian
+	scheme := make([]byte, 96)
+	le.PutUint16(scheme[23:], 7)
+	scheme[28] = 0x80 // Red background in this scheme.
+	scheme[38] = 0x88 // Green text.
+	index := make([]byte, 20)
+	le.PutUint16(index, 0x8001)
+	le.PutUint16(index[4:], 1)
+	le.PutUint16(index[10:], 2)
+	le.PutUint16(index[16:], 1)
+	zone := testPowerPoint2TextZone("Title")
+	le.PutUint16(zone[26:], AlignCenter)
+	boundary := 42 + len("Title") + 8
+	le.PutUint16(zone[boundary-2:], 1)
+	record := make([]byte, 14)
+	le.PutUint16(record, uint16(len("Title")))
+	le.PutUint16(record[4:], 36)
+	le.PutUint16(record[6:], 3)
+	record[8] = 1
+	zone = append(zone[:boundary], append(record, zone[boundary:]...)...)
+	d := ppt2Deck{
+		data: append(scheme, zone...),
+		zones: []ppt2Zone{
+			{start: 0, length: len(scheme)},
+			{start: len(scheme), length: len(zone)},
+		},
+		fonts: []ppt4Font{{name: "Helv"}},
+	}
+	palette := d.palette(index, 0)
+	if background := ppt2Color(palette, 0); background != 0x000080 {
+		t.Fatalf("scheme background = %#x", background)
+	}
+	blocks, err := d.textBlocks(1, palette)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := blocks[0].paragraphs[0]
+	if p.Text != "Title" || p.Alignment != AlignCenter || p.FontSize != 36 || p.FontFamily != "Helv" ||
+		p.FontStyle != 3 || len(p.Runs) != 1 || p.Runs[0].Color != (TextColor{RGB: 0x008800, Set: true}) {
+		t.Errorf("character formatting = %+v", p)
+	}
+}
+
 func TestPowerPoint2PatternMasks(t *testing.T) {
 	for _, tc := range []struct {
 		id        byte
@@ -49,22 +103,13 @@ func TestPowerPoint2PatternMasks(t *testing.T) {
 		{id: 2, wantWhite: 0},
 		{id: 3, wantWhite: 56},
 	} {
-		picture, err := ppt2Pattern(tc.id)
+		mask, err := ppt2Pattern(tc.id)
 		if err != nil {
 			t.Fatalf("ppt2Pattern(%d): %v", tc.id, err)
 		}
-		img, err := png.Decode(bytes.NewReader(picture.Raster))
-		if err != nil {
-			t.Fatal(err)
-		}
 		white := 0
-		for y := 0; y < 8; y++ {
-			for x := 0; x < 8; x++ {
-				r, g, b, _ := img.At(x, y).RGBA()
-				if r == 0xffff && g == 0xffff && b == 0xffff {
-					white++
-				}
-			}
+		for _, row := range mask {
+			white += bits.OnesCount8(row)
 		}
 		if white != tc.wantWhite {
 			t.Errorf("pattern %d white pixels = %d, want %d", tc.id, white, tc.wantWhite)
@@ -85,36 +130,43 @@ func TestPowerPoint2PatternFrameProducesVectorTile(t *testing.T) {
 	frame[15] = 0 // Background palette entry.
 	frame[17] = 3 // 8×8 hatch pattern.
 	deck := &ppt2Deck{data: frame, zones: []ppt2Zone{{start: 0, length: len(frame)}}}
-	elements, err := deck.elements(ppt2SlideRef{frameID: 0, textID: 0xffff}, 0, 0, 1, false)
+	elements, err := deck.elements(ppt2SlideRef{frameID: 0, textID: 0xffff}, 0, 0, 1, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(elements) != 1 {
 		t.Fatalf("got %d elements, want one pattern-filled rectangle", len(elements))
 	}
-	if elements[0].Tile == nil || !elements[0].Tile.Pattern || len(elements[0].Image.Raster) == 0 {
-		t.Fatalf("PowerPoint 2.0 pattern frame did not produce a raster mask and vector tile: %#v", elements[0])
+	if elements[0].Tile == nil || !elements[0].Tile.Pattern || elements[0].Tile.Mask == nil || !elements[0].Image.Empty() {
+		t.Fatalf("PowerPoint 2.0 pattern frame did not produce a vector tile: %#v", elements[0])
 	}
 	if elements[0].Style.Filled {
 		t.Fatal("pattern frame kept a solid-color fill that would cover its vector tile")
 	}
 }
 
-func testPowerPoint2Deck(text string) []byte {
-	const zoneCount = 5
+func testPowerPoint2Deck(text string, additional ...string) []byte {
+	zoneCount := 2 + 3*(1+len(additional))
 	zones := make([][]byte, zoneCount)
 	zones[0] = make([]byte, 192) // Document zone.
 	// The printable page is 720 × 540 points, in eighth-point units.
-	binary.LittleEndian.PutUint16(zones[0][40:], 4320)
-	binary.LittleEndian.PutUint16(zones[0][42:], 5760)
-	binary.LittleEndian.PutUint16(zones[0][30:], 2) // Last slide in the linked list.
-	zones[1] = testPowerPoint2Slide(0xffffffff, 0xffff, 0xffff, 0, false)
-	zones[2] = testPowerPoint2Slide(1, 4, 3, 1, true)
-	zones[3] = make([]byte, ppt2FrameRecordSize)
-	binary.LittleEndian.PutUint16(zones[3][4:], 4320)
-	binary.LittleEndian.PutUint16(zones[3][6:], 5760)
-	zones[3][8] = 2 // Text frame.
-	zones[4] = testPowerPoint2TextZone(text)
+	binary.LittleEndian.PutUint16(zones[0][40:], 5760)
+	binary.LittleEndian.PutUint16(zones[0][42:], 4320)
+	binary.LittleEndian.PutUint16(zones[0][30:], 1) // Master at the head of the linked list.
+	zones[1] = testPowerPoint2Slide(2, 0xffff, 0xffff, 0, false)
+	for i, label := range append([]string{text}, additional...) {
+		id := 2 + i*3
+		next := uint32(id + 3)
+		if int(next) >= zoneCount {
+			next = 0xffffffff
+		}
+		zones[id] = testPowerPoint2Slide(next, uint16(id+2), uint16(id+1), 1, true)
+		zones[id+1] = make([]byte, ppt2FrameRecordSize)
+		binary.LittleEndian.PutUint16(zones[id+1][4:], 5760)
+		binary.LittleEndian.PutUint16(zones[id+1][6:], 4320)
+		zones[id+1][8] = 2 // Text frame.
+		zones[id+2] = testPowerPoint2TextZone(label)
+	}
 
 	directoryEnd := ppt2HeaderSize + zoneCount*ppt2ZoneEntrySize
 	total := directoryEnd
@@ -125,7 +177,7 @@ func testPowerPoint2Deck(text string) []byte {
 	copy(data, ppt4Magic)
 	binary.LittleEndian.PutUint32(data[4:], 2)
 	binary.LittleEndian.PutUint32(data[8:], ppt2HeaderSize)
-	binary.LittleEndian.PutUint16(data[12:], zoneCount)
+	binary.LittleEndian.PutUint16(data[12:], uint16(zoneCount))
 	binary.LittleEndian.PutUint16(data[14:], 4)
 	binary.LittleEndian.PutUint32(data[16:], uint32(total))
 	binary.LittleEndian.PutUint16(data[22:], 0) // Document zone ID.
@@ -141,9 +193,9 @@ func testPowerPoint2Deck(text string) []byte {
 	return data
 }
 
-func testPowerPoint2Slide(previous uint32, textID, frameID, frameCount uint16, useMaster bool) []byte {
+func testPowerPoint2Slide(next uint32, textID, frameID, frameCount uint16, useMaster bool) []byte {
 	data := make([]byte, ppt2SlideRecordSize)
-	binary.LittleEndian.PutUint32(data, previous)
+	binary.LittleEndian.PutUint32(data, next)
 	binary.LittleEndian.PutUint16(data[12:], textID)
 	binary.LittleEndian.PutUint16(data[16:], frameID)
 	binary.LittleEndian.PutUint16(data[18:], frameCount)

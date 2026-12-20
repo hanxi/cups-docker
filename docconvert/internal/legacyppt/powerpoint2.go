@@ -1,13 +1,9 @@
 package legacyppt
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"math"
 	"strings"
 
@@ -31,10 +27,13 @@ const (
 type ppt2Zone struct{ start, length int }
 
 type ppt2Deck struct {
-	data   []byte
-	zones  []ppt2Zone
-	width  float64
-	height float64
+	data    []byte
+	zones   []ppt2Zone
+	width   float64
+	height  float64
+	users   []byte
+	fonts   []ppt4Font
+	picture func(uint16) officeart.Picture
 }
 
 type ppt2SlideRef struct {
@@ -59,24 +58,24 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 	if !ok || len(document) < 54 {
 		return nil, malformed("PowerPoint 2.0 document zone is missing or truncated")
 	}
-	// Windows 2.0 stores rectangles as top, left, bottom, right in eighths
+	// Windows 2.0 stores slide and frame rectangles in x/y order in eighths
 	// of a point. The page rectangle begins at byte 36 in the document zone.
-	pageTop := float64(int16(binary.LittleEndian.Uint16(document[36:]))) / 8
-	pageLeft := float64(int16(binary.LittleEndian.Uint16(document[38:]))) / 8
-	pageBottom := float64(int16(binary.LittleEndian.Uint16(document[40:]))) / 8
-	pageRight := float64(int16(binary.LittleEndian.Uint16(document[42:]))) / 8
+	pageLeft := float64(int16(binary.LittleEndian.Uint16(document[36:]))) / 8
+	pageTop := float64(int16(binary.LittleEndian.Uint16(document[38:]))) / 8
+	pageRight := float64(int16(binary.LittleEndian.Uint16(document[40:]))) / 8
+	pageBottom := float64(int16(binary.LittleEndian.Uint16(document[42:]))) / 8
 	deck.width, deck.height = math.Abs(pageRight-pageLeft), math.Abs(pageBottom-pageTop)
 	if deck.width < 36 || deck.width > 3000 || deck.height < 36 || deck.height > 3000 {
 		return nil, malformed("invalid PowerPoint 2.0 page dimensions")
 	}
 	originX, originY := math.Min(pageLeft, pageRight), math.Min(pageTop, pageBottom)
-	lastID := int(binary.LittleEndian.Uint16(document[30:]))
-	if lastID < 0 || lastID >= len(deck.zones) {
-		return nil, malformed("invalid PowerPoint 2.0 slide-chain head %d", lastID)
+	headID := int(binary.LittleEndian.Uint16(document[30:]))
+	if headID >= len(deck.zones) {
+		return nil, malformed("invalid PowerPoint 2.0 slide-chain head %d", headID)
 	}
 	chain := make([]ppt2SlideRef, 0, 32)
 	seen := make(map[int]bool)
-	for id := lastID; id != 0xffff; {
+	for id := headID; id != 0xffff; {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -111,26 +110,34 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 	if len(chain) < 2 {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 presentation has no slides", ErrUnsupportedLayout)
 	}
-	// The chain points backward from the last slide. Its first item is the
-	// master page; the printable slides follow it in presentation order.
-	for left, right := 0, len(chain)-1; left < right; left, right = left+1, right-1 {
-		chain[left], chain[right] = chain[right], chain[left]
-	}
+	// Following the links from the document's head yields the master first,
+	// followed by the printable slides in presentation order.
+	schemes := deck.readStyleTables(ctx, document)
 	master := chain[0]
+	var masterElements []Element
+	for _, slide := range chain[1:] {
+		if slide.useMaster {
+			masterElements, err = deck.elements(master, originX, originY, master.frames, true, deck.palette(schemes, master.scheme))
+			if err != nil {
+				return nil, fmt.Errorf("PowerPoint 2.0 master: %w", err)
+			}
+			break
+		}
+	}
 	slides := make([]Slide, 0, len(chain)-1)
 	for index, ref := range chain[1:] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		page := Slide{Number: index + 1, Width: deck.width, Height: deck.height}
-		if ref.useMaster {
-			masterElements, err := deck.elements(master, originX, originY, 0, true)
-			if err != nil {
-				return nil, fmt.Errorf("PowerPoint 2.0 master: %w", err)
-			}
-			page.Elements = append(page.Elements, masterElements...)
+		palette := deck.palette(schemes, ref.scheme)
+		if color, ok := ppt4PaletteColor(palette, 0); ok {
+			page.Background = &Background{Color: color}
 		}
-		elements, err := deck.elements(ref, originX, originY, ref.frames, false)
+		if ref.useMaster {
+			page.MasterElements = masterElements
+		}
+		elements, err := deck.elements(ref, originX, originY, ref.frames, false, palette)
 		if err != nil {
 			return nil, fmt.Errorf("PowerPoint 2.0 slide %d: %w", index+1, err)
 		}
@@ -173,7 +180,8 @@ func parsePowerPoint2(data []byte) (*ppt2Deck, int, error) {
 		if length == 0 {
 			continue
 		}
-		if start < directoryEnd || start > end || length > end-start {
+		if start < ppt2HeaderSize || start > end || length > end-start ||
+			start < directoryEnd && start+length > directoryStart {
 			return nil, 0, malformed("PowerPoint 2.0 zone %d exceeds the stream", id)
 		}
 		deck.zones[id] = ppt2Zone{start: int(start), length: int(length)}
@@ -192,7 +200,7 @@ func (d *ppt2Deck) zone(id int) ([]byte, bool) {
 	return d.data[z.start : z.start+z.length], true
 }
 
-func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCount int, master bool) ([]Element, error) {
+func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCount int, master bool, palette []byte) ([]Element, error) {
 	frames := []byte(nil)
 	if ref.frameID != 0xffff {
 		var ok bool
@@ -219,10 +227,10 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 	if count > ppt2MaxFrames {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 frame zone exceeds limit", ErrUnsupportedLayout)
 	}
-	var texts []string
+	var texts []ppt2TextBlock
 	if ref.textID >= 0 {
 		var err error
-		texts, err = d.textBlocks(ref.textID)
+		texts, err = d.textBlocks(ref.textID, palette)
 		if err != nil {
 			return nil, err
 		}
@@ -231,13 +239,16 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 	textIndex := 0
 	for i := 0; i < count; i++ {
 		record := frames[i*ppt2FrameRecordSize : (i+1)*ppt2FrameRecordSize]
-		top := float64(int16(binary.LittleEndian.Uint16(record[0:]))) / 8
-		left := float64(int16(binary.LittleEndian.Uint16(record[2:]))) / 8
-		bottom := float64(int16(binary.LittleEndian.Uint16(record[4:]))) / 8
-		right := float64(int16(binary.LittleEndian.Uint16(record[6:]))) / 8
+		left := float64(int16(binary.LittleEndian.Uint16(record[0:]))) / 8
+		top := float64(int16(binary.LittleEndian.Uint16(record[2:]))) / 8
+		right := float64(int16(binary.LittleEndian.Uint16(record[4:]))) / 8
+		bottom := float64(int16(binary.LittleEndian.Uint16(record[6:]))) / 8
 		kind := record[8]
-		box := slidegeom.Rect{X: left - originX, Y: top - originY, W: right - left, H: bottom - top}
+		box := slidegeom.Rect{X: min(left, right) - originX, Y: min(top, bottom) - originY, W: math.Abs(right - left), H: math.Abs(bottom - top)}
 		if kind == 0 {
+			if left == right && top == bottom {
+				continue
+			}
 			box.W, box.H = max(box.W, minLineExtent), max(box.H, minLineExtent)
 		}
 		if box.W <= 0 || box.H <= 0 {
@@ -246,13 +257,13 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 		paintFlags := record[10]
 		style := ShapeStyle{Stroke: 0, Fill: 0xffffff, StrokeWidth: 1}
 		style.Filled = paintFlags&0x01 != 0 || paintFlags&0x08 != 0
-		style.Stroked = paintFlags&0x02 != 0
-		style.Fill = ppt2Color(record[13])
+		style.Stroked = paintFlags&0x02 != 0 || kind == 0
+		style.Fill = ppt2Color(palette, record[13])
 		patterned := record[17] > 1 && paintFlags&0x01 != 0
 		if paintFlags&0x08 != 0 && paintFlags&0x01 == 0 {
-			style.Fill = ppt2Color(record[15])
+			style.Fill = ppt2Color(palette, record[15])
 		}
-		style.Stroke = ppt2Color(record[12])
+		style.Stroke = ppt2Color(palette, record[12])
 		if record[16] > 10 {
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 line style %d", ErrUnsupportedLayout, record[16])
 		}
@@ -265,57 +276,70 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 			if err != nil {
 				return nil, err
 			}
-			item.Image = mask
-			item.Tile = &TileFill{Pattern: true, Foreground: ppt2Color(record[13]), Back: ppt2Color(record[15])}
+			item.Tile = &TileFill{Pattern: true, Mask: &mask, Foreground: ppt2Color(palette, record[13]), Back: ppt2Color(palette, record[15])}
 			item.Style.Filled = false
 		}
 		switch kind {
 		case 0:
 			item.Kind = Line
-			item.Paths = []slidegeom.Path{{Segments: []slidegeom.Segment{
-				{Op: slidegeom.MoveTo, Points: [3]slidegeom.Point{slidegeom.Point{X: 0, Y: 0}}},
-				{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{slidegeom.Point{X: box.W, Y: box.H}}},
-			}}}
+			item.Transform = slidegeom.Translate(box.X, box.Y)
+			item.Line = ppt2Line(record[16], record[18], item.Style.StrokeWidth, right-left, bottom-top)
 		case 1:
 			item.Kind = Rectangle
+			if d.picture != nil {
+				item.Image = d.picture(binary.LittleEndian.Uint16(record[20:]))
+				if !item.Image.Empty() {
+					item.Style, item.Tile = ShapeStyle{}, nil
+				}
+			}
 		case 2, 3:
 			item.Kind = shapeTextBox
-			if textIndex < len(texts) && texts[textIndex] != "" {
-				text := texts[textIndex]
-				item.Text = text
-				item.TextBox = &TextBox{AllowOverflow: true, Paragraphs: []TextParagraph{{Text: text, FontSize: 18}}}
+			if item.Style.Filled || item.Style.Stroked || item.Tile != nil {
+				item.Kind = Rectangle
+			}
+			if textIndex < len(texts) && (!master || i != 0) {
+				assignPPT2Text(&item, texts[textIndex], palette)
+				if item.TextBox != nil {
+					item.TextBox.NoWrap = kind == 3 && paintFlags&0x10 != 0
+				}
 			}
 			textIndex++
 		default:
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 frame type %d", ErrUnsupportedLayout, kind)
 		}
-		if item.Kind != shapeTextBox && item.Tile == nil && !item.Style.Filled && !item.Style.Stroked {
+		if item.Kind != shapeTextBox && item.Tile == nil && item.Image.Empty() && !item.Style.Filled && !item.Style.Stroked {
 			continue
 		}
 		elements = append(elements, item)
 	}
 	if !master {
-		var unmatched []string
-		for _, text := range texts[textIndex:] {
-			if text != "" {
-				unmatched = append(unmatched, text)
+		var unmatched ppt2TextBlock
+		var text strings.Builder
+		for _, block := range texts[min(textIndex, len(texts)):] {
+			if block.text == "" {
+				continue
 			}
+			if text.Len() != 0 {
+				text.WriteString("\n\n")
+				unmatched.paragraphs = append(unmatched.paragraphs, TextParagraph{FontSize: 18})
+			}
+			text.WriteString(block.text)
+			unmatched.paragraphs = append(unmatched.paragraphs, block.paragraphs...)
 		}
-		if len(unmatched) != 0 {
-			text := strings.Join(unmatched, "\n\n")
-			elements = append(elements, Element{
-				Text: text, TextBox: &TextBox{AllowOverflow: true, Paragraphs: []TextParagraph{{Text: text, FontSize: 18}}},
-				Kind: shapeTextBox, Width: max(36, d.width-72), Height: max(36, d.height-72),
-				Transform: slidegeom.Translate(36, 36),
-			})
+		if text.Len() != 0 {
+			unmatched.text = text.String()
+			item := Element{Kind: shapeTextBox, Width: max(36, d.width-72), Height: max(36, d.height-72), Transform: slidegeom.Translate(36, 36)}
+			assignPPT2Text(&item, unmatched, palette)
+			elements = append(elements, item)
 		}
 	}
 	return elements, nil
 }
 
-func ppt2Color(index byte) uint32 {
-	// PowerPoint 2.0 stores scheme indices in frames. Until a slide scheme is
-	// available, map the two invariant palette entries and use black otherwise.
+func ppt2Color(palette []byte, index byte) uint32 {
+	if color, ok := ppt4PaletteColor(palette, uint16(index)); ok {
+		return color
+	}
 	if index == 4 {
 		return 0xffffff
 	}
@@ -347,31 +371,32 @@ var ppt2Patterns = [][4]uint16{
 	{0x0008, 0x142a, 0x552a, 0x1408},
 }
 
-func ppt2Pattern(id byte) (officeart.Picture, error) {
+func ppt2Pattern(id byte) ([8]byte, error) {
+	var mask [8]byte
 	if id == 0 || int(id) > len(ppt2Patterns) {
-		return officeart.Picture{}, fmt.Errorf("%w: PowerPoint 2.0 pattern %d", ErrUnsupportedLayout, id)
+		return mask, fmt.Errorf("%w: PowerPoint 2.0 pattern %d", ErrUnsupportedLayout, id)
 	}
-	img := image.NewGray(image.Rect(0, 0, 8, 8))
-	for y := range 8 {
-		word := ppt2Patterns[id-1][y/2]
-		row := byte(word >> 8)
-		if y%2 != 0 {
-			row = byte(word)
-		}
-		for x := range 8 {
-			if row&(1<<x) != 0 {
-				img.SetGray(x, y, color.Gray{Y: 255})
-			}
-		}
+	for i, word := range ppt2Patterns[id-1] {
+		mask[2*i], mask[2*i+1] = byte(word>>8), byte(word)
 	}
-	var raster bytes.Buffer
-	if err := png.Encode(&raster, img); err != nil {
-		return officeart.Picture{}, err
-	}
-	return officeart.Picture{Raster: raster.Bytes()}, nil
+	return mask, nil
 }
 
-func (d *ppt2Deck) textBlocks(zoneID int) ([]string, error) {
+type ppt2TextBlock struct {
+	text       string
+	paragraphs []TextParagraph
+}
+
+func assignPPT2Text(item *Element, text ppt2TextBlock, palette []byte) {
+	if text.text == "" {
+		return
+	}
+	item.Text = text.text
+	item.TextColor, _ = ppt4PaletteColor(palette, 1)
+	item.TextBox = &TextBox{AllowOverflow: true, Paragraphs: text.paragraphs}
+}
+
+func (d *ppt2Deck) textBlocks(zoneID int, palette []byte) ([]ppt2TextBlock, error) {
 	data, ok := d.zone(zoneID)
 	if !ok {
 		return nil, malformed("missing PowerPoint 2.0 text zone %d", zoneID)
@@ -379,7 +404,7 @@ func (d *ppt2Deck) textBlocks(zoneID int) ([]string, error) {
 	if len(data) > ppt2MaxTextBytes {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 text zone exceeds limit", ErrUnsupportedLayout)
 	}
-	var blocks []string
+	var blocks []ppt2TextBlock
 	for offset := 0; offset < len(data); {
 		if len(data)-offset < 32 {
 			break // allocator padding at the end of a zone
@@ -406,6 +431,27 @@ func (d *ppt2Deck) textBlocks(zoneID int) ([]string, error) {
 		if fontCount > (len(data)-cursor)/14 {
 			return nil, malformed("PowerPoint 2.0 character-format list exceeds text zone")
 		}
+		characters := make([]ppt4CharacterStyle, 0, fontCount)
+		for i := range fontCount {
+			record := data[cursor+i*14:]
+			flags := binary.LittleEndian.Uint16(record[6:])
+			run := ppt4CharacterStyle{
+				count:  uint32(binary.LittleEndian.Uint16(record)),
+				size:   float64(binary.LittleEndian.Uint16(record[4:])),
+				shadow: flags&0x10 != 0,
+			}
+			if id := int(binary.LittleEndian.Uint16(record[2:])); id < len(d.fonts) {
+				run.font = d.fonts[id]
+			}
+			run.font.style |= flags & 3
+			if color, ok := ppt4PaletteColor(palette, uint16(record[8])); ok {
+				run.color = TextColor{RGB: color, Set: true}
+			}
+			if run.size > 4000 {
+				run.size = 0
+			}
+			characters = append(characters, run)
+		}
 		cursor += fontCount * 14
 		if cursor+8 > len(data) {
 			return nil, malformed("truncated PowerPoint 2.0 ruler header")
@@ -420,12 +466,34 @@ func (d *ppt2Deck) textBlocks(zoneID int) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode PowerPoint 2.0 text: %w", err)
 		}
-		text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\r", "\n"))
-		blocks = append(blocks, text)
+		text := strings.TrimSpace(ppt4LineBreaks.Replace(string(decoded)))
+		align := binary.LittleEndian.Uint16(data[offset+26:])
+		styles := ppt2TextParagraphStyles(raw, align)
+		paragraphs := ppt4TextParagraphs(raw, text, characters, styles, charmap.Windows1252)
+		blocks = append(blocks, ppt2TextBlock{text: text, paragraphs: paragraphs})
 		if cursor <= offset {
 			return nil, malformed("PowerPoint 2.0 text zone did not advance")
 		}
 		offset = cursor
 	}
 	return blocks, nil
+}
+
+func ppt2TextParagraphStyles(raw []byte, align uint16) []ppt4ParagraphStyle {
+	var styles []ppt4ParagraphStyle
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '\r', '\n':
+			if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+			}
+			styles = append(styles, ppt4ParagraphStyle{count: uint32(i + 1 - start), alignment: align})
+			start = i + 1
+		}
+	}
+	if start < len(raw) {
+		styles = append(styles, ppt4ParagraphStyle{count: uint32(len(raw) - start), alignment: align})
+	}
+	return styles
 }

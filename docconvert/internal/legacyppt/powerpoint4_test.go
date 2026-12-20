@@ -127,6 +127,8 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	addBlock := func(text string, bounds [4]int16) {
 		start := len(zone)
 		zone = append(zone, make([]byte, 60)...)
+		binary.LittleEndian.PutUint16(zone[start:], 4)
+		binary.LittleEndian.PutUint16(zone[start+2:], 3)
 		for i, value := range bounds {
 			binary.LittleEndian.PutUint16(zone[start+10+i*2:], uint16(value*8))
 		}
@@ -142,13 +144,22 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 			header := make([]byte, 12)
 			binary.LittleEndian.PutUint16(header, record.kind)
 			binary.LittleEndian.PutUint16(header[6:], record.stride)
+			if record.kind == 24 && text != "" {
+				binary.LittleEndian.PutUint32(header[8:], 1)
+				zone = append(zone, header...)
+				paragraph := make([]byte, 26)
+				binary.LittleEndian.PutUint32(paragraph, uint32(len(text)))
+				zone = append(zone, paragraph...)
+				continue
+			}
 			zone = append(zone, header...)
 		}
 	}
 	addBlock("Visible", [4]int16{80, 160, 480, 240})
 	addBlock("", [4]int16{240, 320, 560, 400})
 
-	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, nil, binary.LittleEndian)
+	rulers := map[uint16]ppt4Ruler{3: {left: [5]int16{112}, first: [5]int16{96}}}
+	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, nil, rulers, binary.LittleEndian)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +174,9 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 		if got[i].Text != want[i].Text || got[i].Bounds != want[i].Bounds {
 			t.Errorf("block %d = %+v, want text and bounds %+v", i, got[i], want[i])
 		}
+	}
+	if p := got[0].Paragraphs[0]; p.LeftMargin != 14 || p.FirstMargin != 12 {
+		t.Fatalf("Windows text block uses the wrong ruler: %+v", p)
 	}
 }
 
@@ -578,7 +592,7 @@ func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	for _, element := range slides[0].Elements {
 		if element.TextBox != nil && len(element.TextBox.Paragraphs) == 2 && element.TextBox.Paragraphs[0].FontSize == 28 &&
 			element.TextBox.Paragraphs[0].Alignment == AlignRight && element.TextBox.Paragraphs[0].LineSpacing == 100 &&
-			element.TextBox.Paragraphs[0].After == 20 {
+			element.TextBox.Paragraphs[0].Before == 20 && element.TextBox.Paragraphs[0].After == 0 {
 			paragraphStyles = true
 		}
 	}

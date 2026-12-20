@@ -56,27 +56,8 @@ func (d *ppt95Artwork) font(id uint16) ppt95Font {
 }
 
 func ppt95Bullet(mark byte, font ppt95Font) rune {
-	switch strings.ToLower(font.family) {
-	case "monotype sorts", "zapf dingbats", "zapfdingbats":
-		switch mark {
-		case 'l':
-			return '●'
-		case 'n':
-			return '■'
-		case 's':
-			return '▲'
-		case 't':
-			return '▼'
-		case 'u':
-			return '◆'
-		case 'v':
-			return '❖'
-		case 'y':
-			return '❙'
-		case 'z':
-			return '❚'
-		}
-		return '•'
+	if bullet, ok := dingbatListBullet(mark, font.family); ok {
+		return bullet
 	}
 	if font.charset == 2 && !strings.EqualFold(font.family, "Wingdings") {
 		return '•'

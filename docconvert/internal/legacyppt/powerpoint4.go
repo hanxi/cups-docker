@@ -159,6 +159,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 	schemeTable := zone(readU32(document, 82))
 	version := readU32(stream, 4)
 	fonts := ppt4Fonts(zone(readU32(document, 98)), zone, file.order, version)
+	rulers := ppt4Rulers(zone(readU32(document, 78)), zone, file.order, version)
 	menu := zone(readU32(document, 86))
 	var userColors []byte
 	if len(menu) >= 48 {
@@ -179,7 +180,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 			if len(masterContent) >= 38 {
 				masterPalette = ppt4SlideColors(schemeTable, readU16(masterContent, 20), zone, userColors, file.order, version)
 				text := zone(readU32(masterContent, 0))
-				blocks, _, err := ppt4StructuredTextBlocks(ctx, text, originX, originY, masterPalette, fonts, file.order)
+				blocks, _, err := ppt4StructuredTextBlocks(ctx, text, originX, originY, masterPalette, fonts, rulers, file.order)
 				if err != nil {
 					return nil, false
 				}
@@ -220,7 +221,7 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 		structured := false
 		var err error
 		if len(textZone) > 0 {
-			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, originX, originY, colorScheme, fonts, file.order)
+			blocks, structured, err = ppt4StructuredTextBlocks(ctx, textZone, originX, originY, colorScheme, fonts, rulers, file.order)
 			if err != nil {
 				return nil, false
 			}
@@ -274,19 +275,27 @@ type ppt4ParagraphStyle struct {
 	count       uint32
 	alignment   uint16
 	lineSpacing int16
+	before      int16
 	after       int16
+	left, first float64
+	tabs        []TextTabStop
+	bullet      rune
+	bulletSize  int16
+	bulletColor TextColor
 }
 
-func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64, colorScheme []byte, fonts []ppt4Font, order binary.ByteOrder) ([]ppt4TextBlock, bool, error) {
+func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY float64, colorScheme []byte, fonts []ppt4Font, rulers map[uint16]ppt4Ruler, order binary.ByteOrder) ([]ppt4TextBlock, bool, error) {
 	const (
 		maxBlocks    = 512
 		maxTextBytes = 128 << 10
 	)
 	firstBlockOffset, preambleSize, boundsOffset := 12, 60, 10
+	rulerOffset := 2 // The Windows parser includes the preceding two bytes in each block.
 	codepage := charmap.Windows1252
 	mac := order == binary.BigEndian
 	if mac {
 		firstBlockOffset, preambleSize, boundsOffset = 14, 58, 8
+		rulerOffset = 0
 		codepage = charmap.Macintosh
 	}
 	if len(zone) < firstBlockOffset+preambleSize {
@@ -308,6 +317,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 		}
 		var characterStyles []ppt4CharacterStyle
 		var paragraphStyles []ppt4ParagraphStyle
+		ruler := rulers[order.Uint16(zone[offset+rulerOffset:])]
 		for list := 0; list < 2; list++ {
 			if next+12 > len(zone) {
 				return nil, false, nil
@@ -337,10 +347,7 @@ func ppt4StructuredTextBlocks(ctx context.Context, zone []byte, originX, originY
 					characterStyles = append(characterStyles, ppt4CharacterStyleFromRecord(record, colorScheme, fonts, order))
 					continue
 				}
-				paragraphStyles = append(paragraphStyles, ppt4ParagraphStyle{
-					count: order.Uint32(record), alignment: order.Uint16(record[18:20]),
-					lineSpacing: int16(order.Uint16(record[20:22])), after: int16(order.Uint16(record[22:24])),
-				})
+				paragraphStyles = append(paragraphStyles, ruler.paragraph(record, colorScheme, fonts, order, codepage))
 			}
 			next += 12 + int(extent)
 		}
@@ -435,7 +442,10 @@ func ppt4TextParagraphs(raw []byte, text string, characters []ppt4CharacterStyle
 				if style.alignment <= AlignJustify {
 					paragraph.Alignment = style.alignment
 				}
-				paragraph.LineSpacing, paragraph.After = style.lineSpacing, style.after
+				paragraph.LineSpacing, paragraph.Before, paragraph.After = style.lineSpacing, style.before, style.after
+				paragraph.LeftMargin, paragraph.FirstMargin = style.left, style.first
+				paragraph.TabStops = style.tabs
+				paragraph.Bullet, paragraph.BulletSize, paragraph.BulletColor = style.bullet, style.bulletSize, style.bulletColor
 				// The character runs cover the entire block, including each
 				// paragraph terminator. Keep the cursor across paragraphs.
 				for styleIndex < len(characters) && runStart < charEnd {

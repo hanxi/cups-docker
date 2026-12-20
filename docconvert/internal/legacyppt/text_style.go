@@ -305,6 +305,54 @@ func ListBullet(mark rune, family string) rune {
 	return mark
 }
 
+func dingbatListBullet(mark byte, family string) (rune, bool) {
+	switch strings.ToLower(family) {
+	case "wingdings 2":
+		switch {
+		case mark == 0x69:
+			return '⓪', true
+		case mark >= 0x6a && mark <= 0x73:
+			return '①' + rune(mark-0x6a), true
+		case mark == 0x98:
+			return '⬤', true
+		case mark == 0xa2:
+			return '■', true
+		}
+	case "wingdings 3":
+		switch mark {
+		case 'p':
+			return '▲', true
+		case 'q':
+			return '▼', true
+		case 't':
+			return '◄', true
+		case 'u':
+			return '►', true
+		}
+	case "monotype sorts", "zapf dingbats", "zapfdingbats":
+		switch mark {
+		case 'l':
+			return '●', true
+		case 'n':
+			return '■', true
+		case 's':
+			return '▲', true
+		case 't':
+			return '▼', true
+		case 'u':
+			return '◆', true
+		case 'v':
+			return '❖', true
+		case 'y':
+			return '❙', true
+		case 'z':
+			return '❚', true
+		}
+		return '•', true
+	}
+	return 0, false
+}
+
 func (r *textStyleReader) characterProperties(fontMaps ...map[uint16]string) characterProperties {
 	mask := r.u32()
 	const characterStyle = 1 | 2 | 4 | 1<<4 | 1<<5 | 1<<7 | 1<<9 | 0xf<<10

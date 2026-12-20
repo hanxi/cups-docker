@@ -145,6 +145,13 @@ Candidate commit `3031914` compared the seven Office and OFD fixtures above plus
 
 In a separate test of `SimpleScatterChart.xls` in the same LibreOffice 26.8.3.1 installation, the base font set produced three pages. Installing Carlito and Caladea produced two pages. Both runs used the same document, LibreOffice version, and export command, with a fresh profile for each run. Record the reference environment's fonts when reviewing scatter-chart pagination.
 
+Candidate commit `dd38c97` used the published amd64 `v0.2.34` combined image as the pre-upgrade reference. Its `/api/convert` generated reference PDFs for the seven baseline formats above, plus `SimpleScatterChart.xls` and `Word6_sections2.doc`. Native Go and WASM matched across 17 pages from the nine fixtures. Each of the seven baseline fixtures matched the old release in page count and visible character count. All 17 pairs compared by page number differed at 72 DPI. An independent MuPDF 1.25.5 review found the following layout differences.
+
+- The old `SimpleScatterChart.xls` output has three pages, with page 2 containing only the right edge of the embedded chart. The candidate places the full embedded chart on page 1 and the standalone chart on page 2. MuPDF extracted the same non-whitespace characters from both PDFs. The chart frame, legend position and spacing still differ.
+- Both outputs for `Word6_sections2.doc` have two pages and preserve the horizontal lines around the heading. The old footer uses the conversion's temporary path. The candidate uses the original path saved in the document. After excluding the two footer paths in each PDF, MuPDF extracted the same non-whitespace characters with the same counts. Line wrapping, paragraph spacing and indentation still differ.
+- Both versions preserve the searchable red `This one is red` on page 1 of `SampleSS.xls` and `SampleSS.xlsx`. Both preserve the green italic text on page 1 of `SampleShow.ppt`. The small bullet on page 2 still differs in font weight.
+- The page count and non-whitespace character counts match for `hello.ofd`. The old output uses KaiTi for the blue English title. Some glyphs overlap when the candidate uses its Noto Sans SC fallback. This fixture still needs browser layout acceptance.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

@@ -74,6 +74,9 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	if err := doc.readRegions(int(count), int(footnotes), int(headers), 0, 0, 0); err != nil {
 		return nil, err
 	}
+	if err := doc.readFlatParagraphs(data); err != nil {
+		return nil, err
+	}
 	ranges, err := flatWordSections(data, int(count), version == 33)
 	if err != nil {
 		return nil, err

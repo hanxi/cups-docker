@@ -143,8 +143,9 @@ type document struct {
 	// btePapx is the PlcfBtePapx: fcs (n+1) and page numbers (n) of the
 	// paragraph-property FKPs. Nil when unavailable (Word 6/95, or a file
 	// without one), in which case rowEnd reports !ok.
-	bteFc []uint32
-	btePn []uint32
+	bteFc               []uint32
+	btePn               []uint32
+	flatParagraphStyles *[256]paraProps
 
 	floating    map[int]FloatingPicture
 	textboxes   []textBoxRange
@@ -608,6 +609,9 @@ type paraProps struct {
 // paraPropsAt returns the properties of the paragraph containing index i.
 // Word 6/95 and files without an FKP use the paragraph marks alone.
 func (d *document) paraPropsAt(i int) (paraProps, error) {
+	if d.flatParagraphStyles != nil {
+		return d.flatParagraphAt(i)
+	}
 	if d.bteFc == nil {
 		return paraProps{}, nil
 	}

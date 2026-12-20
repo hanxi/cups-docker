@@ -295,6 +295,9 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 				return nil, err
 			}
 		}
+		if d.flatParagraphStyles != nil && ch == '\n' && i > start && d.text[i-1] == '\r' {
+			continue // Word 1/2 encodes one paragraph mark as CRLF.
+		}
 		if paragraphStart {
 			var err error
 			props, err = d.paraPropsAt(i)

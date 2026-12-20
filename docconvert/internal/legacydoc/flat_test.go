@@ -170,3 +170,55 @@ func TestFlatWord2ReadsHeaderAndFooterAfterFootnotes(t *testing.T) {
 		t.Fatalf("unexpected body: %+v", blocks)
 	}
 }
+
+func TestFlatWordParagraphPropertiesFromFormattingPage(t *testing.T) {
+	const body = "Centered\r\nRight\r\n"
+	le := binary.LittleEndian
+	data := make([]byte, 2*fkpSize)
+	copy(data[flatWordHeaderSize:], body)
+	le.PutUint16(data, flatWord2Signature)
+	le.PutUint16(data[2:], 45)
+	le.PutUint32(data[fib6FcMin:], flatWordHeaderSize)
+	le.PutUint32(data[fib6FcMac:], flatWordHeaderSize+uint32(len(body)))
+	le.PutUint32(data[fib6CcpText:], uint32(len(body)))
+	fkp := data[fkpSize:]
+	le.PutUint32(fkp, flatWordHeaderSize)
+	le.PutUint32(fkp[4:], flatWordHeaderSize+uint32(len("Centered\r\n")))
+	le.PutUint32(fkp[8:], flatWordHeaderSize+uint32(len(body)))
+	fkp[12], fkp[13], fkp[511] = 200, 220, 2
+	copy(fkp[400:], []byte{7, 0, 0, 0, 0, 0, 0, 0, 5, 1, 21, 120, 0, 8, 1})
+	copy(fkp[440:], []byte{6, 0, 0, 0, 0, 0, 0, 0, 5, 2, 9, 1, 0})
+	le.PutUint32(data[0xa6:], uint32(len(data)))
+	le.PutUint16(data[0xaa:], 10)
+	bins := make([]byte, 10)
+	le.PutUint32(bins, flatWordHeaderSize)
+	le.PutUint32(bins[4:], flatWordHeaderSize+uint32(len(body)))
+	le.PutUint16(bins[8:], 1)
+
+	sections, err := Read(t.Context(), append(data, bins...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := sections[0].Blocks
+	if len(blocks) != 2 || blocks[0].Alignment != "center" || blocks[0].BeforeSpacing != 6 ||
+		!blocks[0].KeepWithNext || blocks[1].Alignment != "right" || !blocks[1].PageBreakBefore {
+		t.Fatalf("unexpected styles: %+v", blocks)
+	}
+}
+
+func TestFlatWordParagraphStyleInheritance(t *testing.T) {
+	sheet := []byte{0, 0, 2, 0, 2, 0} // No standard prefix, names, or character styles.
+	normal := []byte{10, 0, 0, 0, 0, 0, 0, 0, 22, 100, 0}
+	child := []byte{9, 1, 0, 0, 0, 0, 0, 0, 5, 2}
+	sheet = binary.LittleEndian.AppendUint16(sheet, uint16(2+len(normal)+len(child)))
+	sheet = append(sheet, normal...)
+	sheet = append(sheet, child...)
+	sheet = append(sheet, 2, 0, 0, 222, 1, 0) // Style 1 is based on Normal.
+	styles, err := flatWordParaStyles(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := styles[1]; p.alignment != "right" || p.spacing.after != 100 || !p.spacing.hasAfter {
+		t.Fatalf("unexpected inherited style: %+v", p)
+	}
+}

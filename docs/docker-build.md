@@ -111,6 +111,8 @@ PDF.js 加载或渲染某一页失败时，浏览器用 Go WASM 渲染该 PDF �
 
 候选提交 `9ea78c1` 的 Web、Web Lite 和独立 CUPS 镜像均完成 `linux/arm/v7` 构建。Web 和 Web Lite 在 QEMU 中启动，版本接口和 gzip 压缩的 WASM 资源响应正常。Lite 的 32 位 ARM 可执行文件为 15,138,978 字节，低于 20 MiB 上限。独立 CUPS 的 32 位 `cupsd` 在 QEMU 中通过 `cupsd -t` 配置检查。
 
+候选提交 `06721dc` 在 BuildKit 中重建了 ARM64 的 Web、Web Lite 和独立 CUPS，以及 ARMv7 的 Web Lite。ARM64 Web 和两个 ARM Lite 运行时在 QEMU 中均能启动，版本接口和 gzip 压缩的 WASM 资源响应正常。ARM64 的 `cupsd -t` 通过。Lite 的 ARM64 和 ARMv7 可执行文件分别为 14,745,762 和 15,138,978 字节。以同批 ARM64 Web 和 CUPS 镜像生成的两个 FPK 均通过结构和 SHA-256 校验。
+
 交接候选 `c3b6dc6` 通过 Go 文档库测试、完整版和 Lite 服务端测试及 95 项前端测试。60 份文档样本的 372 页通过原生 Go 与浏览器 WASM 的一致性检查，PDF 水印、修复和图像版也各通过一页。该提交重建了三个 amd64 镜像，Web 与 CUPS 的 amd64 FPK 通过结构和 SHA-256 校验。Web Lite 的 amd64、arm64 和 arm/v7 可执行文件分别为 15,667,362、14,745,762 和 15,138,978 字节。
 
 同一候选通过桥接 Compose 与无头 Chromium 145 的打印联调。完整版的原文档回退经过用户确认，Lite 拒绝服务端接收源文档，八份浏览器转换产物的 14 页预览与实际提交给 CUPS 的可搜索 PDF 一致。矢量修复和图像版确认也通过联调。

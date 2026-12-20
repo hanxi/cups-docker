@@ -6,18 +6,26 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the built images to the configured registries
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: write
 
+env:
+  PUBLISH_IMAGES: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || 'false' }}
+
 jobs:
   build:
-    name: Build and push cups-web
+    name: Build and verify cups-web images
     runs-on: ubuntu-latest
     env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ (github.event_name == 'push' || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
+      DOCKERHUB_TOKEN: ${{ (github.event_name == 'push' || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
     steps:
       - name: Free disk space
         run: |
@@ -69,6 +77,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GHCR
+        if: env.PUBLISH_IMAGES == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -76,7 +85,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to Docker Hub
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        if: env.PUBLISH_IMAGES == 'true' && env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@v3
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
@@ -85,21 +94,23 @@ jobs:
       - name: Generate tags
         id: tags
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          TAG_VER="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
-          IS_TAG="${{ github.ref_type == 'tag' && 'true' || 'false' }}"
+          REPO_LOWER=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          TAG_VER=dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG_VER="$GITHUB_REF_NAME"
+          fi
 
           tags_for() {
             local suffix="$1"
             local tags="ghcr.io/${REPO_LOWER}:${TAG_VER}${suffix}"
-            if [ "$IS_TAG" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
               tags="$tags,ghcr.io/${REPO_LOWER}:latest${suffix}"
             fi
             if [ -n "$DOCKERHUB_USERNAME" ]; then
               local dh_user
               dh_user=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
               tags="$tags,${dh_user}/cups-web:${TAG_VER}${suffix}"
-              if [ "$IS_TAG" = "true" ]; then
+              if [ "$GITHUB_REF_TYPE" = tag ]; then
                 tags="$tags,${dh_user}/cups-web:latest${suffix}"
               fi
             fi
@@ -111,14 +122,14 @@ jobs:
           echo "cups_tags=$(tags_for -cups)" >> "$GITHUB_OUTPUT"
           echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push cups-web (Web only, multi-arch)
+      - name: Build Web (multi-arch)
         uses: docker/build-push-action@v6
         with:
           context: ./
           file: ./Dockerfile
           target: web-runtime
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
@@ -128,20 +139,20 @@ jobs:
             type=gha,scope=cups-web-web
           cache-to: type=gha,scope=cups-web-web,mode=max
 
-      - name: Build and push standalone CUPS (multi-arch)
+      - name: Build standalone CUPS (multi-arch)
         uses: docker/build-push-action@v6
         with:
           context: ./
           file: ./Dockerfile
           target: cups-runtime
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
           tags: ${{ steps.tags.outputs.cups_tags }}
           cache-from: |
             type=gha,scope=cups-web-cups
           cache-to: type=gha,scope=cups-web-cups,mode=max
 
-      - name: Build and push Web Lite preview (multi-arch)
+      - name: Build Web Lite preview (multi-arch)
         if: github.ref_type != 'tag'
         uses: docker/build-push-action@v6
         with:
@@ -149,7 +160,7 @@ jobs:
           file: ./Dockerfile
           target: web-lite-runtime
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
@@ -160,11 +171,15 @@ jobs:
           cache-to: type=gha,scope=cups-web-web-lite,mode=max
 
   output:
-    name: Output pushed image refs
+    name: Report Docker build result
     runs-on: ubuntu-latest
     needs:
       - build
     steps:
-      - name: Output pushed image refs
+      - name: Report Docker build result
         run: |
-          echo "Build and push completed successfully."
+          if [ "$PUBLISH_IMAGES" = true ]; then
+            echo "Docker images built and pushed successfully."
+          else
+            echo "Docker image verification completed successfully."
+          fi

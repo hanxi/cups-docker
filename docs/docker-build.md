@@ -82,11 +82,13 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 | Web Lite | 构建 `web-lite-runtime`，验证三个架构的服务端二进制不超过 20 MiB，并验证上传成品 PDF 成功、上传源文档被拒绝 | 开发镜像 `dev-web-lite` |
 | 飞牛 Web 与 CUPS FPK | 从两个运行镜像分别打包，运行 `integrations/fnos/smoke.py` 校验两种架构的四个包，在飞牛设备上复验安装、升级、USB 打印及 AirPrint | `build-release.yml` 上传四个 FPK 及 SHA-256 校验文件 |
 
-开发分支先运行原生 Go、浏览器打印及上传确认、Go/WASM 回归和 Lite 接口测试。可在该分支手动运行 `build-release.yml` 构建与下载 FPK 检查产物。正式镜像和 Release 走仓库现有的版本标签流程。两类 Compose 部署见上文，飞牛从旧集成包迁移见 [飞牛安装与构建](fnos.md)。
+开发分支先运行原生 Go、浏览器打印及上传确认、Go/WASM 回归和 Lite 接口测试。手动运行 `build-release.yml` 可构建并下载 FPK。手动运行 `docker-publish.yml` 默认只构建验证镜像，显式开启 `publish` 才推送镜像。正式镜像和 Release 走仓库现有的版本标签流程。两类 Compose 部署见上文，飞牛从旧集成包迁移见 [飞牛安装与构建](fnos.md)。
 
 旧格式细节集中记录在下方。已知差异包括 Excel 的三维图表与多轴组合图、早期 PowerPoint 的部分母版效果和嵌入对象，以及旧 Word 混合字体、分栏和脚注的分页。OFD 文件未嵌入专用字体时可能采用替代字形。原生 Go 与 WASM 比对验证两端一致，版式与独立参考 PDF 另行对照。Web Lite 保持预览，直到浏览器版式验收通过。
 
-候选提交 `b8600ae` 的本地演练通过 amd64 三个镜像的构建和桥接 Compose 联调。Web 将测试文本转换为 PDF 并提交到独立 CUPS 的虚拟 PDF 队列。切换到 Lite 后，源文本被拒绝，成品 PDF 提交成功。amd64 的 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。arm64 FPK 留给 CI 构建和检查，两种架构的安装、升级和外设打印仍需飞牛真机验收。
+候选提交 `b8600ae` 的本地演练通过 amd64 三个镜像的构建和桥接 Compose 联调。Web 将测试文本转换为 PDF 并提交到独立 CUPS 的虚拟 PDF 队列。切换到 Lite 后，源文本被拒绝，成品 PDF 提交成功。amd64 的 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。
+
+候选提交 `5552cb6` 的 Web、Web Lite 和独立 CUPS 镜像均在 BuildKit 的 ARM 模拟环境中完成 arm64 构建。Web 和 Web Lite 在 ARM 模拟环境中启动，成功返回版本和 WASM 资源。Lite 的 arm64 可执行文件为 14,745,762 字节，低于 20 MiB 上限。arm64 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。安装、升级和外设打印仍需两种架构的飞牛真机验收。
 
 ## 版本管理
 

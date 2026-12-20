@@ -112,16 +112,22 @@ connect_web() {
 }
 
 submit_pdf() {
-  local id
+  local id spool_file
   id=$("${request[@]}" "${auth[@]}" --form "file=@$work/prepared.pdf;type=application/pdf" \
     --form-string "printer=$printer" "$base/api/print" | jq -er 'select(.ok and .pages > 0) | .jobId')
   id=${id##*/}
   [[ $id =~ ^[0-9]+$ ]]
   "${compose[@]}" exec -T cups lpstat -W all -o SmokePDF |
     awk -v job="SmokePDF-$id" '$1 == job {found = 1} END {exit !found}'
+  printf -v spool_file '/var/spool/cups/d%05d-001' "$id"
+  "${compose[@]}" exec -T -u 0 cups cat "$spool_file" | cmp "$work/prepared.pdf" -
 }
 
 "${compose[@]}" up --wait --wait-timeout 120 --pull never
+"${compose[@]}" exec -T cups cupsctl PreserveJobFiles=Yes
+export SMOKE_CUPS_CONTAINER
+SMOKE_CUPS_CONTAINER=$("${compose[@]}" ps -q cups)
+[[ -n $SMOKE_CUPS_CONTAINER ]]
 model=$("${compose[@]}" exec -T cups lpinfo -m |
   awk 'tolower($1) ~ /cups-pdf/ && !model {model=$1} END {if (!model) exit 1; print model}')
 "${compose[@]}" exec -T cups lpadmin -p SmokePDF -E -v cups-pdf:/ -m "$model"
@@ -130,7 +136,7 @@ connect_web
 "${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
 submit_pdf
-echo "Web converted a document and submitted the PDF to CUPS over $transport."
+echo "Web converted a document and CUPS received the exact PDF over $transport."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
   node "$root/scripts/release/smoke-browser.mjs" "$base" web
@@ -144,7 +150,7 @@ status=$(curl --silent --show-error --max-time 30 --output "$work/rejected.json"
 [[ $status == 415 ]]
 jq -e '.error | contains("prepared PDF")' "$work/rejected.json" >/dev/null
 submit_pdf
-echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS over $transport."
+echo "Web Lite rejected the source document and CUPS received the exact prepared PDF over $transport."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
   node "$root/scripts/release/smoke-browser.mjs" "$base" lite

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -83,6 +84,17 @@ async function submittedFile(request) {
   return uploadedFiles[0]
 }
 
+function verifyCUPSJob(jobURI, pdf) {
+  const id = String(jobURI).split('/').at(-1)
+  assert.match(id, /^\d+$/)
+  const container = process.env.SMOKE_CUPS_CONTAINER
+  if (!container) return
+  const spool = `/var/spool/cups/d${id.padStart(5, '0')}-001`
+  const output = execFileSync('docker', ['exec', '--user', '0', container, 'sha256sum', spool], { encoding: 'utf8' })
+  assert.equal(output.split(/\s+/)[0], createHash('sha256').update(pdf).digest('hex'),
+    `CUPS spool for job ${id} contains the submitted PDF`)
+}
+
 async function printPreview(page, expectedPages, hashPreview = previewHash) {
   await page.waitForFunction(() => Array.from(document.querySelectorAll('canvas')).some(canvas => {
     if (!canvas.style.width || !canvas.getBoundingClientRect().width) return false
@@ -103,7 +115,7 @@ async function printPreview(page, expectedPages, hashPreview = previewHash) {
   const result = await response.json()
   assert.equal(result.ok, true)
   assert.equal(result.pages, expectedPages)
-  assert.match(String(result.jobId).split('/').at(-1), /^\d+$/)
+  verifyCUPSJob(result.jobId, pdf)
   return pdf
 }
 
@@ -194,9 +206,11 @@ async function checkFixture(context, file, expectedPages) {
         page.getByRole('button', { name: 'Confirm printing', exact: true }).click()
       ])
       assert.ok(response.ok(), `reprint returned ${response.status()}: ${await response.text()}`)
-      assert.equal((await response.json()).pages, expectedPages)
+      const result = await response.json()
+      assert.equal(result.pages, expectedPages)
       const reprinted = await submittedFile(response.request())
       assert.deepEqual(Buffer.from(await reprinted.arrayBuffer()), pdf, 'reprint submits the saved prepared PDF unchanged')
+      verifyCUPSJob(result.jobId, pdf)
       console.log('Web Lite history reprint submitted the saved PDF unchanged.')
     }
   })

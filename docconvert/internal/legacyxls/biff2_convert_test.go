@@ -3,6 +3,8 @@ package legacyxls
 import (
 	"context"
 	"encoding/binary"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -44,5 +46,26 @@ func TestConvertRawBIFF2Workbook(t *testing.T) {
 	value, err := book.GetCellValue("Sheet1", "A1")
 	if err != nil || value != "test" {
 		t.Fatalf("A1 = %q, error = %v", value, err)
+	}
+}
+
+func TestExcel3WorkbookAppliesSavedNumberFormat(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/testEXCEL_3.xls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workbook, err := Convert(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(workbook.Cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	// The source RK value is 376.2 and its saved format has no decimal places.
+	value, err := book.GetCellValue("Sheet1", "C6")
+	if err != nil || strings.TrimSpace(value) != "376" {
+		t.Fatalf("C6 = %q, error = %v", value, err)
 	}
 }

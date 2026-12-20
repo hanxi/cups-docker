@@ -16,7 +16,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"strconv"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/extraction"
@@ -110,8 +109,6 @@ func Read(ctx context.Context, stream []byte, sink Sink) error {
 
 // ReadOld reads a pre-OLE2 Excel 2.x–4.0 worksheet stream (BIFF2/3/4).
 // These files contain one worksheet and use version-specific cell records.
-// Number formats are not stored in the same form as BIFF5/8 and are not
-// applied here; numeric values are emitted using their cached serial value.
 // Record layouts were cross-checked against office_oxide's MIT/Apache-2.0
 // implementation; this is an independent Go reader for the shared BIFF sink.
 func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
@@ -133,6 +130,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 		return true, err
 	}
 	codePage := uint16(1252)
+	var formats earlyNumberFormats
 	var pending *[2]int
 	count := 0
 	for off := 0; off < len(stream); {
@@ -164,8 +162,16 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			codePage = binary.LittleEndian.Uint16(d)
 			continue
 		}
+		handled, err := formats.read(rid, d, codePage)
+		if err != nil {
+			return true, err
+		}
+		if handled {
+			continue
+		}
 		row, col, value, emit := 0, 0, "", false
 		numeric := false
+		var number float64
 		if version == 2 {
 			if len(d) >= 4 {
 				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
@@ -173,13 +179,13 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			switch rid {
 			case 2:
 				if len(d) >= 9 {
-					value = strconv.Itoa(int(binary.LittleEndian.Uint16(d[7:])))
-					emit = true
+					number = float64(binary.LittleEndian.Uint16(d[7:]))
+					emit, numeric = true, true
 				}
 			case 3:
 				if len(d) >= 15 {
-					value = strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(d[7:])), 'f', -1, 64)
-					emit = true
+					number = math.Float64frombits(binary.LittleEndian.Uint64(d[7:]))
+					emit, numeric = true, true
 				}
 			case 4:
 				if len(d) >= 8 {
@@ -200,7 +206,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				}
 			case 6:
 				if len(d) >= 15 {
-					value, emit, numeric = oldFormulaValue(d[7:15])
+					value, number, emit, numeric = oldFormulaValue(d[7:15])
 					pending = nil
 					if !emit {
 						pending = &[2]int{row, col}
@@ -225,13 +231,13 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			switch rid {
 			case 0x0203:
 				if len(d) >= 14 {
-					value = formatOldNumber(d[6:14])
-					emit = true
+					number = math.Float64frombits(binary.LittleEndian.Uint64(d[6:14]))
+					emit, numeric = true, true
 				}
 			case 0x027e:
 				if len(d) >= 10 {
-					value = strconv.FormatFloat(decodeRK(binary.LittleEndian.Uint32(d[6:])), 'f', -1, 64)
-					emit = true
+					number = decodeRK(binary.LittleEndian.Uint32(d[6:]))
+					emit, numeric = true, true
 				}
 			case 0x0204:
 				if len(d) >= 8 {
@@ -252,7 +258,7 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				}
 			case 0x0206, 0x0406:
 				if len(d) >= 14 {
-					value, emit, numeric = oldFormulaValue(d[6:14])
+					value, number, emit, numeric = oldFormulaValue(d[6:14])
 					pending = nil
 					if !emit {
 						pending = &[2]int{row, col}
@@ -275,7 +281,10 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 			if row > 16383 || col > 255 {
 				continue
 			}
-			if err := sink.Cell(row, col, value, CellFormat{Numeric: numeric || rid == 2 || rid == 3 || rid == 0x0203 || rid == 0x027e}); err != nil {
+			if numeric {
+				value = formats.format(number, version, d[4:])
+			}
+			if err := sink.Cell(row, col, value, CellFormat{Numeric: numeric}); err != nil {
 				return true, err
 			}
 		}
@@ -284,24 +293,20 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 }
 
 // oldFormulaValue returns false for emit when the value is in a STRING record.
-func oldFormulaValue(result []byte) (value string, emit, numeric bool) {
+func oldFormulaValue(result []byte) (value string, number float64, emit, numeric bool) {
 	if binary.LittleEndian.Uint16(result[6:]) != 0xffff {
-		return formatOldNumber(result), true, true
+		return "", math.Float64frombits(binary.LittleEndian.Uint64(result)), true, true
 	}
 	switch result[0] {
 	case 0:
-		return "", false, false
+		return "", 0, false, false
 	case 1:
-		return boolText(result[2] != 0), true, false
+		return boolText(result[2] != 0), 0, true, false
 	case 2:
-		return errorText(result[2]), true, false
+		return errorText(result[2]), 0, true, false
 	default:
-		return "", true, false
+		return "", 0, true, false
 	}
-}
-
-func formatOldNumber(b []byte) string {
-	return strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 'f', -1, 64)
 }
 
 func decodeOldText(b []byte, cp uint16) string {

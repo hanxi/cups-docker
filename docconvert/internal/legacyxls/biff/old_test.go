@@ -3,6 +3,7 @@ package biff
 import (
 	"context"
 	"encoding/binary"
+	"math"
 	"testing"
 )
 
@@ -81,5 +82,56 @@ func TestReadOldFormulaSpecialValues(t *testing.T) {
 	}
 	if len(sink.cells) != 3 || sink.cells[0] != "TRUE" || sink.cells[1] != "#DIV/0!" || sink.cells[2] != "" {
 		t.Fatalf("unexpected cached values: %q", sink.cells)
+	}
+}
+
+func TestReadOldNumberFormats(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		bof, format, xf, cell uint16
+		cellHeader, style     []byte
+		value                 float64
+		date1904              bool
+		want                  string
+	}{
+		{"BIFF2 cell attributes", 0x0009, 0x001e, 0, 0x0003, []byte{0, 0, 0, 0, 0, 1, 0}, nil, .25, false, "25.0%"},
+		{"BIFF2 extended XF", 0x0009, 0x001e, 0x0043, 0x0003, []byte{0, 0, 0, 0, 63, 0, 0}, []byte{0, 0, 1, 0}, .25, false, "25.0%"},
+		{"BIFF3 date", 0x0209, 0x001e, 0x0243, 0x0203, []byte{0, 0, 0, 0, 0, 0}, []byte{0, 1}, 1, true, "1904-01-02"},
+		{"BIFF4 cached formula", 0x0409, 0x041e, 0x0443, 0x0406, []byte{0, 0, 0, 0, 0, 0}, []byte{0, 1}, .25, false, "25.0%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := oldRec(tc.bof, []byte{0, 0, 0x10, 0})
+			for _, code := range []string{"General", map[bool]string{true: "yyyy-mm-dd", false: "0.0%"}[tc.date1904]} {
+				data := append([]byte{byte(len(code))}, code...)
+				if tc.format == 0x041e {
+					data = append([]byte{0xff, 0xff}, data...) // Reserved, not an ID.
+				}
+				stream = append(stream, oldRec(tc.format, data)...)
+			}
+			if tc.date1904 {
+				stream = append(stream, oldRec(recDateMode, []byte{1, 0})...)
+			}
+			if tc.xf != 0 {
+				style := make([]byte, 12)
+				copy(style, tc.style)
+				if tc.xf == 0x0043 {
+					style = style[:4]
+					stream = append(stream, oldRec(tc.xf, []byte{0, 0, 0, 0})...)
+					stream = append(stream, oldRec(0x0044, []byte{1, 0})...)
+				}
+				stream = append(stream, oldRec(tc.xf, style)...)
+			}
+			cell := binary.LittleEndian.AppendUint64(tc.cellHeader, math.Float64bits(tc.value))
+			stream = append(stream, oldRec(tc.cell, cell)...)
+			stream = append(stream, oldRec(recEOF, nil)...)
+
+			sink := new(oldTestSink)
+			if matched, err := ReadOld(t.Context(), stream, sink); err != nil || !matched {
+				t.Fatalf("matched=%v err=%v", matched, err)
+			}
+			if len(sink.cells) != 1 || sink.cells[0] != tc.want {
+				t.Fatalf("cell values = %q; want %q", sink.cells, tc.want)
+			}
+		})
 	}
 }

@@ -388,6 +388,9 @@ func formatNumeric(v float64, toks []token) string {
 			exp = true
 		}
 	}
+	if math.IsInf(v, 0) {
+		return "#NUM!"
+	}
 	// A pattern like "# ?/?" (a fraction) has placeholders on both sides
 	// of a literal; render those plainly.
 	if strings.Contains(pattern, "?") && !strings.Contains(pattern, ".") {

@@ -470,7 +470,7 @@ func (l *layout) pptChart(frame pptGraphicFrame, placement pptPlacement, targets
 	}
 	box := frame.Transform.box()
 	return l.drawSlideShape(placement.shapeMatrix(box, frame.Transform), box.W, box.H, 1, func(layer *layout, x, y float64) error {
-		return layer.sheetChart(chart, chartRect{x: x, y: y, w: box.W, h: box.H}, 1)
+		return layer.sheetChart(chart, chartRect{x: x, y: y, w: box.W, h: box.H}, 1, chartLabelBounds{x, x + box.W})
 	})
 }
 

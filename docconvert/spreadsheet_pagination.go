@@ -770,7 +770,8 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 				{X: left, Y: y0}, {X: right, Y: y0}, {X: right, Y: y1}, {X: left, Y: y1},
 			})
 		}
-		err = sheet.l.drawWorksheetObject(drawing, chartRect{x0, y0, x1 - x0, y1 - y0}, sheet.scale)
+		labels := chartLabelBounds{max(left, sheet.l.left, x0), min(right, sheet.l.width-sheet.l.right, x1)}
+		err = sheet.l.drawWorksheetObject(drawing, chartRect{x0, y0, x1 - x0, y1 - y0}, sheet.scale, labels)
 		if clipped {
 			sheet.l.pdf.RestoreGraphicsState()
 		}
@@ -819,9 +820,9 @@ func (sheet *sheetPagination) drawingColumnX(pane sheetPane, column, fraction in
 	return start, nil
 }
 
-func (l *layout) drawWorksheetObject(drawing worksheetDrawing, rect chartRect, scale float64) error {
+func (l *layout) drawWorksheetObject(drawing worksheetDrawing, rect chartRect, scale float64, labels chartLabelBounds) error {
 	if drawing.chart != nil {
-		return l.sheetChart(*drawing.chart, rect, scale)
+		return l.sheetChart(*drawing.chart, rect, scale, labels)
 	}
 	if drawing.markup != nil {
 		return l.drawWorksheetMarkup(*drawing.markup, rect, scale)

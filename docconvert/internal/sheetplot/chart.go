@@ -36,6 +36,7 @@ type Chart struct {
 	FirstSlice, HolePercent     float64
 	EmptyCells                  string
 	XAxis, YAxis                ChartAxis
+	DateAxis                    *ChartDateAxis
 	Width, Height               float64
 }
 
@@ -66,6 +67,24 @@ type ChartAxis struct {
 	FixedMin, FixedMax bool
 	Reverse            bool
 	MajorUnit          float64 // Zero selects an automatic tick interval.
+}
+
+type DateUnit uint8
+
+const (
+	DateDays DateUnit = iota
+	DateMonths
+	DateYears
+)
+
+// ChartDateAxis holds the saved date-axis settings. Bounds use Excel serial
+// days and the major interval uses the selected calendar unit.
+type ChartDateAxis struct {
+	Min, Max           float64
+	FixedMin, FixedMax bool
+	Between, Date1904  bool
+	Major              int // Zero lets the renderer choose an interval.
+	MajorUnit          DateUnit
 }
 
 func (c Chart) Circular() bool { return c.Kind == PieChart || c.Kind == DoughnutChart }

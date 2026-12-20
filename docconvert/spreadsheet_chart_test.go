@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	pdf "github.com/F31/go-pdf"
 	"github.com/F31/go-pdf/displaylist"
@@ -13,7 +15,36 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-func TestBIFFChartLegendPrintsOnItsSavedPage(t *testing.T) {
+func TestChartDateAxisKeepsUnevenIntervalsAndCalendarTicks(t *testing.T) {
+	serial := func(month time.Month, day int) float64 {
+		return chartExcelSerialDay(time.Date(2024, month, day, 0, 0, 0, 0, time.UTC), true)
+	}
+	first, middle, last := serial(time.January, 31), serial(time.February, 29), serial(time.March, 31)
+	chart := sheetplot.Chart{
+		DateAxis: &sheetplot.ChartDateAxis{Major: 1, MajorUnit: sheetplot.DateMonths, Date1904: true},
+		Series: []sheetplot.ChartSeries{{
+			Values:     make([]sheetplot.ChartValue, 3),
+			X:          []sheetplot.ChartValue{{Number: first, Valid: true}, {Number: middle, Valid: true}, {Number: last, Valid: true}},
+			Categories: []string{"Jan 31", "", "Mar 31"},
+		}},
+	}
+	scale := makeChartDateScale(chart)
+	if scale == nil || scale.unit(first) != 0 || scale.unit(middle) != 29.0/60 || scale.unit(last) != 1 {
+		t.Fatalf("date scale did not preserve the elapsed days: %+v", scale)
+	}
+	want := []chartDateTick{{first, "Jan 31"}, {middle, "2024-02-29"}, {last, "Mar 31"}}
+	if got := scale.dateTicks(300); !slices.Equal(got, want) {
+		t.Errorf("got ticks %+v, want %+v", got, want)
+	}
+	chart.XAxis.Reverse = true
+	chart.DateAxis.Between = true
+	scale = makeChartDateScale(chart)
+	if scale.unit(first) >= 1 || scale.unit(last) <= 0 || scale.unit(first) <= scale.unit(last) {
+		t.Fatalf("expected reversed, inset endpoints: %+v", scale)
+	}
+}
+
+func TestBIFFChartLabelsPrintOnTheirSavedPages(t *testing.T) {
 	ctx := t.Context()
 	source, err := os.ReadFile("testdata/legacy/SimpleChart.xls")
 	if err != nil {
@@ -29,32 +60,42 @@ func TestBIFFChartLegendPrintsOnItsSavedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer document.Close()
-	page, err := document.Page(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := page.DisplayList(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range list.Items {
-		run, ok := item.(*displaylist.TextRun)
-		if !ok || run.Clip < 0 || run.Clip >= len(list.Clips) {
-			continue
+	for i, label := range []string{"1/15/2000", "Series 1"} {
+		page, err := document.Page(i)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var label strings.Builder
-		for _, glyph := range run.Glyphs {
-			label.WriteString(glyph.Text)
+		list, err := page.DisplayList(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if label.String() == "Series 1" {
-			clip := list.Clips[run.Clip].Bounds
+		visible := 0
+		for _, item := range list.Items {
+			run, ok := item.(*displaylist.TextRun)
+			if !ok || run.Clip < 0 || run.Clip >= len(list.Clips) || len(run.Glyphs) == 0 {
+				continue
+			}
+			var text strings.Builder
+			for _, glyph := range run.Glyphs {
+				text.WriteString(glyph.Text)
+			}
+			if text.String() != label {
+				continue
+			}
 			first, last := run.Glyphs[0], run.Glyphs[len(run.Glyphs)-1]
+			clip := list.Clips[run.Clip].Bounds
 			if first.Origin.X >= clip.X0 && last.Origin.X+last.Advance <= clip.X1 {
-				return
+				visible++
 			}
 		}
+		want := 1
+		if i == 0 {
+			want = 2 // The date appears in both the sheet cell and the chart.
+		}
+		if visible != want {
+			t.Errorf("page %d has %d visible copies of %q, want %d", i+1, visible, label, want)
+		}
 	}
-	t.Fatal("series label is missing or horizontally clipped on the second print page")
 }
 
 func TestScatterChartNumericAxisTicks(t *testing.T) {

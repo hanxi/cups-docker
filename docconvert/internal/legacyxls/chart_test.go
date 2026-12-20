@@ -25,6 +25,30 @@ func TestBIFFValueAxisUsesSavedMajorUnit(t *testing.T) {
 	}
 }
 
+func TestBIFFDateAxisHonorsSavedOrAutomaticSettings(t *testing.T) {
+	data := make([]byte, 18)
+	le.PutUint16(data, 36526)
+	le.PutUint16(data[2:], 36540)
+	le.PutUint16(data[4:], 2)
+	le.PutUint16(data[6:], uint16(sheetplot.DateMonths))
+	le.PutUint16(data[16:], 0x0010)
+	axis := decodeChartDateAxis(data)
+	want := sheetplot.ChartDateAxis{
+		Min: 36526, Max: 36540, FixedMin: true, FixedMax: true, Major: 2, MajorUnit: sheetplot.DateMonths,
+	}
+	if axis == nil || *axis != want {
+		t.Fatalf("got axis %+v, want %+v", axis, want)
+	}
+	le.PutUint16(data[16:], 0x00ff)
+	if axis := decodeChartDateAxis(data); axis == nil || axis.FixedMin || axis.FixedMax || axis.Major != 0 {
+		t.Fatalf("automatic date axis used saved bounds or interval: %+v", axis)
+	}
+	le.PutUint16(data[16:], 0x00ef)
+	if axis := decodeChartDateAxis(data); axis != nil {
+		t.Fatalf("non-date axis parsed as date axis: %+v", axis)
+	}
+}
+
 func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	book := excelize.NewFile()
 	defer book.Close()

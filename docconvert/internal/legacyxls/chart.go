@@ -56,6 +56,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 	depth, seriesDepth, axis, cacheKind := 0, -1, -1, 0
 	legendDepth := -1
 	legendVertical := false
+	var categoryFlags uint16
 	cacheRecords := 0
 	var title string
 	var titleSource chartSource
@@ -78,6 +79,9 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x000a:
 			if depth != 0 || result.chart.Kind == "" || len(result.series) == 0 {
 				return pendingChart{}, fmt.Errorf("%w: incomplete chart", ErrUnsupportedLayout)
+			}
+			if result.chart.DateAxis != nil {
+				result.chart.DateAxis.Between = categoryFlags&1 != 0
 			}
 			return result, nil
 		case 0x00a1: // Setup for the chart sheet.
@@ -199,6 +203,15 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			} else {
 				result.chart.YAxis = value
 			}
+		case 0x1020: // CatSerRange.
+			if axis == 0 && len(rec.data) >= 8 {
+				categoryFlags = le.Uint16(rec.data[6:])
+				result.chart.XAxis.Reverse = categoryFlags&4 != 0
+			}
+		case 0x1062: // AxcExt.
+			if axis == 0 {
+				result.chart.DateAxis = decodeChartDateAxis(rec.data)
+			}
 		case 0x1015: // Legend.
 			result.chart.Legend = true
 			if len(rec.data) >= 20 {
@@ -236,6 +249,30 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			return pendingChart{}, fmt.Errorf("%w: nested BIFF chart", ErrUnsupportedLayout)
 		}
 	}
+}
+
+func decodeChartDateAxis(data []byte) *sheetplot.ChartDateAxis {
+	if len(data) < 18 {
+		return nil
+	}
+	flags := le.Uint16(data[16:])
+	// Follow the last saved axis type. Fixed month and year base units
+	// require converting the saved bounds and category coordinates.
+	if flags&0x10 == 0 || flags&0x20 == 0 && le.Uint16(data[12:]) != 0 {
+		return nil
+	}
+	axis := &sheetplot.ChartDateAxis{
+		Min: float64(le.Uint16(data)), Max: float64(le.Uint16(data[2:])),
+		FixedMin: flags&1 == 0, FixedMax: flags&2 == 0,
+	}
+	if flags&4 == 0 {
+		step, unit := le.Uint16(data[4:]), le.Uint16(data[6:])
+		if step > 0 && unit <= uint16(sheetplot.DateYears) {
+			axis.Major = int(step)
+			axis.MajorUnit = sheetplot.DateUnit(unit)
+		}
+	}
+	return axis
 }
 
 func decodeLegendPosition(data []byte, vertical bool) *sheetplot.ChartLegendPosition {

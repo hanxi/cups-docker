@@ -103,6 +103,7 @@ type workbookCatalog struct {
 	references          []sheetReference
 	localBooks          []bool
 	biff8               bool
+	date1904            bool
 	codePage            uint16
 	pictureGroup        []byte
 	bandFontSize        float64
@@ -343,6 +344,8 @@ func workbookSheets(data []byte) (workbookCatalog, error) {
 			})
 		case 0x002f:
 			return workbookCatalog{}, errors.New("encrypted Excel workbook")
+		case 0x0022: // Date1904.
+			catalog.date1904 = len(rec.data) >= 2 && le.Uint16(rec.data) == 1
 		case 0x0042: // CODEPAGE
 			if len(rec.data) == 2 {
 				catalog.codePage = le.Uint16(rec.data)

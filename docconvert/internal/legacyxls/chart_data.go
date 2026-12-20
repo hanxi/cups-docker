@@ -73,6 +73,15 @@ func (s *sink) finishCharts(catalog workbookCatalog) (*Workbook, error) {
 
 func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 	result := pending.chart
+	if result.DateAxis != nil {
+		if result.Circular() || result.Kind == sheetplot.ScatterChart {
+			result.DateAxis = nil
+		} else {
+			axis := *result.DateAxis
+			axis.Date1904 = d.catalog.date1904
+			result.DateAxis = &axis
+		}
+	}
 	titles := [...]*string{&result.Title, &result.YTitle, &result.XTitle}
 	for i, source := range pending.titles {
 		if !source.linked {
@@ -123,8 +132,14 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 			}
 		} else {
 			item.Categories = make([]string, len(categories))
+			if result.DateAxis != nil {
+				item.X = make([]sheetplot.ChartValue, len(categories))
+			}
 			for j, point := range categories {
 				item.Categories[j] = point.text
+				if result.DateAxis != nil {
+					item.X[j] = point.value
+				}
 				if !series.sources[2].linked && item.Categories[j] == "" {
 					item.Categories[j] = strconv.Itoa(j + 1)
 				}

@@ -12,6 +12,7 @@ import (
 )
 
 type chartRect struct{ x, y, w, h float64 }
+type chartLabelBounds struct{ left, right float64 }
 
 func drawingCells(a *sheetplot.ChartAnchor) cellRange {
 	right, bottom := a.Right, a.Bottom
@@ -95,7 +96,7 @@ func (l *layout) standaloneChartWithPage(chart sheetplot.Chart, page *sheetChart
 		frame.x, frame.y = frame.x+(frame.w-w)/2, frame.y+(frame.h-h)/2
 		frame.w, frame.h = w, h
 	}
-	return l.sheetChart(chart, frame, scale)
+	return l.sheetChart(chart, frame, scale, chartLabelBounds{frame.x, frame.x + frame.w})
 }
 
 var sheetChartPalette = [][3]uint8{
@@ -103,7 +104,7 @@ var sheetChartPalette = [][3]uint8{
 	{255, 192, 0}, {91, 155, 213}, {112, 48, 160}, {192, 80, 77},
 }
 
-func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect, scale float64) error {
+func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect, scale float64, labels chartLabelBounds) error {
 	if frame.w < 75 || frame.h < 65 {
 		return fmt.Errorf("%w: chart has insufficient printable space", sheetplot.ErrUnsupported)
 	}
@@ -135,7 +136,7 @@ func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect, scale float6
 	if chart.Circular() {
 		err = l.chartPie(chart, area)
 	} else {
-		err = l.chartCartesian(chart, area)
+		err = l.chartCartesian(chart, area, labels)
 	}
 	if err != nil || !chart.Legend {
 		return err
@@ -468,7 +469,7 @@ func chartPlotValues(chart sheetplot.Chart, count int) ([]plotSeries, float64, f
 	return plots, minY, maxY
 }
 
-func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
+func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect, labels chartLabelBounds) error {
 	var count int
 	var categories []string
 	for _, series := range chart.Series {
@@ -494,6 +495,10 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 	}
 	horizontal := chart.Kind == sheetplot.BarChart
 	scaleX := chartScale{0, float64(count), 1, false}
+	dates := makeChartDateScale(chart)
+	if dates != nil {
+		scaleX = dates.chartScale
+	}
 	if scatter {
 		minX, maxX := math.Inf(1), math.Inf(-1)
 		for _, series := range chart.Series {
@@ -556,6 +561,10 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 				return err
 			}
 		}
+	} else if dates != nil {
+		if err := l.drawChartDateTicks(dates, plot, area, labelWidth, horizontal, labels); err != nil {
+			return err
+		}
 	} else {
 		labelLength := plot.w
 		if horizontal {
@@ -612,21 +621,25 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 			group.Kind = series.series.Kind
 		}
 		if group.Kind == sheetplot.BarChart || group.Kind == sheetplot.ColumnChart {
-			l.chartBars(group, plot, scaleY, series, count, barIndex, barCount)
+			l.chartBars(group, plot, scaleY, dates, series, count, barIndex, barCount)
 			barIndex++
 		} else {
-			l.chartLine(group, plot, scaleX, scaleY, series, count)
+			l.chartLine(group, plot, scaleX, scaleY, dates != nil, series, count)
 		}
 	}
 
 	return nil
 }
 
-func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScale, series plotSeries, count, index, countSeries int) {
+func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScale, dates *chartDateScale, series plotSeries, count, index, countSeries int) {
 	horizontal := chart.Kind == sheetplot.BarChart
-	thickness := plot.w / float64(count)
+	length := plot.w
 	if horizontal {
-		thickness = plot.h / float64(count)
+		length = plot.h
+	}
+	thickness := length / float64(count)
+	if dates != nil {
+		thickness = min(length, length/(dates.max-dates.min))
 	}
 	band := thickness * .72
 	size, offset := band, (thickness-band)/2
@@ -644,6 +657,13 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 		if chart.XAxis.Reverse {
 			position = float64(count-i-1)*thickness + offset
 		}
+		if dates != nil {
+			date, ok := chartDateValue(series.series, i)
+			if !ok {
+				continue
+			}
+			position = dates.unit(date)*length - thickness/2 + offset
+		}
 		if horizontal {
 			l.pdf.RectFromUpperLeftWithStyle(plot.x+low*plot.w, plot.y+position, span*plot.w, size, "F")
 		} else {
@@ -652,7 +672,7 @@ func (l *layout) chartBars(chart sheetplot.Chart, plot chartRect, axis chartScal
 	}
 }
 
-func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY chartScale, series plotSeries, count int) {
+func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY chartScale, dateAxis bool, series plotSeries, count int) {
 	kind := chart.Kind
 	var run []gopdf.Point
 	flush := func() {
@@ -674,7 +694,16 @@ func (l *layout) chartLine(chart sheetplot.Chart, plot chartRect, axisX, axisY c
 		if chart.XAxis.Reverse {
 			x = 1 - x
 		}
-		if kind == sheetplot.ScatterChart {
+		if dateAxis {
+			date, ok := chartDateValue(series.series, i)
+			if !ok {
+				if chart.EmptyCells != "span" {
+					flush()
+				}
+				continue
+			}
+			x = axisX.unit(date)
+		} else if kind == sheetplot.ScatterChart {
 			if i >= len(series.series.X) || !series.series.X[i].Valid {
 				if chart.EmptyCells != "span" {
 					flush()

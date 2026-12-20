@@ -72,21 +72,18 @@ func (l *layout) drawWordArt(art legacydoc.DrawingWordArt, transform slidegeom.M
 
 func (l *layout) wordArtMetrics(text string, size fixed.Int26_6) (fixed.Rectangle26_6, float64, float64, error) {
 	var ink fixed.Rectangle26_6
-	if l.fontMetrics == nil {
-		metrics, err := sfnt.Parse(l.fontData)
-		if err != nil {
-			return ink, 0, 0, err
-		}
-		l.fontMetrics = metrics
+	face, err := l.officeFontMetrics(legacydoc.DefaultFont)
+	if err != nil {
+		return ink, 0, 0, err
 	}
 	var buf sfnt.Buffer
 	var x fixed.Int26_6
 	for _, r := range text {
-		index, err := l.fontMetrics.GlyphIndex(&buf, r)
+		index, err := face.GlyphIndex(&buf, r)
 		if err != nil {
 			return ink, 0, 0, err
 		}
-		bounds, advance, err := l.fontMetrics.GlyphBounds(&buf, index, size, font.HintingNone)
+		bounds, advance, err := face.GlyphBounds(&buf, index, size, font.HintingNone)
 		if err != nil {
 			return ink, 0, 0, err
 		}
@@ -95,6 +92,6 @@ func (l *layout) wordArtMetrics(text string, size fixed.Int26_6) (fixed.Rectangl
 		}
 		x += advance
 	}
-	metrics, err := l.fontMetrics.Metrics(&buf, size, font.HintingNone)
+	metrics, err := face.Metrics(&buf, size, font.HintingNone)
 	return ink, float64(x) / 64, float64(metrics.Height) / 64, err
 }

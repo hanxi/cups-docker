@@ -552,6 +552,8 @@ func (s *shape) setProperty(id uint16, value uint32) {
 		s.textBox.Right = float64(int32(value)) / 12700
 	case 0x0084:
 		s.textBox.Bottom = float64(int32(value)) / 12700
+	case 0x0085: // WrapText: msowrapNone.
+		s.textBox.NoWrap = value == 2
 	case 0x0087:
 		s.textBox.Anchor = value
 	case 0x00bf: // Text Boolean Properties.

@@ -101,7 +101,7 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 | [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，14 页均可搜索，逐页一致。 |
 | [Reviews.xls](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Access/Reviews.xls) | Excel XLS，6 页均可搜索，逐页一致。 |
 | [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，分别输出 16 页和 38 页，逐页一致。 |
-| [ecdl+paris2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt), [unc-+oxford2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt) | 巴黎样例输出 16 页，每页可搜索，逐页一致。牛津样例通过标题和第 20 页正文，仍在第 26 页的独立标签处因文本框溢出而中止。 |
+| [ecdl+paris2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt), [unc-+oxford2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt) | 巴黎样例输出 16 页，牛津样例输出 38 页。两份文件均每页可搜索，原生 Go 与 WASM 输出逐页一致。 |
 
 Macintosh PP40 使用大端区域目录和 MacRoman 文字。转换保留幻灯片顺序、页面尺寸、文字位置及解析到的配色、基本矢量形状和 QuickDraw 图片。牛津样例第 12、13 页只有图片，现已输出。母版内容、组合图形、线条和部分 QuickDraw 操作仍需支持。
 
@@ -110,6 +110,8 @@ QuickDraw 图表中的圆弧、扇区和椭圆以 PDF 矢量路径输出。MacRo
 旧版 PPT 按 OfficeArt 保存的箭头肩部和箭杆位置绘制右箭头，沿用图形的镜像、填充和描边。QuickDraw 线条支持矩形画笔。 [OfficeArt preset shape types](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/9c0c5c01-9e90-41aa-ba15-477dacb4cc8e)
 
 旧版 PPT 保留母版继承的字体和字符级的粗体、斜体设置。Book Antiqua 使用 Domitian，Arial Narrow 使用 TeX Gyre Heros Condensed。原生 Go 和 WASM 使用同一套字体测量、换行和嵌入 PDF。标题、正文等幻灯片占位符在溢出时按默认自动适应规则缩小字号，保留原图形尺寸。 [Domitian](https://ctan.org/pkg/domitian), [TeX Gyre](https://www.ctan.org/pkg/tex-gyre)
+
+旧版 PPT 读取版面保存的禁止自动换行设置。对于居中对齐且标称行框溢出的标签，如果字形轮廓能放进原图形，转换会按字形定位整段文字并保留字号和行间距。 [MSOANCHOR](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/fabbbc36-61b4-45da-9cb6-5aa695f411c9)
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 

@@ -40,6 +40,9 @@ func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legac
 			return err
 		}
 	}
+	if needed > box.Height+.01 && l.positionLegacySlideLabel(box, scale, needed, lines) {
+		needed = box.Height
+	}
 	formHeight := box.Height
 	if needed > box.Height+.01 {
 		switch {

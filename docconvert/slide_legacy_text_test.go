@@ -314,3 +314,72 @@ func TestLegacySlideFitsPlaceholderWithSubstitutedFont(t *testing.T) {
 		t.Fatalf("searchable placeholder = %+v, err = %v", content, err)
 	}
 }
+
+func TestLegacySlideKeepsFontSizeInTightCenteredLabels(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	label := legacyppt.TextParagraph{Text: "MODELS 6", FontSize: 14, Alignment: legacyppt.AlignCenter}
+	empty := legacyppt.TextParagraph{FontSize: 14}
+	for _, tc := range []struct {
+		name       string
+		height     float64
+		paragraphs []legacyppt.TextParagraph
+	}{
+		{"single line", 12, []legacyppt.TextParagraph{label}},
+		{"preserve leading blank line", 44, []legacyppt.TextParagraph{empty, label, label}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := legacyppt.Element{
+				Kind: legacyppt.Rectangle, Width: 180, Height: tc.height, Text: label.Text,
+				Transform: slidegeom.Translate(30, 30+tc.height),
+				TextBox:   &legacyppt.TextBox{Top: 3.5, Bottom: 3.5, Anchor: 1, NoWrap: true, Paragraphs: tc.paragraphs},
+			}
+			lines, needed, err := l.measureLegacySlideText(box, 1)
+			if err != nil || needed <= box.Height || len(lines) == 0 {
+				t.Fatalf("expected nominal line boxes to overflow: height = %v, lines = %+v, err = %v", needed, lines, err)
+			}
+			distance := lines[len(lines)-1].y - lines[0].y
+			if !l.positionLegacySlideLabel(box, 1, needed, lines) {
+				t.Fatal("the glyph ink fits within the saved rectangle")
+			}
+			for _, line := range lines {
+				if line.size != label.FontSize || !line.useBaseline || line.y < 0 || line.y > box.Height {
+					t.Fatalf("incorrect size or baseline for label: %+v", line)
+				}
+			}
+			if got := lines[len(lines)-1].y - lines[0].y; math.Abs(got-distance) > .001 {
+				t.Fatalf("line distance changed from %v to %v", distance, got)
+			}
+			if err := l.drawLegacySlideElement(box, nil); err != nil {
+				t.Fatal(err)
+			}
+			box.Height = 2
+			if err := l.drawLegacySlideElement(box, nil); !errors.Is(err, legacyppt.ErrUnsupportedLayout) {
+				t.Fatalf("genuine glyph overflow should be rejected: %v", err)
+			}
+		})
+	}
+	var output bytes.Buffer
+	if err := l.write(&output); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := page.Text(ctx)
+	if err != nil || !strings.Contains(content.Text, label.Text) {
+		t.Fatalf("label is missing from extracted text: %+v, %v", content, err)
+	}
+}

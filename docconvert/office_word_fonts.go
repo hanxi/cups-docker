@@ -13,6 +13,7 @@ import (
 	"github.com/go-fonts/dejavu/dejavusansoblique"
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"github.com/signintech/gopdf"
+	"golang.org/x/image/font/sfnt"
 )
 
 // The font and its OFL come from google/fonts at
@@ -20,13 +21,6 @@ import (
 //
 //go:embed assets/NotoSansGothic-Regular.ttf
 var notoSansGothic []byte
-
-var loadWordSans = wordFontLoader("DejaVuSans", dejavusans.TTF)
-var loadWordSansBold = wordFontLoader("DejaVuSans-Bold", dejavusansbold.TTF)
-var loadWordSansOblique = wordFontLoader("DejaVuSans-Oblique", dejavusansoblique.TTF)
-var loadWordSansBoldOblique = wordFontLoader("DejaVuSans-BoldOblique", dejavusansboldoblique.TTF)
-var loadWordSansMono = wordFontLoader("DejaVuSansMono", dejavusansmono.TTF)
-var loadGothic = wordFontLoader("NotoSansGothic", notoSansGothic)
 
 //go:embed assets/Domitian-Roman.ttf
 var domitianRoman []byte
@@ -40,11 +34,6 @@ var domitianItalic []byte
 //go:embed assets/Domitian-BoldItalic.ttf
 var domitianBoldItalic []byte
 
-var loadDomitianRoman = wordFontLoader("DomitianTT-Roman", domitianRoman)
-var loadDomitianBold = wordFontLoader("DomitianTT-Bold", domitianBold)
-var loadDomitianItalic = wordFontLoader("DomitianTT-Italic", domitianItalic)
-var loadDomitianBoldItalic = wordFontLoader("DomitianTT-BoldItalic", domitianBoldItalic)
-
 //go:embed assets/HerosCondensed-Regular.ttf
 var herosCondensed []byte
 
@@ -57,58 +46,51 @@ var herosCondensedItalic []byte
 //go:embed assets/HerosCondensed-BoldItalic.ttf
 var herosCondensedBoldItalic []byte
 
-var loadHerosCondensed = wordFontLoader("HerosTTCondensed-Regular", herosCondensed)
-var loadHerosCondensedBold = wordFontLoader("HerosTTCondensed-Bold", herosCondensedBold)
-var loadHerosCondensedItalic = wordFontLoader("HerosTTCondensed-Italic", herosCondensedItalic)
-var loadHerosCondensedBoldItalic = wordFontLoader("HerosTTCondensed-BoldItalic", herosCondensedBoldItalic)
+type officeFont struct {
+	name    string
+	load    func() (*gopdf.FontContainer, error)
+	metrics func() (*sfnt.Font, error)
+}
 
-func wordFontLoader(name string, data []byte) func() (*gopdf.FontContainer, error) {
-	return sync.OnceValues(func() (*gopdf.FontContainer, error) {
-		font := new(gopdf.FontContainer)
-		if err := font.AddTTFFontData(name, data); err != nil {
-			return nil, err
-		}
-		return font, nil
-	})
+var officeFonts = map[legacydoc.FontFace]officeFont{
+	legacydoc.DejaVuSans:               newOfficeFont("DejaVuSans", dejavusans.TTF),
+	legacydoc.DejaVuSansBold:           newOfficeFont("DejaVuSans-Bold", dejavusansbold.TTF),
+	legacydoc.DejaVuSansOblique:        newOfficeFont("DejaVuSans-Oblique", dejavusansoblique.TTF),
+	legacydoc.DejaVuSansBoldOblique:    newOfficeFont("DejaVuSans-BoldOblique", dejavusansboldoblique.TTF),
+	legacydoc.DejaVuSansMono:           newOfficeFont("DejaVuSansMono", dejavusansmono.TTF),
+	legacydoc.NotoSansGothic:           newOfficeFont("NotoSansGothic", notoSansGothic),
+	legacydoc.DomitianRoman:            newOfficeFont("DomitianTT-Roman", domitianRoman),
+	legacydoc.DomitianBold:             newOfficeFont("DomitianTT-Bold", domitianBold),
+	legacydoc.DomitianItalic:           newOfficeFont("DomitianTT-Italic", domitianItalic),
+	legacydoc.DomitianBoldItalic:       newOfficeFont("DomitianTT-BoldItalic", domitianBoldItalic),
+	legacydoc.HerosCondensed:           newOfficeFont("HerosTTCondensed-Regular", herosCondensed),
+	legacydoc.HerosCondensedBold:       newOfficeFont("HerosTTCondensed-Bold", herosCondensedBold),
+	legacydoc.HerosCondensedItalic:     newOfficeFont("HerosTTCondensed-Italic", herosCondensedItalic),
+	legacydoc.HerosCondensedBoldItalic: newOfficeFont("HerosTTCondensed-BoldItalic", herosCondensedBoldItalic),
+}
+
+func newOfficeFont(name string, data []byte) officeFont {
+	return officeFont{
+		name: name,
+		load: sync.OnceValues(func() (*gopdf.FontContainer, error) {
+			font := new(gopdf.FontContainer)
+			if err := font.AddTTFFontData(name, data); err != nil {
+				return nil, err
+			}
+			return font, nil
+		}),
+		metrics: sync.OnceValues(func() (*sfnt.Font, error) { return sfnt.Parse(data) }),
+	}
 }
 
 func (l *layout) setWordFont(face legacydoc.FontFace, size float64) error {
-	var name string
-	var load func() (*gopdf.FontContainer, error)
-	switch face {
-	case legacydoc.DejaVuSans:
-		name, load = "DejaVuSans", loadWordSans
-	case legacydoc.DejaVuSansBold:
-		name, load = "DejaVuSans-Bold", loadWordSansBold
-	case legacydoc.DejaVuSansOblique:
-		name, load = "DejaVuSans-Oblique", loadWordSansOblique
-	case legacydoc.DejaVuSansBoldOblique:
-		name, load = "DejaVuSans-BoldOblique", loadWordSansBoldOblique
-	case legacydoc.DejaVuSansMono:
-		name, load = "DejaVuSansMono", loadWordSansMono
-	case legacydoc.DomitianRoman:
-		name, load = "DomitianTT-Roman", loadDomitianRoman
-	case legacydoc.DomitianBold:
-		name, load = "DomitianTT-Bold", loadDomitianBold
-	case legacydoc.DomitianItalic:
-		name, load = "DomitianTT-Italic", loadDomitianItalic
-	case legacydoc.DomitianBoldItalic:
-		name, load = "DomitianTT-BoldItalic", loadDomitianBoldItalic
-	case legacydoc.HerosCondensed:
-		name, load = "HerosTTCondensed-Regular", loadHerosCondensed
-	case legacydoc.HerosCondensedBold:
-		name, load = "HerosTTCondensed-Bold", loadHerosCondensedBold
-	case legacydoc.HerosCondensedItalic:
-		name, load = "HerosTTCondensed-Italic", loadHerosCondensedItalic
-	case legacydoc.HerosCondensedBoldItalic:
-		name, load = "HerosTTCondensed-BoldItalic", loadHerosCondensedBoldItalic
-	case legacydoc.NotoSansGothic:
-		name, load = "NotoSansGothic", loadGothic
-	default:
+	source, ok := officeFonts[face]
+	if !ok {
 		return l.setFont(size)
 	}
+	name := source.name
 	if !l.wordFonts[name] {
-		font, err := load()
+		font, err := source.load()
 		if err != nil {
 			return err
 		}
@@ -121,6 +103,20 @@ func (l *layout) setWordFont(face legacydoc.FontFace, size float64) error {
 		l.wordFonts[name] = true
 	}
 	return l.setTextFont(name, size)
+}
+
+func (l *layout) officeFontMetrics(face legacydoc.FontFace) (*sfnt.Font, error) {
+	if source, ok := officeFonts[face]; ok {
+		return source.metrics()
+	}
+	if l.fontMetrics == nil {
+		metrics, err := sfnt.Parse(l.fontData)
+		if err != nil {
+			return nil, err
+		}
+		l.fontMetrics = metrics
+	}
+	return l.fontMetrics, nil
 }
 
 func hasGothicText(text string) bool {

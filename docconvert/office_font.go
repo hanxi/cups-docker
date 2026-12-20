@@ -4,6 +4,11 @@ package docconvert
 
 import "os"
 
+const (
+	wordBoldFontPath   = ""
+	wordItalicFontPath = ""
+)
+
 func openWordFont(font []byte, path string) (string, func(), error) {
 	if path != "" {
 		return path, func() {}, nil

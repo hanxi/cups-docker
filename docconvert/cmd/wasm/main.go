@@ -8,17 +8,28 @@ import (
 	"errors"
 	"syscall/js"
 
+	"github.com/go-fonts/dejavu/dejavusansbold"
+	"github.com/go-fonts/dejavu/dejavusansoblique"
 	"github.com/hanxi/cups-web/docconvert"
 )
 
 func main() {
 	js.Global().Set("cupsWebConvertOFD", js.FuncOf(convertOFD))
 	js.Global().Set("cupsWebConvertOffice", js.FuncOf(convertOffice))
+	js.Global().Set("cupsWebDOCXStyleFonts", js.FuncOf(docxStyleFonts))
 	js.Global().Set("cupsWebPreparePDF", js.FuncOf(preparePDF))
 	js.Global().Set("cupsWebScalePDF", js.FuncOf(scalePDF))
 	js.Global().Set("cupsWebComposeDocuments", js.FuncOf(composeDocuments))
 	js.Global().Set("cupsWebRenderPDFPage", js.FuncOf(renderPDFPage))
 	select {}
+}
+
+func docxStyleFonts(_ js.Value, _ []js.Value) any {
+	bold := js.Global().Get("Uint8Array").New(len(dejavusansbold.TTF))
+	js.CopyBytesToJS(bold, dejavusansbold.TTF)
+	italic := js.Global().Get("Uint8Array").New(len(dejavusansoblique.TTF))
+	js.CopyBytesToJS(italic, dejavusansoblique.TTF)
+	return map[string]any{"bold": bold, "italic": italic}
 }
 
 func convertOFD(_ js.Value, args []js.Value) any {

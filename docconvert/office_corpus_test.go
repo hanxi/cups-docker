@@ -49,7 +49,7 @@ func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "PowerPoint4.pp40.ppt", searchable: "COMMUNITY ORGANISATIONS", pages: 87},
 		{file: "SampleDoc.docx", searchable: "I am a test document", pages: 2},
 		{file: "SimpleHeadThreeColFoot.docx", searchable: "FooterMiddle", pages: 2},
-		{file: "TestTableCellAlign.docx", minTextChars: 15, pages: 1},
+		{file: "TestTableCellAlign.docx", searchable: "Top Center Bottom", pages: 1},
 		{file: "SampleSS.xlsx", searchable: "Test spreadsheet", pages: 2},
 		{file: "WithChartSheet.xlsx", searchable: "Category", pages: 7},
 		{file: "picture-and-shape-same-size.xlsx", searchable: "exact same size", pages: 1, sheetArtwork: true},

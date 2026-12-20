@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	docx "github.com/bobyeoh/docx2pdf-go"
+	"github.com/go-fonts/dejavu/dejavusansbold"
+	"github.com/go-fonts/dejavu/dejavusansoblique"
 	"golang.org/x/image/font/sfnt"
 )
 
@@ -51,9 +53,21 @@ func renderDOCX(ctx context.Context, src io.ReaderAt, size int64, files map[stri
 		return fmt.Errorf("open DOCX fallback font: %w", err)
 	}
 	defer closeFallback()
+	boldName, closeBold, err := openWordFont(dejavusansbold.TTF, wordBoldFontPath)
+	if err != nil {
+		return fmt.Errorf("open DOCX bold font: %w", err)
+	}
+	defer closeBold()
+	italicName, closeItalic, err := openWordFont(dejavusansoblique.TTF, wordItalicFontPath)
+	if err != nil {
+		return fmt.Errorf("open DOCX italic font: %w", err)
+	}
+	defer closeItalic()
 
 	return docx.ConvertReaderContext(ctx, src, size, contextWriter{ctx, dst}, docx.Options{
 		FontRegular:  name,
+		FontBold:     boldName,
+		FontItalic:   italicName,
 		FontFallback: name,
 		FontSymbol:   fallbackName,
 	})

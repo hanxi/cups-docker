@@ -18,6 +18,9 @@ func xlsxPrintFormat(book *excelize.File, cache map[int]xlsxCellPrintStyle, id i
 			return format, err
 		}
 		format.font = style.Font
+		if style.Font != nil {
+			format.layout.FontSize = style.Font.Size
+		}
 		if alignment := style.Alignment; alignment != nil {
 			format.layout.HasAlignment = true
 			format.layout.Wrap = alignment.WrapText

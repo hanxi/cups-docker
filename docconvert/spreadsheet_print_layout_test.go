@@ -3,6 +3,7 @@ package docconvert
 import (
 	"archive/zip"
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 
@@ -11,6 +12,71 @@ import (
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestXLSXPrintUsesSavedFontSizesAndRowHeights(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	const sheet = "Sheet1"
+	defaultHeight := 17.0
+	if err := book.SetSheetProps(sheet, &excelize.SheetPropsOptions{DefaultRowHeight: &defaultHeight}); err != nil {
+		t.Fatal(err)
+	}
+	for cell, value := range map[string]string{"A1": "Default", "A2": "Custom", "A3": "Below"} {
+		if err := book.SetCellValue(sheet, cell, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	style, err := book.NewStyle(&excelize.Style{
+		Font: &excelize.Font{Size: 20}, Alignment: &excelize.Alignment{WrapText: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetCellStyle(sheet, "A2", "A2", style); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetColWidth(sheet, "A", "A", 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetRowHeight(sheet, 2, 18); err != nil {
+		t.Fatal(err)
+	}
+	input, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := printLayoutTestList(t, input.Bytes())
+	want := map[string][2]float64{"Default": {11, 17}, "Custom": {20, 18}, "Below": {11, 17}}
+	for _, item := range list.Items {
+		run, ok := item.(*displaylist.TextRun)
+		if !ok {
+			continue
+		}
+		var text strings.Builder
+		for _, glyph := range run.Glyphs {
+			text.WriteString(glyph.Text)
+		}
+		label := text.String()
+		sizeAndHeight, ok := want[label]
+		if !ok {
+			continue
+		}
+		if math.Abs(run.Size-sizeAndHeight[0]) > .01 {
+			t.Errorf("%s font size = %g, want %g", label, run.Size, sizeAndHeight[0])
+		}
+		if run.Clip < 0 || run.Clip >= len(list.Clips) {
+			t.Fatalf("%s is missing its row clip", label)
+		}
+		bounds := list.Clips[run.Clip].Bounds
+		if height := bounds.Y1 - bounds.Y0; math.Abs(height-sizeAndHeight[1]) > .01 {
+			t.Errorf("%s row height = %g, want %g", label, height, sizeAndHeight[1])
+		}
+		delete(want, label)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing searchable cells: %v", want)
+	}
+}
 
 func TestXLSXPrintWrapsOnlyStyledCellsAndAlignsNumbers(t *testing.T) {
 	book := excelize.NewFile()

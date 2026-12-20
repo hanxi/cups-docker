@@ -564,6 +564,8 @@ func sheetMerges(book *excelize.File, name string, area cellRange, strictRows bo
 type sheetPrintData struct {
 	cols, rows         int
 	hiddenRows         map[int]bool
+	rowHeights         map[int]float64
+	defaultRowHeight   float64
 	missing            map[int]bool
 	formulaCells       map[int]bool
 	richCells          map[int]xlsxRichCell
@@ -586,6 +588,16 @@ type sheetPrintData struct {
 	printerPaper       *int
 	chartSheet         bool
 	chartPage          sheetChartPage
+}
+
+func (data *sheetPrintData) rowHeight(book *excelize.File, sheet string, row int) (float64, error) {
+	if height := data.rowHeights[row]; height > 0 {
+		return height, nil
+	}
+	if data.defaultRowHeight > 0 {
+		return data.defaultRowHeight, nil
+	}
+	return book.GetRowHeight(sheet, row)
 }
 
 func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]string, error) {
@@ -617,6 +629,7 @@ func workbookParts(ctx context.Context, files map[string]*zip.File) (map[string]
 func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File, styles map[int]xlsxCellPrintStyle, sharedRich map[int][]xlsxRichRun) (sheetPrintData, error) {
 	data := sheetPrintData{missing: make(map[int]bool), hiddenRows: make(map[int]bool), xlsx: styles != nil}
 	if data.xlsx {
+		data.rowHeights = make(map[int]float64)
 		data.cellFormats = make(map[int]biff.CellFormat)
 		data.formulaCells = make(map[int]bool)
 		data.richCells = make(map[int]xlsxRichCell)
@@ -691,6 +704,15 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 			}
 			data.printHeadings = options.Headings
 			data.printGridlines = options.GridLines && (options.GridLinesSet == nil || *options.GridLinesSet)
+		case "sheetFormatPr":
+			if data.xlsx {
+				for _, attr := range start.Attr {
+					if attr.Name.Local == "defaultRowHeight" {
+						data.defaultRowHeight, _ = strconv.ParseFloat(attr.Value, 64)
+						break
+					}
+				}
+			}
 		case "col":
 			if data.xlsx {
 				var column struct {
@@ -713,12 +735,15 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 		case "row":
 			var row, style int
 			var hidden, customFormat bool
+			var height float64
 			for _, attr := range start.Attr {
 				switch attr.Name.Local {
 				case "r":
 					row, _ = strconv.Atoi(attr.Value)
 				case "hidden":
 					hidden, _ = strconv.ParseBool(attr.Value)
+				case "ht":
+					height, _ = strconv.ParseFloat(attr.Value, 64)
 				case "s":
 					style, _ = strconv.Atoi(attr.Value)
 				case "customFormat":
@@ -729,8 +754,13 @@ func readSheetPrintData(ctx context.Context, file *zip.File, book *excelize.File
 			if customFormat {
 				rowStyle = style
 			}
-			if hidden && row > 0 && row <= excelize.TotalRows {
-				data.hiddenRows[row] = true
+			if row > 0 && row <= excelize.TotalRows {
+				if hidden {
+					data.hiddenRows[row] = true
+				}
+				if data.xlsx && height > 0 {
+					data.rowHeights[row] = height
+				}
 			}
 		case "c":
 			cells++

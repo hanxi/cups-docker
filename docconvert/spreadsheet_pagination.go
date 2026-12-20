@@ -210,6 +210,7 @@ type sheetPlacedCell struct {
 	lines                     []string
 	richLines                 []wordRunLine
 	clipRight                 int
+	wrap                      bool
 	alignment                 biff.HorizontalAlignment
 	fontSize                  float64
 	leftOutside, rightOutside float64
@@ -334,12 +335,12 @@ func (sheet *sheetPagination) measure(row, blockEnd int, regions []sheetRegion) 
 		if sheet.metadata.hiddenRows[y] {
 			continue
 		}
-		height, err := sheet.book.GetRowHeight(sheet.name, y)
+		height, err := sheet.metadata.rowHeight(sheet.book, sheet.name, y)
 		if err != nil {
 			return block, err
 		}
 		heights[y-row+1] = height * sheet.scale
-		if !sheet.fixedRowGeometry {
+		if !sheet.fixedRowGeometry && !sheet.metadata.xlsx {
 			heights[y-row+1] = max(sheet.lineHeight+4*sheet.scale, heights[y-row+1])
 		}
 	}
@@ -416,6 +417,7 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				width += placement.leftOutside + placement.rightOutside
 			}
 			format, known := sheet.metadata.cellFormats[index]
+			placement.wrap = format.Wrap
 			wrapWidth := width - 4*sheet.scale
 			var textHeight float64
 			if rich := sheet.metadata.richCells[index]; len(rich.runs) > 0 && value != "" {
@@ -456,11 +458,16 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				}
 				textHeight = float64(len(placement.lines)) * lineHeight
 			}
-			if !sheet.fixedRowGeometry {
-				delta := max(0, textHeight+4*sheet.scale-heights[displayRow-row+1])
+			savedHeight := sheet.metadata.rowHeights[displayRow] > 0
+			if !sheet.fixedRowGeometry && !savedHeight {
+				requiredHeight := textHeight
+				if !sheet.metadata.xlsx || format.Wrap {
+					requiredHeight += 4 * sheet.scale
+				}
+				delta := max(0, requiredHeight-heights[displayRow-row+1])
 				heights[displayRow-row+1] += delta
 			}
-			if len(placement.lines)+len(placement.richLines) > 0 && (cutMerge || sheet.fixedRowGeometry || sheet.metadata.xlsx && !format.Wrap) {
+			if len(placement.lines)+len(placement.richLines) > 0 && (cutMerge || sheet.fixedRowGeometry || sheet.metadata.xlsx && (!format.Wrap || savedHeight)) {
 				placement.clipRight = cell.right
 				if !format.Wrap && !format.Numeric &&
 					(placement.alignment == biff.AlignGeneral || placement.alignment == biff.AlignLeft) &&
@@ -697,8 +704,10 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 			bottom := sheet.l.y + heights[cell.r.bottom-row+1]
 			sheet.l.pdf.SaveGraphicsState()
 			sheet.l.pdf.ClipPolygon([]gopdf.Point{{X: x, Y: y}, {X: right, Y: y}, {X: right, Y: bottom}, {X: x, Y: bottom}})
-			padding = 0
-			lineHeight = min(lineHeight, bottom-y)
+			if !sheet.metadata.xlsx || !cell.wrap {
+				padding = 0
+				lineHeight = min(lineHeight, bottom-y)
+			}
 		}
 		if len(cell.richLines) > 0 {
 			if err := sheet.drawXLSXRichCell(cell, textLeft, textRight, y+padding); err != nil {

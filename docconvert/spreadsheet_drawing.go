@@ -122,7 +122,7 @@ func readSheetDrawings(ctx context.Context, files map[string]*zip.File, book *ex
 			if anchor.Frame != nil || anchor.Shape != nil && anchor.Picture != nil {
 				return fmt.Errorf("%w: multiple objects in worksheet drawing anchor", ErrInvalidOfficeDocument)
 			}
-			position, err := anchor.worksheetAnchor(book, sheet)
+			position, err := anchor.worksheetAnchor(book, sheet, metadata)
 			if err != nil {
 				return err
 			}
@@ -161,7 +161,7 @@ func readSheetDrawings(ctx context.Context, files map[string]*zip.File, book *ex
 		if metadata.chartSheet {
 			chart.Width, chart.Height = float64(anchor.Extent.Width)/emuPerPoint, float64(anchor.Extent.Height)/emuPerPoint
 		} else {
-			position, err := anchor.worksheetAnchor(book, sheet)
+			position, err := anchor.worksheetAnchor(book, sheet, metadata)
 			if err != nil {
 				return err
 			}
@@ -195,7 +195,7 @@ func (l *layout) drawWorksheetMarkup(object worksheetMarkupDrawing, rect chartRe
 	})
 }
 
-func (a sheetDrawingAnchor) worksheetAnchor(book *excelize.File, sheet string) (sheetplot.ChartAnchor, error) {
+func (a sheetDrawingAnchor) worksheetAnchor(book *excelize.File, sheet string, metadata *sheetPrintData) (sheetplot.ChartAnchor, error) {
 	from, to := a.From, a.To
 	switch a.XMLName.Local {
 	case "twoCellAnchor":
@@ -222,7 +222,7 @@ func (a sheetDrawingAnchor) worksheetAnchor(book *excelize.File, sheet string) (
 		}
 	}
 	columnSize := func(index int) (float64, error) { return (sheetColumnMetrics{}).points(book, sheet, index) }
-	rowSize := func(index int) (float64, error) { return book.GetRowHeight(sheet, index) }
+	rowSize := func(index int) (float64, error) { return metadata.rowHeight(book, sheet, index) }
 	var result sheetplot.ChartAnchor
 	var err error
 	result.Left, result.LeftFraction, err = anchorCell(from.Column+1, from.ColumnEMU, 1024, excelize.MaxColumns, columnSize)

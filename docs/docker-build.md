@@ -90,7 +90,7 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 
 镜像、可执行文件和飞牛 FPK 的发布工作流在构建前运行 `make test-docconvert-parity`，使用实际前端 worker 逐页比对仓库中的 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD 样例。新增样例覆盖 Word 页眉页脚和表格、Excel 图表页和工作表内嵌图片及基本矢量形状、PowerPoint 图表及主题表格，以及 OFD 多文档和渐变。原版打印版式仍通过参考 PDF 单独核对。[样例来源和许可](../docconvert/testdata/office/SOURCES.md)
 
-新增的 13 份 Apache POI 旧版 Office 样例覆盖 Word 分节、合并表格、脚注和浮动图片，Excel 多图表、散点图和数组公式，以及 PowerPoint 母版、背景和表格。11 份纳入发布前 Go/WASM 回归，其中 10 份也与隔离运行的 LibreOffice 26.8.3.1 参考 PDF 做了对照，9 份页数相同。散点图样例在 Go 和 WASM 均输出 2 页，参考为 3 页。另两份样例保存在 `docconvert/testdata/legacy/review/`，可复现 Word 2.0 样式表解析失败和 PPT 缺字警告。[样例来源与复测命令](../docconvert/testdata/legacy/SOURCES.md)
+新增的 13 份 Apache POI 旧版 Office 样例覆盖 Word 分节、合并表格、脚注和浮动图片，Excel 多图表、散点图和数组公式，以及 PowerPoint 母版、背景和表格。12 份纳入发布前 Go/WASM 回归。散点图样例在 Go 和 WASM 均输出 2 页，LibreOffice 26.8.3.1 的参考为 3 页。Word 2.0 样例 `word2.doc` 的样式表末尾缺少两条继承记录，转换器仍可使用样式自身的段落和字符格式。Go 与 WASM 均输出 6 页可搜索 PDF，参考为 4 页。PPT 缺字问题可用 `docconvert/testdata/legacy/review/` 中的样例复现。[样例来源与复测命令](../docconvert/testdata/legacy/SOURCES.md)
 
 DOCX 的西文粗体和斜体使用 Go 后端与 WASM 共用的 DejaVu Sans 字体。粗体使用单份 PDF 文字，表格和页眉里的粗体正文仍可搜索。中文和符号继续使用对应的回退字体。
 
@@ -102,7 +102,7 @@ PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保
 
 仓库中的 Excel 3 和 Excel 4 样例通过原生 Go 与生产 WASM 的逐页对照，页面尺寸、可搜索文字和 72 DPI 渲染一致。另用 [Apache OpenOffice 的 BIFF2 单元格样例](https://www.openoffice.org/sc/testdocs/)完成同样检查，可从上游下载样例后用上述命令复现。BIFF2–4 已读取基本打印设置，仍需与原程序输出比较排版。PowerPoint 2.0 和 3.0 仍缺可纳入仓库的真实回归样例。
 
-早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、行距、段前段后间距及分页设置。页眉页脚支持制表位。字符保留混合字号、粗体和斜体，字体使用转换器的替代字体。原字体外观、字符颜色、复杂段落样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 14 页可搜索 PDF，逐页对照一致。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
+早期 Windows Word 1.x/2.0 的平面 DOC 可读取正文、段落和分页符，并按快速保存的片段表恢复正文顺序。转换使用文件保存的纸张尺寸、页边距、分节与等宽栏设置。已启用的文字页眉页脚按分节、首页和奇偶页设置输出，页码字段随 PDF 重新分页计算。段落保留左、中、右对齐、行距、段前段后间距及分页设置。正文、页眉和页脚使用保存的制表位与默认制表间距。字符保留混合字号、粗体和斜体，字体使用转换器的替代字体。原字体外观、字符颜色、复杂段落样式、表格、图片和注释仍需进一步实现。用真实 Word 2.0 样例 `NEWSSLID.DOC` 验证时，应用段落和字符格式后，原生 Go 和生产 WASM 均输出 14 页可搜索 PDF，逐页对照一致。原版 Word 的打印效果仍待对照。Word 1.x 和快速保存顺序目前由合成记录测试覆盖。参见 [样例来源](https://github.com/ross-spencer/opf-format-corpus/blob/master/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) 和 [文件格式说明](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format/)。
 
 以下 OPF 样例的链接固定到同一个上游提交。打开链接下载原文件，再通过上面的 `check-parity` 命令复测。
 

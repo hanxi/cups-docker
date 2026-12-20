@@ -143,11 +143,16 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	// Its second DWORD includes fDontUseHTMLParagraphAutoSpacing.
 	separateSpacing := len(d.noteDop) < 516 || d.noteDop[512]&4 != 0
 	defaultTab := 36.0
-	if len(d.noteDop) >= 12 {
-		if twips := binary.LittleEndian.Uint16(d.noteDop[10:12]); twips > 0 {
+	tabOffset := 10
+	if d.flatWord1 {
+		tabOffset = 24
+	}
+	if len(d.noteDop) >= tabOffset+2 {
+		if twips := binary.LittleEndian.Uint16(d.noteDop[tabOffset:]); twips > 0 {
 			defaultTab = float64(twips) / 20
 		}
 	}
+	preserveTabs := header || d.flatParagraphStyles != nil
 	var result []Block
 	var text strings.Builder
 	var notes []NoteRef
@@ -202,7 +207,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 	}
 	takeText := func(block Block) Block {
 		block.Text = text.String()
-		if header && strings.ContainsRune(block.Text, '\t') {
+		if preserveTabs && strings.ContainsRune(block.Text, '\t') {
 			block.Tabs, block.DefaultTab = props.tabs, defaultTab
 		}
 		block.SeparateParagraphSpacing = separateSpacing
@@ -481,7 +486,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 			pageBreak = true
 			paragraphStart = true
 		case '\t':
-			if header {
+			if preserveTabs {
 				putText(i, "\t")
 			} else {
 				putText(i, "    ")

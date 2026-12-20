@@ -2,8 +2,36 @@ package legacydoc
 
 import (
 	"encoding/binary"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 )
+
+func TestWord2CorpusKeepsBodyTabStops(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/word2.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sections, err := Read(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range sections {
+		for _, block := range section.Blocks {
+			if !strings.Contains(block.Text, "\t3GPPMEMBER") {
+				continue
+			}
+			want := []TabStop{{2948, TabLeft}, {6275, TabLeft}, {8745, TabLeft},
+				{9195, TabLeft}, {10865, TabLeft}, {14010, TabLeft}}
+			if block.DefaultTab != 36 || !slices.Equal(block.Tabs, want) {
+				t.Fatalf("got tab interval %v and stops %v", block.DefaultTab, block.Tabs)
+			}
+			return
+		}
+	}
+	t.Fatal("participant row with tabs was not found")
+}
 
 func TestFlatWordBodyAndPageBreak(t *testing.T) {
 	const body = "Caf\xe9\r\nSecond\fNext page\r\n"
@@ -112,12 +140,11 @@ func TestFlatWord2SectionPageGeometry(t *testing.T) {
 func TestFlatWord1PrintGeometryFromDocumentProperties(t *testing.T) {
 	le := binary.LittleEndian
 	data := make([]byte, flatWordHeaderSize+66)
-	le.PutUint32(data[0x106:], flatWordHeaderSize)
-	le.PutUint16(data[0x10a:], 66)
+	dop := data[flatWordHeaderSize:]
 	for i, twips := range []uint16{6480, 13320, 360, 720, 400, 800, 180} {
-		le.PutUint16(data[flatWordHeaderSize+10+2*i:], twips)
+		le.PutUint16(dop[10+2*i:], twips)
 	}
-	ranges, err := flatWordSections(data, 0, true)
+	ranges, err := flatWordSections(data, dop, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}

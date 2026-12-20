@@ -114,7 +114,8 @@ func flatWordParaStyles(data []byte, word1 bool) (*[256]paraProps, error) {
 		return nil, bad
 	}
 	count := int(le.Uint16(data))
-	if count > 256 || len(data)-2 < 2*count {
+	links := data[2:]
+	if count > 256 || len(links) < 2*count && len(links)%2 != 0 {
 		return nil, bad
 	}
 	var characterGroups, groups [256][]byte
@@ -160,7 +161,13 @@ func flatWordParaStyles(data []byte, word1 bool) (*[256]paraProps, error) {
 			return bad
 		}
 		state[style] = 1
-		base := data[3+2*index]
+		// Some Word 2 writers omit trailing links even for styles with
+		// their own character and paragraph records. Keep those records
+		// and treat the missing base as the nil style.
+		base := byte(222)
+		if offset := 2*index + 1; offset < len(links) {
+			base = links[offset]
+		}
 		p := resolved[style]
 		if base != style && base != 222 {
 			if err := resolve(base); err != nil {

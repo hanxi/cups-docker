@@ -80,7 +80,16 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	if err := doc.readFlatParagraphs(data); err != nil {
 		return nil, err
 	}
-	ranges, err := flatWordSections(data, int(count), version == 33)
+	dopSlot := 0x112
+	if doc.flatWord1 {
+		dopSlot = 0x106
+	}
+	dop, err := flatWordTable(data, dopSlot)
+	if err != nil {
+		return nil, err
+	}
+	doc.noteDop = dop
+	ranges, err := flatWordSections(data, dop, int(count), doc.flatWord1)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +109,7 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 		}
 		sections = append(sections, page)
 	}
-	if err := doc.readFlatWordHeaders(ctx, data, sections, version == 33); err != nil {
+	if err := doc.readFlatWordHeaders(ctx, data, sections); err != nil {
 		return nil, err
 	}
 	return sections, nil

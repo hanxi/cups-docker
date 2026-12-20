@@ -19,27 +19,21 @@ func flatWordTable(data []byte, slot int) ([]byte, error) {
 	return data[offset : offset+length], nil
 }
 
-func flatWordSections(data []byte, bodyLength int, word1 bool) ([]sectionRange, error) {
+func flatWordSections(data, dop []byte, bodyLength int, word1 bool) ([]sectionRange, error) {
 	le := binary.LittleEndian
 	base := defaultSection()
 	base.StartingNumber = 1
-	if word1 {
-		dop, err := flatWordTable(data, 0x106)
-		if err != nil {
-			return nil, err
+	if word1 && len(dop) != 0 {
+		if len(dop) < 24 {
+			return nil, fmt.Errorf("%w: truncated Word 1 document properties", extraction.ErrMalformedDocument)
 		}
-		if len(dop) != 0 {
-			if len(dop) < 24 {
-				return nil, fmt.Errorf("%w: truncated Word 1 document properties", extraction.ErrMalformedDocument)
-			}
-			base.Height = float64(le.Uint16(dop[10:])) / 20
-			base.Width = float64(le.Uint16(dop[12:])) / 20
-			base.Top = float64(int16(le.Uint16(dop[14:]))) / 20
-			base.Left = float64(le.Uint16(dop[16:])) / 20
-			base.Bottom = float64(int16(le.Uint16(dop[18:]))) / 20
-			base.Right = float64(le.Uint16(dop[20:])) / 20
-			base.Left += float64(le.Uint16(dop[22:])) / 20
-		}
+		base.Height = float64(le.Uint16(dop[10:])) / 20
+		base.Width = float64(le.Uint16(dop[12:])) / 20
+		base.Top = float64(int16(le.Uint16(dop[14:]))) / 20
+		base.Left = float64(le.Uint16(dop[16:])) / 20
+		base.Bottom = float64(int16(le.Uint16(dop[18:]))) / 20
+		base.Right = float64(le.Uint16(dop[20:])) / 20
+		base.Left += float64(le.Uint16(dop[22:])) / 20
 	}
 
 	plc, err := flatWordTable(data, 0x7c)

@@ -9,19 +9,11 @@ import (
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/extraction"
 )
 
-func (d *document) readFlatWordHeaders(ctx context.Context, data []byte, sections []Section, word1 bool) error {
+func (d *document) readFlatWordHeaders(ctx context.Context, data []byte, sections []Section) error {
 	if d.ccpHdd == 0 {
 		return nil
 	}
-	dopSlot := 0x112
-	if word1 {
-		dopSlot = 0x106
-	}
-	dop, err := flatWordTable(data, dopSlot)
-	if err != nil {
-		return err
-	}
-	facingPages := len(dop) != 0 && dop[0]&1 != 0
+	facingPages := len(d.noteDop) != 0 && d.noteDop[0]&1 != 0
 
 	plc, err := flatWordTable(data, 0x9a)
 	if err != nil {

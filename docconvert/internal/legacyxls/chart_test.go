@@ -10,6 +10,21 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
+func TestBIFFValueAxisUsesSavedMajorUnit(t *testing.T) {
+	data := make([]byte, 42)
+	le.PutUint64(data[16:], math.Float64bits(.25))
+	le.PutUint16(data[40:], 0x001b) // Automatic extent, minor unit and crossing.
+	axis, err := decodeChartAxis(data)
+	if err != nil || axis.MajorUnit != .25 {
+		t.Fatalf("got axis %+v, error %v", axis, err)
+	}
+	le.PutUint16(data[40:], 0x001f) // The stored major unit is now ignored.
+	axis, err = decodeChartAxis(data)
+	if err != nil || axis.MajorUnit != 0 {
+		t.Fatalf("got automatic axis %+v, error %v", axis, err)
+	}
+}
+
 func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	book := excelize.NewFile()
 	defer book.Close()

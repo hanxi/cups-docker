@@ -87,8 +87,9 @@ type chartXMLSeries struct {
 }
 
 type chartXMLAxis struct {
-	Position chartXMLValue `xml:"axPos"`
-	Title    chartXMLText  `xml:"title>tx"`
+	Position chartXMLValue   `xml:"axPos"`
+	Title    chartXMLText    `xml:"title>tx"`
+	Major    *chartXMLNumber `xml:"majorUnit"`
 	Scale    struct {
 		Orientation chartXMLValue   `xml:"orientation"`
 		Min         *chartXMLNumber `xml:"min"`
@@ -196,6 +197,12 @@ func decodeDrawingChart(ctx context.Context, book *excelize.File, sheet string, 
 		}
 		if axis.Scale.Max != nil {
 			scale.Max, scale.FixedMax = axis.Scale.Max.Value, true
+		}
+		if axis.Major != nil {
+			if !(axis.Major.Value > 0) || math.IsInf(axis.Major.Value, 0) {
+				return chart, fmt.Errorf("%w: invalid chart major unit", ErrInvalidOfficeDocument)
+			}
+			scale.MajorUnit = axis.Major.Value
 		}
 		label, err := read.label(axis.Title)
 		if err != nil {

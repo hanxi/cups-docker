@@ -234,6 +234,12 @@ func decodeChartAxis(data []byte) (sheetplot.ChartAxis, error) {
 	if flags&0x20 != 0 || axis.FixedMin && !validChartNumber(axis.Min) || axis.FixedMax && !validChartNumber(axis.Max) {
 		return sheetplot.ChartAxis{}, fmt.Errorf("%w: unsupported chart axis scale", ErrUnsupportedLayout)
 	}
+	if flags&0x04 == 0 { // fAutoMajor
+		axis.MajorUnit = math.Float64frombits(le.Uint64(data[16:]))
+		if axis.MajorUnit <= 0 || !validChartNumber(axis.MajorUnit) {
+			return sheetplot.ChartAxis{}, fmt.Errorf("%w: invalid chart major unit", ErrUnsupportedLayout)
+		}
+	}
 	return axis, nil
 }
 

@@ -11,6 +11,36 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+func TestScatterChartNumericAxisTicks(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		dataMin     float64
+		dataMax     float64
+		zero        bool
+		axis        sheetplot.ChartAxis
+		first, last string
+		count       int
+	}{
+		{name: "automatic X", dataMax: 1, first: "0", last: "1.2", count: 7},
+		{name: "automatic Y", dataMin: .5, dataMax: 1.5, zero: true, first: "0", last: "1.6", count: 9},
+		{name: "negative Y", dataMin: -1.5, dataMax: -.5, zero: true, first: "-1.6", last: "0", count: 9},
+		{name: "explicit", dataMax: 1, axis: sheetplot.ChartAxis{Max: 2, FixedMin: true, FixedMax: true, MajorUnit: .2},
+			first: "0", last: "2", count: 11},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scale, err := scatterChartScale(test.axis, test.dataMin, test.dataMax, test.zero)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticks := scale.ticks()
+			if len(ticks) != test.count || chartTickLabel(ticks[0]) != test.first ||
+				chartTickLabel(ticks[len(ticks)-1]) != test.last {
+				t.Fatalf("got ticks %v, want %d from %s to %s", ticks, test.count, test.first, test.last)
+			}
+		})
+	}
+}
+
 func TestSpreadsheetEmbeddedChartKeepsVectorPathsAndLabels(t *testing.T) {
 	ctx := t.Context()
 	converter := NewOfficeConverter(goregular.TTF, "")

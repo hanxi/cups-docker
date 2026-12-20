@@ -274,7 +274,9 @@ type chartScale struct {
 	reverse        bool
 }
 
-func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64) (chartScale, error) {
+const maxChartMajorTicks = 512
+
+func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64, autoIntervals int) (chartScale, error) {
 	if !(minValue < maxValue) {
 		span := max(1, math.Abs(minValue)*.1)
 		minValue, maxValue = minValue-span, maxValue+span
@@ -288,16 +290,18 @@ func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64) (chart
 	if !(minValue < maxValue) {
 		return chartScale{}, fmt.Errorf("%w: empty numeric chart axis", sheetplot.ErrUnsupported)
 	}
-	delta := (maxValue - minValue) / 5
-	base := math.Pow(10, math.Floor(math.Log10(delta)))
-	step := base
-	for _, factor := range []float64{1, 2, 2.5, 5, 10} {
-		step = base * factor
-		if step >= delta {
-			break
+	step := axis.MajorUnit
+	if step == 0 {
+		delta := (maxValue - minValue) / float64(autoIntervals)
+		base := math.Pow(10, math.Floor(math.Log10(delta)))
+		for _, factor := range []float64{1, 2, 2.5, 5, 10} {
+			step = base * factor
+			if step >= delta {
+				break
+			}
 		}
 	}
-	if !(step > 0) {
+	if !(step > 0) || math.IsInf(step, 0) {
 		return chartScale{}, fmt.Errorf("%w: invalid numeric chart axis", sheetplot.ErrUnsupported)
 	}
 	if !axis.FixedMin {
@@ -306,7 +310,34 @@ func makeChartScale(axis sheetplot.ChartAxis, minValue, maxValue float64) (chart
 	if !axis.FixedMax {
 		maxValue = math.Ceil(maxValue/step) * step
 	}
+	ticks := (maxValue - minValue) / step
+	if !(ticks >= 0 && ticks < maxChartMajorTicks) || minValue+step == minValue {
+		return chartScale{}, fmt.Errorf("%w: chart major unit produces too many ticks", sheetplot.ErrUnsupported)
+	}
 	return chartScale{minValue, maxValue, step, axis.Reverse}, nil
+}
+
+func scatterChartScale(axis sheetplot.ChartAxis, low, high float64, expandToZero bool) (chartScale, error) {
+	// Leave space around the outer markers. Keep zero as the natural
+	// baseline for a Y series with a broad one-sided range.
+	padding := (high - low) / 20
+	switch {
+	case expandToZero && low > 0 && low <= high*5/6:
+		low = 0
+	case expandToZero && high < 0 && high >= low*5/6:
+		high = 0
+	}
+	if low < 0 {
+		low -= padding
+	} else {
+		low = max(0, low-padding)
+	}
+	if high < 0 {
+		high = min(0, high+padding)
+	} else if high != 0 {
+		high += padding
+	}
+	return makeChartScale(axis, low, high, 8)
 }
 
 func (s chartScale) unit(value float64) float64 {
@@ -319,7 +350,7 @@ func (s chartScale) unit(value float64) float64 {
 
 func (s chartScale) ticks() []float64 {
 	var ticks []float64
-	for i := 0; i <= 8; i++ {
+	for i := range maxChartMajorTicks {
 		v := s.min + float64(i)*s.step
 		if v > s.max+s.step*.00001 {
 			break
@@ -410,12 +441,18 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 		return nil
 	}
 	plots, minY, maxY := chartPlotValues(chart, count)
-	scaleY, err := makeChartScale(chart.YAxis, minY, maxY)
+	scatter := chart.Kind == sheetplot.ScatterChart
+	var scaleY chartScale
+	var err error
+	if scatter {
+		scaleY, err = scatterChartScale(chart.YAxis, minY, maxY, true)
+	} else {
+		scaleY, err = makeChartScale(chart.YAxis, minY, maxY, 5)
+	}
 	if err != nil {
 		return err
 	}
 	horizontal := chart.Kind == sheetplot.BarChart
-	scatter := chart.Kind == sheetplot.ScatterChart
 	scaleX := chartScale{0, float64(count), 1, false}
 	if scatter {
 		minX, maxX := math.Inf(1), math.Inf(-1)
@@ -429,7 +466,7 @@ func (l *layout) chartCartesian(chart sheetplot.Chart, area chartRect) error {
 		if math.IsInf(minX, 0) {
 			minX, maxX = 0, 1
 		}
-		scaleX, err = makeChartScale(chart.XAxis, minX, maxX)
+		scaleX, err = scatterChartScale(chart.XAxis, minX, maxX, false)
 		if err != nil {
 			return err
 		}

@@ -56,6 +56,7 @@ type ChartAxis struct {
 	Min, Max           float64
 	FixedMin, FixedMax bool
 	Reverse            bool
+	MajorUnit          float64 // Zero selects an automatic tick interval.
 }
 
 func (c Chart) Circular() bool { return c.Kind == PieChart || c.Kind == DoughnutChart }

@@ -112,11 +112,15 @@ func TestXLSXSeriesUsesLiveValuesAndSparseCacheFallback(t *testing.T) {
 		<ser><cat><strRef><f>Sheet1!$A$1:$A$2</f></strRef></cat>
 		<val><numRef><f>Sheet1!$B$1:$B$2</f><numCache><ptCount val="2"/>
 		<pt idx="1"><v>35</v></pt><pt idx="0"><v>99</v></pt>
-		</numCache></numRef></val></ser></barChart></plotArea></chart></chartSpace>`
+		</numCache></numRef></val></ser></barChart>
+		<valAx><axPos val="l"/><majorUnit val="0.25"/></valAx></plotArea></chart></chartSpace>`
 	budget := 100
 	result, err := decodeDrawingChart(t.Context(), book, "Sheet1", []byte(chart), &budget)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if result.YAxis.MajorUnit != .25 {
+		t.Fatalf("chart lost its saved major unit: %+v", result.YAxis)
 	}
 	series := result.Series[0]
 	if series.Categories[1] != "South" ||

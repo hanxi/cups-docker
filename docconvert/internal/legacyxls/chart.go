@@ -17,13 +17,14 @@ const (
 )
 
 type pendingChart struct {
-	chart     sheetplot.Chart
-	source    int
-	series    []chartSourceSeries
-	cache     map[chartCacheKey]chartDatum
-	titles    [3]chartSource
-	autoTitle bool
-	print     ChartPrintSettings
+	chart      sheetplot.Chart
+	source     int
+	series     []chartSourceSeries
+	cache      map[chartCacheKey]chartDatum
+	titles     [3]chartSource
+	autoTitle  bool
+	dateFormat uint16
+	print      ChartPrintSettings
 }
 
 type chartCacheKey struct{ kind, series, row int }
@@ -55,6 +56,7 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 	result := pendingChart{source: source, cache: make(map[chartCacheKey]chartDatum)}
 	depth, seriesDepth, axis, cacheKind := 0, -1, -1, 0
 	legendDepth := -1
+	axisDepth := -1
 	legendVertical := false
 	var categoryFlags uint16
 	cacheRecords := 0
@@ -114,6 +116,9 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 			if depth == legendDepth {
 				legendDepth = -1
+			}
+			if depth == axisDepth {
+				axisDepth = -1
 			}
 		case 0x1002: // Chart: ideal aspect ratio of a standalone chart.
 			if len(rec.data) < 16 {
@@ -189,6 +194,11 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 		case 0x101d: // Axis.
 			if len(rec.data) >= 2 {
 				axis = int(le.Uint16(rec.data))
+				axisDepth = depth
+			}
+		case 0x104e: // IFmtRecord: label number format within the axis.
+			if axis == 0 && axisDepth >= 0 && depth == axisDepth+1 && len(rec.data) == 2 {
+				result.dateFormat = le.Uint16(rec.data)
 			}
 		case 0x101f: // ValueRange.
 			if len(rec.data) < 42 || axis < 0 || axis > 1 {

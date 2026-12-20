@@ -138,5 +138,5 @@ func (f *earlyNumberFormats) format(value float64, id uint16) string {
 	} else if id <= 22 {
 		code = builtinFormat(id)
 	}
-	return formatNumber(value, code, f.date1904)
+	return FormatNumber(value, code, f.date1904)
 }

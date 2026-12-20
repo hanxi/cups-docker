@@ -36,6 +36,12 @@ func TestChartDateAxisKeepsUnevenIntervalsAndCalendarTicks(t *testing.T) {
 	if got := scale.dateTicks(300); !slices.Equal(got, want) {
 		t.Errorf("got ticks %+v, want %+v", got, want)
 	}
+	chart.DateAxis.LabelFormat = "dd mmm yyyy"
+	scale = makeChartDateScale(chart)
+	formatted := []chartDateTick{{first, "31 Jan 2024"}, {middle, "29 Feb 2024"}, {last, "31 Mar 2024"}}
+	if got := scale.dateTicks(300); !slices.Equal(got, formatted) {
+		t.Errorf("got formatted ticks %+v, want %+v", got, formatted)
+	}
 	chart.XAxis.Reverse = true
 	chart.DateAxis.Between = true
 	scale = makeChartDateScale(chart)

@@ -36,8 +36,19 @@ var builtinFormats = map[uint16]string{
 
 func builtinFormat(id uint16) string { return builtinFormats[id] }
 
-// formatNumber renders v through the format code.
-func formatNumber(v float64, code string, date1904 bool) string {
+// NumberFormats holds the workbook's custom formats.
+type NumberFormats map[uint16]string
+
+// Code looks up a custom or built-in format code by its BIFF identifier.
+func (formats NumberFormats) Code(id uint16) string {
+	if custom, ok := formats[id]; ok {
+		return custom
+	}
+	return builtinFormat(id)
+}
+
+// FormatNumber renders v using an Excel number format and date system.
+func FormatNumber(v float64, code string, date1904 bool) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "#NUM!"
 	}

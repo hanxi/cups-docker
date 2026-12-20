@@ -91,6 +91,9 @@ func Read(ctx context.Context, stream []byte, sink Sink) error {
 	if err := wb.readGlobals(); err != nil {
 		return err
 	}
+	if consumer, ok := sink.(interface{ WorkbookNumberFormats(NumberFormats) }); ok {
+		consumer.WorkbookNumberFormats(wb.formats)
+	}
 	sheets := 0
 	for _, bs := range wb.sheets {
 		if !bs.worksheet {
@@ -349,7 +352,7 @@ type workbook struct {
 	sink     Sink
 
 	sst     []string
-	formats map[uint16]string // custom number formats by id
+	formats NumberFormats
 	xfs     []cellXF
 	sheets  []boundSheet
 }
@@ -672,13 +675,9 @@ func (wb *workbook) format(c cell) string {
 	code := ""
 	if int(c.xf) < len(wb.xfs) {
 		id := wb.xfs[c.xf].numberFormat
-		if custom, ok := wb.formats[id]; ok {
-			code = custom
-		} else {
-			code = builtinFormat(id)
-		}
+		code = wb.formats.Code(id)
 	}
-	return formatNumber(c.num, code, wb.date1904)
+	return FormatNumber(c.num, code, wb.date1904)
 }
 
 // rc reads a 16-bit row or column index.

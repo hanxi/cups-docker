@@ -79,6 +79,9 @@ func (d *chartData) resolve(pending pendingChart) (sheetplot.Chart, error) {
 		} else {
 			axis := *result.DateAxis
 			axis.Date1904 = d.catalog.date1904
+			if pending.dateFormat != 0 {
+				axis.LabelFormat = d.sink.numberFormats.Code(pending.dateFormat)
+			}
 			result.DateAxis = &axis
 		}
 	}

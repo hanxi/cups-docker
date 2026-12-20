@@ -92,6 +92,13 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	biff(0x1051, []byte{2, 2, 0, 0, 0, 0, 11, 0, 0x3b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0})
 	biff(0x1034, nil)
 	biff(0x1017, []byte{0, 0, 150, 0, 0, 0})
+	biff(0x101d, []byte{0, 0}) // Category axis.
+	biff(0x1033, nil)
+	date := make([]byte, 18)
+	le.PutUint16(date[16:], 0x00ff)
+	biff(0x1062, date)
+	biff(0x104e, le.AppendUint16(nil, 164))
+	biff(0x1034, nil)
 	legend := make([]byte, 20)
 	le.PutUint16(legend[18:], 0x001f) // Automatic position, single column.
 	biff(0x1015, legend)
@@ -119,7 +126,7 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 		t.Fatalf("chart lost page setup: %+v", p)
 	}
 	source := chartData{
-		sink:    &sink{ctx: t.Context(), book: book, workbookData: stream.Bytes()},
+		sink:    &sink{ctx: t.Context(), book: book, workbookData: stream.Bytes(), numberFormats: map[uint16]string{164: "dd mmm yyyy"}},
 		sheets:  map[int]worksheet{0: {name: "Sheet1"}},
 		catalog: workbookCatalog{references: []sheetReference{{book: 0, first: 0, last: 0}}, localBooks: []bool{true}},
 		raw:     make(map[int]map[int]sheetplot.ChartValue), budget: maxCells, chartPointsRemaining: maxCells,
@@ -134,6 +141,9 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	wantLegend := sheetplot.ChartLegendPosition{X: .8, Y: .375, Vertical: true}
 	if !chart.Legend || chart.LegendPosition == nil || *chart.LegendPosition != wantLegend {
 		t.Fatalf("chart lost legend position: %+v", chart.LegendPosition)
+	}
+	if chart.DateAxis == nil || chart.DateAxis.LabelFormat != "dd mmm yyyy" {
+		t.Fatalf("chart lost saved date label format: %+v", chart.DateAxis)
 	}
 	series := chart.Series[0]
 	if series.Name != "Retail" || series.Categories[0] != "January" || series.Categories[1] != "February" ||

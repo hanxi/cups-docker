@@ -47,6 +47,7 @@ type sink struct {
 	earlyFontSize       float64
 	earlyFontDigitWidth float64
 	codePage            uint16
+	numberFormats       biff.NumberFormats
 	charts              map[int][]pendingChart
 	pictures            map[string][]Picture
 	shapes              map[string][]Shape
@@ -256,6 +257,10 @@ func (s *sink) Sheet(label string) error {
 		}
 	}
 	return s.readSheetGeometry(sheet.offset)
+}
+
+func (s *sink) WorkbookNumberFormats(formats biff.NumberFormats) {
+	s.numberFormats = formats
 }
 
 func (s *sink) Cell(row, column int, value string, format biff.CellFormat) error {

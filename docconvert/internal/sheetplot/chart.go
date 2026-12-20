@@ -85,6 +85,7 @@ type ChartDateAxis struct {
 	Between, Date1904   bool
 	Major               int // Zero lets the renderer choose an interval.
 	BaseUnit, MajorUnit DateUnit
+	LabelFormat         string
 }
 
 func (c Chart) Circular() bool { return c.Kind == PieChart || c.Kind == DoughnutChart }

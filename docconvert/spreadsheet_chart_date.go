@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/hanxi/cups-web/docconvert/internal/legacyxls/biff"
 	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"github.com/xuri/excelize/v2"
 )
@@ -166,7 +167,9 @@ func (s *chartDateScale) dateTicks(available float64) []chartDateTick {
 			break
 		}
 		label := s.labels[serial]
-		if label == "" {
+		if s.settings.LabelFormat != "" {
+			label = biff.FormatNumber(serial, s.settings.LabelFormat, s.settings.Date1904)
+		} else if label == "" {
 			date, err := excelize.ExcelDateToTime(serial, s.settings.Date1904)
 			if err != nil {
 				break

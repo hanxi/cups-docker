@@ -83,7 +83,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 | 飞牛 Web 与 CUPS FPK | 从两个运行镜像分别打包，运行 `integrations/fnos/smoke.py` 校验两种架构的四个包，在飞牛设备上复验安装、升级、USB 打印及 AirPrint | `build-release.yml` 上传四个 FPK 及 SHA-256 校验文件 |
 
 1. 固定候选提交，运行 Go 文档库、原生/WASM 对照、完整版与 Lite 服务端和前端测试。
-2. 针对同一提交手动运行 `Build and Push Docker images`，保持 `publish` 关闭。工作流验证 Compose 配置、Web/CUPS/Web Lite 三种镜像在 amd64、arm64、arm/v7 的构建，以及 amd64 的浏览器和 CUPS 打印联调。
+2. 推送候选提交到 `feature/pure-go-document-conversion` 后，`Build and Push Docker images` 自动验证 Compose 配置、Web/CUPS/Web Lite 三种镜像在 amd64、arm64、arm/v7 的构建，以及 amd64 的浏览器和 CUPS 打印联调。自动验收关闭镜像发布。也可以手动运行同一提交并保持 `publish` 关闭。
 3. 推送候选提交到 `feature/pure-go-document-conversion` 后，`Build and Release Binaries` 自动构建飞牛候选包。也可以在目标分支手动运行该工作流。下载 `fnos-candidate-<尝试次数>` 并解包，运行 `sha256sum -c cups-web-fnos-checksums.txt` 校验 amd64 和 arm64 的 Web、CUPS 四个 FPK 及其提交记录，再将 `cups-web-fnos-commit.txt` 中的提交与镜像验收记录比对。使用同一批包做真机安装、升级、USB 打印、局域网 IPP 和 AirPrint 验收。 [飞牛安装与构建](fnos.md)
 4. 交接时保留候选提交、两条工作流的运行记录和 FPK 校验结果。将版式差异按样本文件、页码、参考 PDF 和参考环境记录，候选构建与打印联调可先完成。Web Lite 在浏览器版式验收通过后进入正式发行，Web 与 CUPS 走现有的版本标签流程。
 
@@ -131,7 +131,7 @@ PDF.js 加载或渲染某一页失败时，浏览器用 Go WASM 渲染该 PDF �
 
 随后对同批七个 Office 和 OFD 样本运行 `check-parity -reference-dir`。Office 参考 PDF 由隔离环境中的 LibreOffice 25.2.3.2 生成，OFD 使用数科参考 PDF。原生 Go 与 WASM 的 13 页全部一致。与参考相比，七份文件的页数和可搜索字符数量均一致。`SampleDoc.doc` 和 `.docx` 的页框宽 0.05 pt、高 0.11 pt，`SampleSS.xls` 和 `.xlsx` 的页框窄 0.02 pt。`SampleShow.ppt` 和 `.pptx` 的第 2 页文字提取顺序有变化。13 页的 72 DPI 渲染均有像素差异，仍需视觉验收。 [OFD 参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/suwell/hello.pdf)
 
-用安装了 Carlito 和 Caladea 的 LibreOffice 26.8.3.1 重新导出 `SampleDoc.docx`、`SampleSS.xlsx` 和 `SampleShow.pptx`。三份样本共 6 页，原生 Go 与 WASM 逐页一致，和参考 PDF 的页数与规范化字符计数一致。`SampleSS.xlsx` 第 2 页现保留黄色单元格背景和蓝色粗体文字。DOCX 的字距和位置、PPTX 的副标题颜色和第 2 页的文字提取顺序仍有差异，随候选包复核。
+用安装了 Carlito 和 Caladea 的 LibreOffice 26.8.3.1 重新导出 `SampleDoc.docx`、`SampleSS.xlsx` 和 `SampleShow.pptx`。三份样本各有两页，和参考 PDF 的规范化字符计数一致。`SampleSS.xlsx` 第 2 页保留黄色单元格背景和蓝色粗体文字。`SampleShow.pptx` 从母版继承标题的垂直居中，按版式主题显示灰色副标题，并让第 2 页的项目符号与正文共用基线。PDF.js 和 MuPDF 提取的三条列表按原幻灯片顺序排列，`check-parity` 使用的 Go PDF 提取器仍会把第三条提前。`SampleDoc.docx` 第 2 页首行仍比参考低约 29 pt，16 pt 弯引号的字宽为 16 pt，参考约为 5.1 pt。这些差异保留在 Web Lite 的版式验收记录中。
 
 在 `9527950` 上用 MuPDF 独立渲染参考 PDF 和浏览器 worker 输出，抽查八份 Office 样本。原生 Go 与 WASM 对照一致。视觉抽查记录如下。
 

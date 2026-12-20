@@ -2,7 +2,7 @@ name: Build and Push Docker images
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, feature/pure-go-document-conversion ]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -17,15 +17,15 @@ permissions:
   packages: write
 
 env:
-  PUBLISH_IMAGES: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || 'false' }}
+  PUBLISH_IMAGES: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && 'true' || 'false' }}
 
 jobs:
   build:
     name: Build and verify cups-web images
     runs-on: ubuntu-latest
     env:
-      DOCKERHUB_USERNAME: ${{ (github.event_name == 'push' || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
-      DOCKERHUB_TOKEN: ${{ (github.event_name == 'push' || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
+      DOCKERHUB_USERNAME: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
+      DOCKERHUB_TOKEN: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
     steps:
       - name: Free disk space
         run: |

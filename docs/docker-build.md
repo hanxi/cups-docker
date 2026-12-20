@@ -128,6 +128,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references -render-dir /path/t
 
 `-render-dir` 会为每份文档创建独立目录，保存逐页参考图 `page-0001-reference.png` 和 Go 输出图 `page-0001-go.png`。报告列出目录路径，页数不同时也会保存未配对的页。默认只报告差异，指定该选项才会写出 PNG。
 
+Go/WASM 发布回归也会用实际浏览器 worker 对照 PDF 普通修复与图像版。可用 `-pdf-prepare repair` 或 `-pdf-prepare image` 单独复测 PDF 样本，另有 `-pdf-prepare repair-fonts` 用于对照已授权的字体修复。
+
 独立参考 PDF 的页框比较允许 0.01 pt 的导出舍入差，原生 Go 与 WASM 的页框仍进行精确比对。
 
 镜像、可执行文件和飞牛 FPK 的发布工作流在构建前运行前端打印与上传确认测试，并运行 `make test-docconvert-parity`，使用实际前端 worker 逐页比对仓库中的 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD 样例。新增样例覆盖 Word 页眉页脚和表格、Excel 图表页和工作表内嵌图片及基本矢量形状、PowerPoint 图表及主题表格，以及 OFD 多文档和渐变。原版打印版式仍通过参考 PDF 单独核对。[样例来源和许可](../docconvert/testdata/office/SOURCES.md)

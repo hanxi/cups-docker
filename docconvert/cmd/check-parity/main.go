@@ -29,6 +29,7 @@ func main() {
 	flag.StringVar(&opts.referenceDir, "reference-dir", "", "compare against reference PDFs named <source filename>.pdf")
 	flag.StringVar(&opts.renderDir, "render-dir", "", "save 72 DPI PNGs for reference and Go pages in this directory")
 	flag.StringVar(&opts.watermark, "watermark-text", "", "apply this text to each PDF input before comparison")
+	flag.StringVar(&opts.pdfPrepare, "pdf-prepare", "", "apply repair, repair-fonts, or image preparation to PDF inputs")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: check-parity [flags] document...")
@@ -43,9 +44,18 @@ func main() {
 
 type options struct {
 	worker, assets, referenceDir, renderDir, watermark string
+	pdfPrepare                                         string
 }
 
 func check(opts options, paths []string) error {
+	switch opts.pdfPrepare {
+	case "", "repair", "repair-fonts", "image":
+	default:
+		return fmt.Errorf("unknown PDF preparation mode %q", opts.pdfPrepare)
+	}
+	if opts.pdfPrepare != "" && opts.watermark != "" {
+		return fmt.Errorf("-pdf-prepare and -watermark-text are mutually exclusive")
+	}
 	if opts.renderDir != "" {
 		if opts.referenceDir == "" {
 			return fmt.Errorf("-render-dir requires -reference-dir")
@@ -78,8 +88,8 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, opts opti
 	switch format {
 	case "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ofd", "txt":
 	case "pdf":
-		if opts.watermark == "" {
-			return fmt.Errorf("PDF input requires -watermark-text")
+		if opts.watermark == "" && opts.pdfPrepare == "" {
+			return fmt.Errorf("PDF input requires -watermark-text or -pdf-prepare")
 		}
 	default:
 		return fmt.Errorf("unsupported input format %q", format)
@@ -105,7 +115,16 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, opts opti
 	case "txt":
 		err = docconvert.ConvertTextPDF(ctx, source, &native, font, 210, 297)
 	case "pdf":
-		err = docconvert.WatermarkPDF(ctx, source, &native, opts.watermark, font)
+		switch opts.pdfPrepare {
+		case "repair":
+			err = docconvert.RepairPDF(ctx, source, &native)
+		case "repair-fonts":
+			err = docconvert.RepairPDFWithFontFallback(ctx, source, info.Size(), &native, font)
+		case "image":
+			_, err = docconvert.RasterizePDF(ctx, source, info.Size(), &native)
+		default:
+			err = docconvert.WatermarkPDF(ctx, source, &native, opts.watermark, font)
+		}
 	default:
 		warnings, err = converter.ConvertNamed(ctx, source, info.Size(), &native, format, filepath.Base(path))
 	}
@@ -148,7 +167,7 @@ func checkDocument(converter *docconvert.OfficeConverter, font []byte, opts opti
 
 	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
 	var stderr bytes.Buffer
-	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", opts.worker, opts.assets, path, format, opts.watermark)
+	command := exec.CommandContext(ctx, "node", "-e", workerHarness, "--", opts.worker, opts.assets, path, format, opts.watermark, opts.pdfPrepare)
 	command.Stderr = &stderr
 	browser, err := command.Output()
 	deadline := ctx.Err()

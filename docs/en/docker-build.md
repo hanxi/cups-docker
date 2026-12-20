@@ -122,6 +122,8 @@ go run ./cmd/check-parity -reference-dir /path/to/references -render-dir /path/t
 
 `-render-dir` creates a directory per document with page images such as `page-0001-reference.png` and `page-0001-go.png`. The report lists each directory, and pages with no counterpart are saved as well. By default the tool reports differences without writing PNGs.
 
+Release checks also compare standard PDF repair and image-only preparation through the production browser worker. Use `-pdf-prepare repair` or `-pdf-prepare image` to check an individual PDF, or `-pdf-prepare repair-fonts` to compare authorized font repair.
+
 Page boxes from independent reference PDFs allow a rounding tolerance of 0.01 pt. Native Go and WASM page boxes are still compared exactly.
 
 Image, binary, and fnOS FPK release workflows run browser printing and upload consent tests and `make test-docconvert-parity` before building. The target compares checked-in DOC, DOCX, XLS, XLSX, PPT, PPTX, and OFD fixtures page by page using the production worker. The new fixtures cover Word headers, footers, and tables, Excel chart sheets and embedded worksheet pictures and basic vector shapes, PowerPoint charts and themed tables, and OFD packages with multiple documents or gradients. Reference PDFs are used separately to check fidelity to the original print layout. [Fixture sources and licenses](../../docconvert/testdata/office/SOURCES.md)

@@ -156,6 +156,20 @@ For an OFD that declares an unembedded Simplified Chinese Kai font, the Go serve
 
 The release smoke test converts `hello.ofd` locally in Chromium on Web and Web Lite. It checks that the license is served, the complete title is searchable, the printed PDF embeds the Kai fallback, and CUPS receives the preview PDF. It also checks that the worker, WASM, Go runtime script, and font use the same content-based revision so browsers pick up the current assets after an upgrade.
 
+Candidate commit `50e92f6` used the Go conversion API and WASM worker from the production Web image to compare OFD sources with independent PDFs pinned to the same fixture commit. MuPDF 1.25.5 checked 23 pages across five documents. Native Go and WASM produced identical extracted text and 72 DPI renders on each page. Page counts and dimensions matched the reference PDFs. The character counts below exclude whitespace. [OFD fixtures and reference PDFs](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
+
+| OFD | Pages | Searchable characters in reference | Searchable characters in Go / WASM | Spot check |
+| --- | ---: | ---: | ---: | --- |
+| `hello.ofd` | 1 | 19 | 19 | The title and subtitle match the reference positions and colors. The Kai fallback changes glyph shapes slightly and the title has no overlap. |
+| `999.ofd` | 5 | 3,223 | 3,244 | The table, QR code, and seal are visible on page 1. All 21 additional characters are extracted on that page. |
+| `ano.ofd` | 3 | 6,802 | 6,800 | The diagonal watermark and title are visible on page 1. Both missing characters are on page 2. |
+| `zsbk.ofd` | 2 | 1,030 | 1,030 | The certificate table, QR code, and seal are visible on page 1. |
+| `GBT_38540-2020.ofd` | 12 | 9,169 | 4,045 | Spot checks of pages 3 and 11 showed visible body text that was only partly searchable. |
+
+The `GBT_38540-2020.ofd` package stores its body text in `TextCode` elements. On page 3, the reference PDF has 397 searchable characters, compared with 84 in Go and WASM. Keep this fixture in OFD searchable-text acceptance because page appearance and page count checks miss this loss. [OFD source](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/pdf2ofd/GBT_38540-2020.ofd) · [Reference PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/standards/GBT_38540-2020.pdf)
+
+A separate run called `RenderPDF` directly with upstream `zc310/ofd` v0.3.1 and Go 1.27.4. It returned the same 12 pages and 4,045 searchable characters. The candidate retains its existing Go toolchain and OFD library. [Upstream release](https://github.com/zc310/ofd/releases/tag/v0.3.1)
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

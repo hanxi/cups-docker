@@ -162,6 +162,20 @@ OFD 声明了未内嵌的简体中文楷体时，Go 服务端和浏览器优先�
 
 发布联调用 Chromium 在 Web 和 Web Lite 中本地转换 `hello.ofd`，核对字体许可资源可访问、标题能连续搜索、打印 PDF 嵌入楷体替代字体，以及 CUPS 收到的 PDF 与预览一致。测试还核对 Worker、WASM、Go 运行桥接脚本和字体使用同一个基于文件内容的版本，避免浏览器在升级后复用旧资源。
 
+候选提交 `50e92f6` 使用 Web 生产镜像的 Go 转换 API 和镜像内的 WASM Worker，对照同一提交的 OFD 源文件和独立 PDF。MuPDF 1.25.5 验证五份文档共 23 页，原生 Go 与 WASM 的文字和 72 DPI 渲染逐页一致，页数和页框尺寸均与参考 PDF 一致。以下文字数量不计空白字符。 [OFD 样本与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
+
+| OFD | 页数 | 参考 PDF 可搜索字符 | Go / WASM 可搜索字符 | 抽查 |
+| --- | ---: | ---: | ---: | --- |
+| `hello.ofd` | 1 | 19 | 19 | 标题和副标题位置、颜色与参考一致。替代楷体字形略有变化，标题无重叠。 |
+| `999.ofd` | 5 | 3,223 | 3,244 | 首页的表格、二维码和印章可见。多提取的 21 个字符均出现在首页。 |
+| `ano.ofd` | 3 | 6,802 | 6,800 | 首页的斜排水印和标题可见。少提取的两个字符均在第 2 页。 |
+| `zsbk.ofd` | 2 | 1,030 | 1,030 | 首页证照的表格、二维码和印章可见。 |
+| `GBT_38540-2020.ofd` | 12 | 9,169 | 4,045 | 第 3 和 11 页抽查中，正文可见，只有部分文字可搜索。 |
+
+`GBT_38540-2020.ofd` 的源包在 `TextCode` 中保留了正文。第 3 页的参考 PDF 可搜索 397 个字符，Go 与 WASM 均为 84 个。该样本继续作为 OFD 可搜索文字的发布验收项，页面外观和页数检查均无法发现这类缺失。 [OFD 源文件](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/pdf2ofd/GBT_38540-2020.ofd) · [参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/standards/GBT_38540-2020.pdf)
+
+在隔离环境中，用 Go 1.27.4 直接运行上游 `zc310/ofd` v0.3.1 的 `RenderPDF`。该样本仍为 12 页、4,045 个可搜索字符。候选版本继续使用原来的 Go 工具链和 OFD 库。 [上游版本](https://github.com/zc310/ofd/releases/tag/v0.3.1)
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

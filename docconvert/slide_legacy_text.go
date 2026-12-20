@@ -185,7 +185,11 @@ func (l *layout) measureLegacySlideTextAtScale(box legacyppt.Element, scale, fon
 		}
 		rightEdge := box.Width - right
 		if start >= rightEdge || first >= rightEdge {
-			return nil, 0, fmt.Errorf("%w: paragraph indents occupy the whole box", legacyppt.ErrUnsupportedLayout)
+			if marker.text != "" || strings.TrimSpace(paragraph.Text) != "" {
+				return nil, 0, fmt.Errorf("%w: paragraph indents occupy the whole box", legacyppt.ErrUnsupportedLayout)
+			}
+			// Keep the spacing of an empty paragraph even when its ruler extends beyond the box.
+			start, first = left, left
 		}
 		if len(paragraph.Text) > maxText {
 			return nil, 0, ErrOfficeTooLarge

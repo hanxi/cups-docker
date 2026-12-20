@@ -30,6 +30,7 @@ type ppt2Zone struct{ start, length int }
 type ppt2Deck struct {
 	data    []byte
 	zones   []ppt2Zone
+	order   binary.ByteOrder
 	width   float64
 	height  float64
 	users   []byte
@@ -47,9 +48,7 @@ type ppt2SlideRef struct {
 	scheme    int
 }
 
-// readPowerPoint2 reads the Windows PowerPoint 2.0 linked-slide format. It is
-// intentionally separate from the PowerPoint 3/4 graph reader: v2 stores the
-// slide chain in 64- or 96-byte slide zones and uses 30-byte frame records.
+// readPowerPoint2 follows the linked master and slide records used in version 2.
 func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 	deck, documentID, err := parsePowerPoint2(data)
 	if err != nil {
@@ -59,18 +58,22 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 	if !ok || len(document) < 54 {
 		return nil, malformed("PowerPoint 2.0 document zone is missing or truncated")
 	}
-	// Windows 2.0 stores slide and frame rectangles in x/y order in eighths
-	// of a point. The page rectangle begins at byte 36 in the document zone.
-	pageLeft := float64(int16(binary.LittleEndian.Uint16(document[36:]))) / 8
-	pageTop := float64(int16(binary.LittleEndian.Uint16(document[38:]))) / 8
-	pageRight := float64(int16(binary.LittleEndian.Uint16(document[40:]))) / 8
-	pageBottom := float64(int16(binary.LittleEndian.Uint16(document[42:]))) / 8
+	headOffset, pageOffset := 30, 36
+	textOffset, frameOffset, masterOffset, schemeOffset := 12, 16, 20, 24
+	if deck.order == binary.BigEndian {
+		if len(document) != 164 {
+			return nil, fmt.Errorf("%w: Macintosh PowerPoint document size %d", ErrUnsupportedLayout, len(document))
+		}
+		headOffset, pageOffset = 34, 44
+		textOffset, frameOffset, masterOffset, schemeOffset = 20, 26, 30, 32
+	}
+	pageLeft, pageTop, pageRight, pageBottom := deck.rectangle(document[pageOffset:])
 	deck.width, deck.height = math.Abs(pageRight-pageLeft), math.Abs(pageBottom-pageTop)
 	if deck.width < 36 || deck.width > 3000 || deck.height < 36 || deck.height > 3000 {
 		return nil, malformed("invalid PowerPoint 2.0 page dimensions")
 	}
 	originX, originY := math.Min(pageLeft, pageRight), math.Min(pageTop, pageBottom)
-	headID := int(binary.LittleEndian.Uint16(document[30:]))
+	headID := int(deck.order.Uint16(document[headOffset:]))
 	if headID >= len(deck.zones) {
 		return nil, malformed("invalid PowerPoint 2.0 slide-chain head %d", headID)
 	}
@@ -88,21 +91,25 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 		}
 		seen[id] = true
 		zone, valid := deck.zone(int(id))
-		if !valid || (len(zone) != ppt2SlideRecordSize && len(zone) != ppt2LongSlideRecordSize) {
+		hasSlideSize := len(zone) == ppt2SlideRecordSize || len(zone) == ppt2LongSlideRecordSize
+		if deck.order == binary.BigEndian {
+			hasSlideSize = len(zone) == 58
+		}
+		if !valid || !hasSlideSize {
 			return nil, malformed("PowerPoint 2.0 slide zone %d has an invalid size", id)
 		}
-		textID := int(binary.LittleEndian.Uint16(zone[12:]))
-		frameID := int(binary.LittleEndian.Uint16(zone[16:]))
-		frameCount := int(binary.LittleEndian.Uint16(zone[18:]))
+		textID := int(deck.order.Uint16(zone[textOffset:]))
+		frameID := int(deck.order.Uint16(zone[frameOffset:]))
+		frameCount := int(deck.order.Uint16(zone[frameOffset+2:]))
 		if frameCount > ppt2MaxFrames {
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 frame count exceeds limit", ErrUnsupportedLayout)
 		}
 		chain = append(chain, ppt2SlideRef{
 			id: id, textID: textID, frameID: frameID,
-			frames: frameCount, useMaster: zone[20] != 0,
-			scheme: int(binary.LittleEndian.Uint16(zone[24:])),
+			frames: frameCount, useMaster: zone[masterOffset] != 0,
+			scheme: int(deck.order.Uint16(zone[schemeOffset:])),
 		})
-		id = binary.LittleEndian.Uint32(zone)
+		id = deck.order.Uint32(zone)
 	}
 	if len(chain) < 2 {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 presentation has no slides", ErrUnsupportedLayout)
@@ -145,16 +152,24 @@ func readPowerPoint2(ctx context.Context, data []byte) ([]Slide, error) {
 }
 
 func parsePowerPoint2(data []byte) (*ppt2Deck, int, error) {
-	if len(data) < ppt2HeaderSize+4 || string(data[:4]) != ppt4Magic || binary.LittleEndian.Uint32(data[4:8]) != 2 {
+	if len(data) < ppt2HeaderSize+4 {
 		return nil, 0, malformed("invalid PowerPoint 2.0 zone-stream header")
 	}
-	if string(data[len(data)-4:]) != ppt4Magic {
+	magic := string(data[:4])
+	var order binary.ByteOrder = binary.LittleEndian
+	if magic == ppt4MacMagic {
+		order = binary.BigEndian
+	}
+	if (magic != ppt4Magic && magic != ppt4MacMagic) || order.Uint32(data[4:8]) != 2 {
+		return nil, 0, malformed("invalid PowerPoint 2.0 zone-stream header")
+	}
+	if string(data[len(data)-4:]) != magic {
 		return nil, 0, malformed("PowerPoint 2.0 stream is missing its trailer")
 	}
-	directoryStart := uint64(binary.LittleEndian.Uint32(data[8:]))
-	zoneCount := uint64(binary.LittleEndian.Uint16(data[12:]))
-	streamEnd := uint64(binary.LittleEndian.Uint32(data[16:]))
-	documentID := int(binary.LittleEndian.Uint16(data[22:]))
+	directoryStart := uint64(order.Uint32(data[8:]))
+	zoneCount := uint64(order.Uint16(data[12:]))
+	streamEnd := uint64(order.Uint32(data[16:]))
+	documentID := int(order.Uint16(data[22:]))
 	if zoneCount == 0 || zoneCount > ppt2MaxZones {
 		return nil, 0, malformed("invalid PowerPoint 2.0 zone count %d", zoneCount)
 	}
@@ -169,12 +184,15 @@ func parsePowerPoint2(data []byte) (*ppt2Deck, int, error) {
 	if streamEnd >= directoryEnd && streamEnd <= uint64(len(data)-4) {
 		end = streamEnd
 	}
-	deck := &ppt2Deck{data: data, zones: make([]ppt2Zone, int(zoneCount))}
+	deck := &ppt2Deck{data: data, order: order, zones: make([]ppt2Zone, int(zoneCount))}
 	for id := range deck.zones {
 		entry := int(directoryStart) + id*ppt2ZoneEntrySize
-		length := uint64(binary.LittleEndian.Uint32(data[entry:])) & 0x7fffffff
-		start := uint64(binary.LittleEndian.Uint32(data[entry+4:]))
+		length := uint64(order.Uint32(data[entry:])) & 0x7fffffff
+		start := uint64(order.Uint32(data[entry+4:]))
 		if length == 0 {
+			if order == binary.BigEndian && start >= directoryEnd && start <= end {
+				deck.zones[id].start = int(start)
+			}
 			continue
 		}
 		if start < ppt2HeaderSize || start > end || length > end-start ||
@@ -197,7 +215,26 @@ func (d *ppt2Deck) zone(id int) ([]byte, bool) {
 	return d.data[z.start : z.start+z.length], true
 }
 
+func (d *ppt2Deck) rectangle(record []byte) (left, top, right, bottom float64) {
+	if d.order == binary.BigEndian {
+		be := binary.BigEndian
+		return float64(int16(be.Uint16(record[2:]))), float64(int16(be.Uint16(record))),
+			float64(int16(be.Uint16(record[6:]))), float64(int16(be.Uint16(record[4:])))
+	}
+	le := binary.LittleEndian
+	return float64(int16(le.Uint16(record))) / 8, float64(int16(le.Uint16(record[2:]))) / 8,
+		float64(int16(le.Uint16(record[4:]))) / 8, float64(int16(le.Uint16(record[6:]))) / 8
+}
+
 func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCount int, master bool, palette []byte) ([]Element, error) {
+	var order binary.ByteOrder = binary.LittleEndian
+	frameSize := ppt2FrameRecordSize
+	lineOffset, pictureOffset := 16, 20
+	mac := d.order == binary.BigEndian
+	if mac {
+		order = binary.BigEndian
+		frameSize, lineOffset, pictureOffset = 28, 14, 18
+	}
 	frames := []byte(nil)
 	if ref.frameID != 0xffff {
 		var ok bool
@@ -206,7 +243,8 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 			return nil, malformed("missing PowerPoint 2.0 frame zone %d", ref.frameID)
 		}
 	}
-	if ref.textID == 0xffff {
+	if ref.textID == 0xffff || (mac && ref.textID >= 0 && ref.textID < len(d.zones) &&
+		d.zones[ref.textID].length == 0 && d.zones[ref.textID].start != 0) {
 		ref.textID = -1
 	}
 	if ref.textID < 0 {
@@ -217,8 +255,8 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 	if ref.frameID == 0xffff && frameCount != 0 {
 		return nil, malformed("PowerPoint 2.0 frame count has no frame zone")
 	}
-	if frameCount > len(frames)/ppt2FrameRecordSize {
-		return nil, malformed("PowerPoint 2.0 slide %d declares %d frames but stores %d", ref.id, frameCount, len(frames)/ppt2FrameRecordSize)
+	if frameCount > len(frames)/frameSize {
+		return nil, malformed("PowerPoint 2.0 slide %d declares %d frames but stores %d", ref.id, frameCount, len(frames)/frameSize)
 	}
 	count := frameCount
 	if count > ppt2MaxFrames {
@@ -235,12 +273,16 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 	elements := make([]Element, 0, count)
 	textIndex := 0
 	for i := 0; i < count; i++ {
-		record := frames[i*ppt2FrameRecordSize : (i+1)*ppt2FrameRecordSize]
-		left := float64(int16(binary.LittleEndian.Uint16(record[0:]))) / 8
-		top := float64(int16(binary.LittleEndian.Uint16(record[2:]))) / 8
-		right := float64(int16(binary.LittleEndian.Uint16(record[4:]))) / 8
-		bottom := float64(int16(binary.LittleEndian.Uint16(record[6:]))) / 8
+		record := frames[i*frameSize : (i+1)*frameSize]
+		left, top, right, bottom := d.rectangle(record)
 		kind := record[8]
+		textCount := 1
+		if mac && kind == 2 {
+			textCount = int(order.Uint16(record[22:]))
+		}
+		if mac && kind == 1 && order.Uint16(record[24:]) != 0 && order.Uint16(record[pictureOffset:]) == 0xffff {
+			kind = 3
+		}
 		box := slidegeom.Rect{X: min(left, right) - originX, Y: min(top, bottom) - originY, W: math.Abs(right - left), H: math.Abs(bottom - top)}
 		if kind == 0 {
 			if left == right && top == bottom {
@@ -249,42 +291,54 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 			box.W, box.H = max(box.W, minLineExtent), max(box.H, minLineExtent)
 		}
 		if box.W <= 0 || box.H <= 0 {
-			return nil, malformed("PowerPoint 2.0 frame %d has invalid bounds", i)
+			if mac && (kind == 2 || kind == 3) && textIndex <= len(texts) && textCount <= len(texts)-textIndex {
+				// Empty Macintosh placeholders can use the remaining dimension for automatic sizing.
+				box.W, box.H = max(box.W, 1), max(box.H, 1)
+			} else {
+				return nil, malformed("PowerPoint 2.0 frame %d has invalid bounds", i)
+			}
 		}
 		paintFlags := record[10]
+		stroke, alternate, fill := record[12], record[13], record[15]
+		if mac {
+			flags := record[9]
+			paintFlags = (flags&0x01)<<3 | flags&0x02 | (flags&0x04)>>2 | flags&0x10
+			stroke, fill, alternate = record[10], record[11], record[13]
+		}
 		style := ShapeStyle{Stroke: 0, Fill: 0xffffff, StrokeWidth: 1}
 		style.Filled = paintFlags&0x01 != 0 || paintFlags&0x08 != 0
 		style.Stroked = paintFlags&0x02 != 0 || kind == 0
-		style.Fill = ppt2Color(palette, record[13])
-		patterned := record[17] > 1 && paintFlags&0x01 != 0
+		style.Fill = ppt2Color(palette, alternate)
+		patternID, lineID := record[lineOffset+1], record[lineOffset]
+		patterned := patternID > 1 && paintFlags&0x01 != 0
 		if paintFlags&0x08 != 0 && paintFlags&0x01 == 0 {
-			style.Fill = ppt2Color(palette, record[15])
+			style.Fill = ppt2Color(palette, fill)
 		}
-		style.Stroke = ppt2Color(palette, record[12])
-		if record[16] > 10 {
-			return nil, fmt.Errorf("%w: PowerPoint 2.0 line style %d", ErrUnsupportedLayout, record[16])
+		style.Stroke = ppt2Color(palette, stroke)
+		if lineID > 10 {
+			return nil, fmt.Errorf("%w: PowerPoint 2.0 line style %d", ErrUnsupportedLayout, lineID)
 		}
-		if record[16] > 0 {
-			style.StrokeWidth = []float64{0, 1, 2, 4, 8, 12, 16, 3, 4, 4, 6}[record[16]]
+		if lineID > 0 {
+			style.StrokeWidth = []float64{0, 1, 2, 4, 8, 12, 16, 3, 4, 4, 6}[lineID]
 		}
 		item := Element{Width: box.W, Height: box.H, Transform: slidegeom.Shape(box, 0, right < left, bottom < top), Style: style}
 		if patterned {
-			mask, err := ppt2Pattern(record[17])
+			mask, err := ppt2Pattern(patternID)
 			if err != nil {
 				return nil, err
 			}
-			item.Tile = &TileFill{Pattern: true, Mask: &mask, Foreground: ppt2Color(palette, record[13]), Back: ppt2Color(palette, record[15])}
+			item.Tile = &TileFill{Pattern: true, Mask: &mask, Foreground: ppt2Color(palette, alternate), Back: ppt2Color(palette, fill)}
 			item.Style.Filled = false
 		}
 		switch kind {
 		case 0:
 			item.Kind = Line
 			item.Transform = slidegeom.Translate(box.X, box.Y)
-			item.Line = ppt2Line(record[16], record[18], item.Style.StrokeWidth, right-left, bottom-top)
+			item.Line = ppt2Line(lineID, record[lineOffset+2], item.Style.StrokeWidth, right-left, bottom-top)
 		case 1:
 			item.Kind = Rectangle
 			if d.picture != nil {
-				item.Image = d.picture(binary.LittleEndian.Uint16(record[20:]))
+				item.Image = d.picture(order.Uint16(record[pictureOffset:]))
 				if !item.Image.Empty() {
 					item.Style, item.Tile = ShapeStyle{}, nil
 				}
@@ -294,10 +348,13 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 			if item.Style.Filled || item.Style.Stroked || item.Tile != nil {
 				item.Kind = Rectangle
 			}
-			if textIndex < len(texts) && (!master || i != 0) {
+			if textCount > 0 && textIndex < len(texts) && (!master || i != 0) {
 				text := texts[textIndex]
+				if mac && textCount > 1 {
+					text = joinMacPowerPoint2Text(texts[textIndex:min(textIndex+textCount, len(texts))])
+				}
 				if kind == 2 {
-					if ruler, ok := d.rulers[binary.LittleEndian.Uint16(record[22:])]; ok {
+					if ruler, ok := d.rulers[order.Uint16(record[pictureOffset+2:])]; ok {
 						ruler.apply(text)
 					}
 				}
@@ -306,7 +363,7 @@ func (d *ppt2Deck) elements(ref ppt2SlideRef, originX, originY float64, frameCou
 					item.TextBox.NoWrap = kind == 3 && paintFlags&0x10 != 0
 				}
 			}
-			textIndex++
+			textIndex += textCount
 		default:
 			return nil, fmt.Errorf("%w: PowerPoint 2.0 frame type %d", ErrUnsupportedLayout, kind)
 		}
@@ -407,6 +464,9 @@ func (d *ppt2Deck) textBlocks(zoneID int, palette []byte) ([]ppt2TextBlock, erro
 	}
 	if len(data) > ppt2MaxTextBytes {
 		return nil, fmt.Errorf("%w: PowerPoint 2.0 text zone exceeds limit", ErrUnsupportedLayout)
+	}
+	if d.order == binary.BigEndian {
+		return macPowerPoint2TextBlocks(data, palette)
 	}
 	var blocks []ppt2TextBlock
 	for offset := 0; offset < len(data); {

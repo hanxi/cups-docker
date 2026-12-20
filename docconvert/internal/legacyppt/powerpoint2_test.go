@@ -50,6 +50,52 @@ func TestPowerPoint2FollowsTheSavedPresentationOrder(t *testing.T) {
 	}
 }
 
+func TestReadMacPowerPoint2TextFrame(t *testing.T) {
+	be := binary.BigEndian
+	document, master, slide, frame := make([]byte, 164), make([]byte, 58), make([]byte, 58), make([]byte, 28)
+	be.PutUint16(document[34:], 1)
+	be.PutUint16(document[48:], 540)
+	be.PutUint16(document[50:], 720)
+	be.PutUint32(master, 2)
+	be.PutUint16(master[20:], 5) // The master references an empty text zone.
+	be.PutUint16(master[26:], 0xffff)
+	be.PutUint32(slide, 0xffffffff)
+	be.PutUint16(slide[20:], 4)
+	be.PutUint16(slide[26:], 3)
+	be.PutUint16(slide[28:], 1)
+	slide[30] = 1
+	be.PutUint16(frame[4:], 100)
+	be.PutUint16(frame[6:], 200)
+	frame[8] = 2
+	be.PutUint16(frame[22:], 2)
+	// Each paragraph stores alignment, outline level, MacRoman text and absolute style offsets.
+	text := []byte{1, 0, 0, 4, 'C', 'a', 'f', 0x8e, 0, 8, 0, 0, 20, 2, 0, 21, 0, 0}
+	text = append(text, 0, 1, 0, 4, 'N', 'e', 'x', 't', 0, 0)
+	data := testPowerPoint2File(be, [][]byte{document, master, slide, frame, text, nil})
+	header := make([]byte, 128)
+	header[1], header[2] = 1, 'x'
+	copy(header[65:], "SLDSPPNT")
+	be.PutUint32(header[83:], uint32(len(data)))
+	for _, input := range [][]byte{data, append(header, data...)} {
+		slides, err := Read(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(slides) != 1 || slides[0].Width != 720 || slides[0].Height != 540 || len(slides[0].Elements) != 1 {
+			t.Fatalf("unexpected Macintosh page: %+v", slides)
+		}
+		item := slides[0].Elements[0]
+		if item.Width != 200 || item.Height != 100 || item.Text != "Café\nNext" || item.TextBox == nil {
+			t.Fatalf("unexpected Macintosh text frame: %+v", item)
+		}
+		paragraphs := item.TextBox.Paragraphs
+		if len(paragraphs) != 2 || paragraphs[0].Alignment != AlignCenter ||
+			paragraphs[0].FontFamily != "Helvetica" || paragraphs[0].FontStyle != 2 || paragraphs[0].FontSize != 20 {
+			t.Fatalf("unexpected Macintosh paragraphs: %+v", paragraphs)
+		}
+	}
+}
+
 func TestPowerPoint2KeepsSavedSchemeAndCharacterRuns(t *testing.T) {
 	le := binary.LittleEndian
 	scheme := make([]byte, 96)
@@ -220,28 +266,31 @@ func testPowerPoint2Deck(slideSize int, text string, additional ...string) []byt
 		zones[id+2] = testPowerPoint2TextZone(label)
 	}
 
-	directoryEnd := ppt2HeaderSize + zoneCount*ppt2ZoneEntrySize
+	return testPowerPoint2File(binary.LittleEndian, zones)
+}
+
+func testPowerPoint2File(order binary.ByteOrder, zones [][]byte) []byte {
+	directoryEnd := ppt2HeaderSize + len(zones)*ppt2ZoneEntrySize
 	total := directoryEnd
 	for _, zone := range zones {
 		total += len(zone)
 	}
 	data := make([]byte, total+4)
-	copy(data, ppt4Magic)
-	binary.LittleEndian.PutUint32(data[4:], 2)
-	binary.LittleEndian.PutUint32(data[8:], ppt2HeaderSize)
-	binary.LittleEndian.PutUint16(data[12:], uint16(zoneCount))
-	binary.LittleEndian.PutUint16(data[14:], 4)
-	binary.LittleEndian.PutUint32(data[16:], uint32(total))
-	binary.LittleEndian.PutUint16(data[22:], 0) // Document zone ID.
+	order.PutUint32(data, 0x0baddeed)
+	order.PutUint32(data[4:], 2)
+	order.PutUint32(data[8:], ppt2HeaderSize)
+	order.PutUint16(data[12:], uint16(len(zones)))
+	order.PutUint16(data[14:], 4)
+	order.PutUint32(data[16:], uint32(total))
 	cursor := directoryEnd
 	for id, zone := range zones {
 		entry := ppt2HeaderSize + id*ppt2ZoneEntrySize
-		binary.LittleEndian.PutUint32(data[entry:], uint32(len(zone)))
-		binary.LittleEndian.PutUint32(data[entry+4:], uint32(cursor))
+		order.PutUint32(data[entry:], uint32(len(zone)))
+		order.PutUint32(data[entry+4:], uint32(cursor))
 		copy(data[cursor:], zone)
 		cursor += len(zone)
 	}
-	copy(data[total:], ppt4Magic)
+	copy(data[total:], data[:4])
 	return data
 }
 

@@ -204,7 +204,11 @@ XLS 和 XLSX 的堆积折线图和面积图继续保留矢量和可搜索标签�
 
 仓库中的 Excel 3 和 Excel 4 样例通过原生 Go 与生产 WASM 的逐页对照，页面尺寸、可搜索文字和 72 DPI 渲染一致。另用 [Apache OpenOffice 的 BIFF2 单元格样例](https://www.openoffice.org/sc/testdocs/)完成同样检查，可从上游下载样例后用上述命令复现。BIFF2–4 已读取基本打印设置，仍需与原程序输出比较排版。PowerPoint 2.0 和 3.0 仍缺可纳入仓库的真实回归样例。
 
-Windows PowerPoint 2.0 支持 64 和 96 字节的幻灯片记录。原版安装盘中的 `COLUMBUS.PP$`、`HELP1.PP$`、`PRODUCT.PP$` 和 `ANIMALS.PP$` 用 libmspack 0.11 解包后，四份文件共 29 页通过 Go/WASM 对照，每页均保留可搜索文字。安装盘样例仅在验收环境解包。Macintosh PowerPoint 2.0 仍待验证。 [Windows PowerPoint 2.0 安装盘档案](https://winworldpc.com/download/22c2bfc3-a655-47c3-bd11-c3a4c28d5870) · [libmspack 0.11 KWAJ 修复](https://sources.debian.org/src/libmspack/0.11-1/ChangeLog)
+Windows PowerPoint 2.0 支持 64 和 96 字节的幻灯片记录。原版安装盘中的 `COLUMBUS.PP$`、`HELP1.PP$`、`PRODUCT.PP$` 和 `ANIMALS.PP$` 用 libmspack 0.11 解包后，四份文件共 29 页通过 Go/WASM 对照，每页均保留可搜索文字。安装盘样例仅在验收环境解包。 [Windows PowerPoint 2.0 安装盘档案](https://winworldpc.com/download/22c2bfc3-a655-47c3-bd11-c3a4c28d5870) · [libmspack 0.11 KWAJ 修复](https://sources.debian.org/src/libmspack/0.11-1/ChangeLog)
+
+Macintosh PowerPoint 2.0 支持原始数据分支和带 `SLDS/PPNT` 标记的 MacBinary 文件。转换沿原始链表读取幻灯片和母版，使用保存的坐标、配色和标尺，按 MacRoman 解码文字，并通过 Go 解码受支持的 QuickDraw PICT 图像。英、荷文安装盘中的样本仅在验收环境提取。使用 LibreOffice 26.8.3.1 导出的独立参考，Macintosh 版 `Columbus`（11 页）和 `Leesme eerst`（1 页）与 Go 的页数一致。两份参考的页框更大，均存在文字顺序和像素差异，`Columbus` 的 Go 输出少 8 个可见字符。 [英文 Macintosh 安装盘](https://winworldpc.com/download/6df270e7-1c33-11ec-ad33-0200008a0da4) · [荷文 Macintosh 安装盘](https://winworldpc.com/download/09c3bee2-80b9-2dc3-a9c5-b811c3a5c28f)
+
+原生 Go 将两套 Macintosh 安装盘里的 112 个演示、帮助和模板文件转换为有效 PDF，共 1,364 页。其中 8 份的 133 页通过 Go/WASM 逐页对照，全部保留可搜索文字。样本包括引用空母版文本区的模板，以及包含超出文本框缩进范围的空白段落的模板。
 
 PowerPoint 3.0 的 Macintosh 文件可读取原始数据分支，也可直接读取带 `SLD3/PPT3` 标记的 MacBinary 文件。零宽或零高的空文本框仍占用原有文本编号。用 ISOC 档案的 `metrics2-dos.ppt`、`metrics3-dos.ppt`、`organi2.ppt` 和对应三个 MacBinary 文件验证，六份文件均为 PowerPoint 3.0，共 20 页通过 Go/WASM 对照。档案样本按需下载复验。独立参考 PDF 的版式验收仍待进行。 [ISOC 文件档案](https://www.ftp.funet.fi/index/ISOC/charts/) · [MacBinary 字段说明](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxcmail/ec1a8b63-ae1e-47d2-ba3e-473a4b27eb45)
 

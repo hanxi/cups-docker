@@ -11,6 +11,9 @@ import (
 )
 
 func (d *ppt2Deck) readStyleTables(ctx context.Context, document []byte) []byte {
+	if d.order == binary.BigEndian {
+		return d.readMacStyleTables(ctx, document)
+	}
 	const zoneTableOffset = 120
 	zone := func(slot int) []byte {
 		offset := zoneTableOffset + slot*2
@@ -139,20 +142,24 @@ func ppt2TableZone(table []byte, slot int) (int, bool) {
 }
 
 func (d *ppt2Deck) palette(table []byte, scheme int) []byte {
-	const colorOffset = 25
-	le := binary.LittleEndian
+	colorOffset := 25
+	var order binary.ByteOrder = binary.LittleEndian
 	id, ok := ppt2TableZone(table, scheme)
+	if d.order == binary.BigEndian {
+		order, colorOffset = binary.BigEndian, 22
+		id, ok = macPowerPoint2TableZone(table, scheme)
+	}
 	if !ok {
 		return d.users
 	}
 	colors, _ := d.zone(id)
-	if len(colors) < colorOffset+8*ppt4ColorSize || le.Uint16(colors[23:]) != 7 {
+	if len(colors) < colorOffset+8*ppt4ColorSize || order.Uint16(colors[colorOffset-2:]) != 7 {
 		return d.users
 	}
 	palette := make([]byte, max(len(d.users), 8*4))
 	copy(palette, d.users)
 	for i := range 8 {
-		ppt4SetColor(palette[i*4:], colors[colorOffset+i*ppt4ColorSize:], le)
+		ppt4SetColor(palette[i*4:], colors[colorOffset+i*ppt4ColorSize:], order)
 	}
 	return palette
 }

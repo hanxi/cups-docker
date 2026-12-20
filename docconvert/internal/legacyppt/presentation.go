@@ -81,20 +81,9 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(data) >= 8 && string(data[:4]) == ppt4Magic {
-		switch version := binary.LittleEndian.Uint32(data[4:8]); version {
-		case 2:
-			return readPowerPoint2(ctx, data)
-		case 3:
-			return readPowerPoint34(ctx, data, 3)
-		}
-	}
-	if len(data) >= 8 && string(data[:4]) == ppt4MacMagic && binary.BigEndian.Uint32(data[4:8]) == 3 {
-		return readPowerPoint34(ctx, data, 3)
-	}
 	const macBinaryHeaderSize = 128
 	if len(data) >= macBinaryHeaderSize && data[0] == 0 && data[1] >= 1 && data[1] <= 63 &&
-		string(data[65:73]) == "SLD3PPT3" {
+		(string(data[65:73]) == "SLD3PPT3" || string(data[65:73]) == "SLDSPPNT") {
 		start := uint64(macBinaryHeaderSize)
 		if data[122] >= 129 {
 			// MacBinary II and III align the data fork after any secondary header.
@@ -103,9 +92,26 @@ func readAt(ctx context.Context, data []byte, now time.Time) ([]Slide, error) {
 		}
 		size := uint64(binary.BigEndian.Uint32(data[83:87]))
 		if size < ppt4HeaderSize || start+size > uint64(len(data)) {
-			return nil, malformed("invalid MacBinary PowerPoint 3.0 data fork bounds")
+			return nil, malformed("invalid MacBinary PowerPoint data fork bounds")
 		}
-		return readPowerPoint34(ctx, data[start:start+size], 3)
+		data = data[start : start+size]
+	}
+	if len(data) >= 8 {
+		var order binary.ByteOrder
+		switch string(data[:4]) {
+		case ppt4Magic:
+			order = binary.LittleEndian
+		case ppt4MacMagic:
+			order = binary.BigEndian
+		}
+		if order != nil {
+			switch order.Uint32(data[4:8]) {
+			case 2:
+				return readPowerPoint2(ctx, data)
+			case 3:
+				return readPowerPoint34(ctx, data, 3)
+			}
+		}
 	}
 	container, err := cfb.Open(data)
 	if err != nil {

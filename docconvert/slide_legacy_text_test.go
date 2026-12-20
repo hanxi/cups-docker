@@ -126,6 +126,32 @@ func TestLegacySlideTextBoxGrowthKeepsSearchableText(t *testing.T) {
 	}
 }
 
+func TestLegacySlideTextPreservesBlankParagraphWithOversizedIndent(t *testing.T) {
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	box := legacyppt.Element{Width: 51, Height: 150, Text: "First\n \nLast", TextBox: &legacyppt.TextBox{
+		Paragraphs: []legacyppt.TextParagraph{
+			{Text: "First", FontSize: 12},
+			{Text: " ", FontSize: 12, LeftMargin: 54, FirstMargin: 36},
+			{Text: "Last", FontSize: 12},
+		},
+	}}
+	_, withBlank, err := l.measureLegacySlideText(box, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.TextBox.Paragraphs = []legacyppt.TextParagraph{box.TextBox.Paragraphs[0], box.TextBox.Paragraphs[2]}
+	_, withoutBlank, err := l.measureLegacySlideText(box, 1)
+	if err != nil || withBlank <= withoutBlank {
+		t.Fatalf("blank paragraph height: got %g without blank %g, err %v", withBlank, withoutBlank, err)
+	}
+}
+
 func TestLegacySlideBulletUsesHangingIndent(t *testing.T) {
 	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(t.Context(), nil)
 	if err != nil {

@@ -559,14 +559,19 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'legacy-office-print-view-test' }).content
   for (const scenario of ['preview-local', 'declined', 'confirmed', 'batch-local', 'batch-declined',
-    'disabled-declined', 'disabled-confirmed', 'batch-disabled-confirmed', 'modern-disabled-declined', 'lite-disabled']) {
+    'disabled-declined', 'disabled-confirmed', 'batch-disabled-confirmed', 'modern-disabled-declined', 'lite-disabled',
+    'replaced-confirmed', 'batch-replaced-confirmed', 'unknown-declined', 'batch-unknown-declined', 'batch-unknown-confirmed']) {
     const requests = []
     const confirms = []
+    const notifications = []
+    const replaced = scenario.includes('replaced')
+    const unknown = scenario.includes('unknown')
     const modern = scenario.startsWith('modern-')
     const lite = scenario.startsWith('lite-')
-    const original = new File(['source document bytes'], modern ? 'sample.docx' : 'sample.doc', {
-      type: scenario.startsWith('batch-') ? 'image/jpeg' : 'application/pdf'
+    const original = new File(['source document bytes'], unknown ? 'sample.unknown' : modern ? 'sample.docx' : 'sample.doc', {
+      type: unknown ? 'application/octet-stream' : scenario.startsWith('batch-') ? 'image/jpeg' : 'application/pdf'
     })
+    const replacement = new File(['replacement document'], 'replacement.doc')
     const prepared = new Blob(['%PDF browser output'], { type: 'application/pdf' })
     const success = scenario.endsWith('local')
     const acceptsUpload = scenario.endsWith('confirmed')
@@ -577,7 +582,7 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
       File, Blob, FormData, URL, AbortController,
       appendPhotoUploads, isPhotoFile, ...printSettings,
-      useToast: () => ({ add: () => {} }),
+      useToast: () => ({ add: notification => notifications.push(notification) }),
       localStorage: { getItem: () => null, setItem: () => {} },
       __CUPS_GO_LEGACY_OFFICE__: modern || !scenario.includes('disabled'),
       __CUPS_GO_OFFICE__: false,
@@ -593,6 +598,11 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
       window: { confirm: message => { confirms.push(message); return success || acceptsUpload } },
       apiFetch: async (url, options) => {
         requests.push({ url, options })
+        if (url === '/api/convert' && replaced) {
+          state.processFile(replacement)
+          options.signal?.throwIfAborted()
+          return { ok: false, status: 500 }
+        }
         return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 1 } }
       },
       readError: async () => 'error', paperDimensions: () => ({ width: 210, height: 297 }),
@@ -609,14 +619,21 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
         await state.convertToPdf()
         assert.equal(state.pdfBlob.value, prepared)
       }
-      await state.uploadAndPrint()
-      assert.equal(localAttempts, scenario.includes('disabled') ? 0 : 1, scenario)
+      if (scenario === 'unknown-declined') await state.convertToPdf()
+      else await state.uploadAndPrint()
+      assert.equal(localAttempts, unknown || scenario.includes('disabled') ? 0 : 1, scenario)
       assert.equal(confirms.length, lite ? 0 : 1, scenario)
       const conversions = requests.filter(({ url }) => url === '/api/convert')
       assert.equal(conversions.length, acceptsUpload ? 1 : 0, scenario)
       if (acceptsUpload) assert.equal(await conversions[0].options.body.get('file').text(), await original.text())
+      if (replaced) {
+        assert.equal(conversions[0].options.signal?.aborted, true, scenario)
+        assert.equal(state.selectedFile.value, replacement)
+        assert.equal(state.pdfBlob.value, null)
+        assert.deepEqual(notifications, [])
+      }
       const prints = requests.filter(({ url }) => url === '/api/print')
-      assert.equal(prints.length, success || acceptsUpload ? 1 : 0, scenario)
+      assert.equal(prints.length, !replaced && (success || acceptsUpload) ? 1 : 0, scenario)
       if (prints.length) {
         assert.equal(await prints[0].options.body.get('file').text(), await prepared.text(), scenario)
         if (!scenario.startsWith('batch-')) assert.equal(state.pdfBlob.value, prepared)

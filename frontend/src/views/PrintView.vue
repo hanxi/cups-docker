@@ -1320,6 +1320,8 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
         fileToSend = new File([browserPDF], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       } else if (browserPDF === 'upload' || file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name) && !photo) {
         if (webLite) throw new Error(t('ui.web_lite_supported_formats'))
+        if (browserPDF !== 'upload' && !window.confirm(t('ui.local_conversion_unavailable_confirm_upload'))) continue
+        if (version !== imageConversionVersion) break
         const fd = new FormData()
         fd.append('file', file, file.name)
         fd.append('orientation', orientation.value)
@@ -1329,24 +1331,31 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
         if (invert.value) fd.append('invert', 'true')
         if (compressImages.value) fd.append('compress_images', 'true')
         if (forceAllowFallback || allowFontFallback.value) fd.append('allow_font_fallback', 'true')
-        const convertResp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
-        if (version !== imageConversionVersion) break
-        if (!convertResp.ok) {
-          if (convertResp.status === 422) {
-            const errInfo = await parseResponseError(convertResp)
-            if (errInfo.isMissingFonts) {
-              missingFontsList.value = errInfo.missingFonts
-              pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
-              showFontMissingModal.value = true
-              batchPrinting.value = false
-              return
+        const controller = new AbortController()
+        localConversion = controller
+        try {
+          const convertResp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal: controller.signal }, () => emit('logout'))
+          if (version !== imageConversionVersion) break
+          if (!convertResp.ok) {
+            if (convertResp.status === 422) {
+              const errInfo = await parseResponseError(convertResp)
+              if (version !== imageConversionVersion) break
+              if (errInfo.isMissingFonts) {
+                missingFontsList.value = errInfo.missingFonts
+                pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
+                showFontMissingModal.value = true
+                batchPrinting.value = false
+                return
+              }
             }
+            throw new Error(await readError(convertResp))
           }
-          throw new Error(await readError(convertResp))
+          const blob = await convertResp.blob()
+          if (version !== imageConversionVersion) break
+          fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (localConversion === controller) localConversion = undefined
         }
-        const blob = await convertResp.blob()
-        if (version !== imageConversionVersion) break
-        fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       }
 
       let effectiveScaling = webLite && photo && scaling === 'fill' ? 'none' : scaling
@@ -1466,6 +1475,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       }
       successCount++
     } catch (e) {
+      if (version !== imageConversionVersion) break
       failCount++
       toast.add({ title: t('ui.printing_failed', { p0: file.name }), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
     }
@@ -1567,17 +1577,17 @@ async function prepareTextPDF(file) {
 }
 
 // 通过后端 /api/convert 将 Office / OFD 文件转成 PDF。
-async function convertOfficeToPdf(file, forceAllowFallback = false) {
+async function convertOfficeToPdf(file, forceAllowFallback, signal) {
   const fd = new FormData()
   fd.append('file', file, file.name)
   if (forceAllowFallback || allowFontFallback.value) {
     fd.append('allow_font_fallback', 'true')
   }
-  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (!resp.ok) {
     if (resp.status === 422) {
       const errInfo = await parseResponseError(resp)
-      if (errInfo.isMissingFonts && selectedFile.value === file) {
+      if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
         missingFontsList.value = errInfo.missingFonts
         pendingFontAction = () => selectedFile.value === file && convertToPdf(true, file)
         showFontMissingModal.value = true
@@ -1619,6 +1629,7 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
   if (converting.value) return
   if (!selectedFile.value && !isMultiImage.value) return
   const conversionVersion = imageConversionVersion
+  let serverConversion
   converting.value = true
   try {
     const f = selectedFile.value
@@ -1635,13 +1646,20 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
     } else if (isSourceDocument(f)) {
       blob = !webLite && approvedOriginal === f ? 'upload' : await prepareBrowserDocument(f)
       if (!blob || conversionVersion !== imageConversionVersion) return
-      if (blob === 'upload') blob = await convertOfficeToPdf(f, forceAllowFallback)
+      if (blob === 'upload') {
+        serverConversion = new AbortController()
+        localConversion = serverConversion
+        blob = await convertOfficeToPdf(f, forceAllowFallback, serverConversion.signal)
+      }
     } else if (isPhotoFile(f)) {
       blob = await convertImagesToPdfViaServer([f], orientation.value, paperSize.value, null, null, invert.value)
     } else if (isTextFile(f)) {
       blob = await prepareTextPDF(f)
-    } else {
-      blob = await convertTextViaServer(f, orientation.value, paperSize.value)
+    } else if (!webLite && window.confirm(t('ui.local_conversion_unavailable_confirm_upload')) &&
+        conversionVersion === imageConversionVersion) {
+      serverConversion = new AbortController()
+      localConversion = serverConversion
+      blob = await convertTextViaServer(f, orientation.value, paperSize.value, serverConversion.signal)
     }
     if (!blob || conversionVersion !== imageConversionVersion) return
     pdfBlob.value = blob
@@ -1651,10 +1669,11 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
     converted.value = true
     toast.add({ title: t('ui.conversion_complete'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
-    if (e.message !== 'MISSING_FONTS_HALT') {
+    if (conversionVersion === imageConversionVersion && e.message !== 'MISSING_FONTS_HALT') {
       toast.add({ title: t('ui.conversion_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
     }
   } finally {
+    if (localConversion === serverConversion) localConversion = undefined
     converting.value = false
   }
 }

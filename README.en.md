@@ -258,6 +258,13 @@ wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 
 Compose runs two services. CUPS uses host networking for AirPrint and LAN discovery. Web connects over a shared Unix socket and publishes port `1180` by default. Set `WEB_PORT` to use a different host port. Use `CUPS_IMAGE` and `WEB_IMAGE` to select image tags.
 
+To verify a branch before its images are published, build and start the services from that branch's source directory:
+
+```bash
+make docker-build-cups docker-build-web
+CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
+```
+
 #### Migrating from the combined Docker image
 
 Stop the old Compose deployment before replacing its Compose file. Back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads`, then run the new file from the same directory to keep the queues, drivers, users, and print history. Retain `./.scans` separately if it contains scans. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
@@ -311,7 +318,7 @@ docker compose -f docker-compose.split.yml up -d
 docker compose -f docker-compose.split.yml exec cups lpstat -p
 ```
 
-The bridge example is suitable for printers configured by address. The default `docker-compose.yml` supports LAN AirPrint discovery and USB hotplug.
+The bridge example is suitable for printers configured by address. The default `docker-compose.yml` supports LAN AirPrint discovery and USB hotplug. To run CUPS on its own, run `docker compose up -d cups` from the directory containing the default configuration.
 
 ## Web Lite Preview
 
@@ -321,7 +328,14 @@ Web Lite accepts prepared PDFs and provides login, print settings, IPP submissio
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-For an existing CUPS server, substitute `docker-compose.web.yml` for `docker-compose.yml` and configure `CUPS_HOST` or `CUPS_SOCKET_PATH` as usual. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. Lite accepts browser-prepared PDFs only; use the full edition for photo printing and scheduled jobs.
+For an existing CUPS server, use `docker-compose.web.yml` as the base configuration. For TCP, set `CUPS_HOST` and apply the Lite override. For a host Unix socket, apply both the socket and Lite overrides:
+
+```bash
+docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
+  -f docker-compose.web.lite.yml up -d
+```
+
+Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. The Lite server accepts prepared PDFs only. Photo printing mode and scheduled jobs use the full edition.
 
 ## Web-Only Image (External CUPS)
 

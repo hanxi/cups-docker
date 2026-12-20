@@ -258,6 +258,13 @@ wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 
 Compose 启动两个服务。CUPS 使用宿主网络支持 AirPrint 和局域网发现。Web 通过共享 Unix Socket 连接 CUPS，默认发布宿主端口 `1180`。可用 `WEB_PORT` 调整端口，通过 `CUPS_IMAGE` 和 `WEB_IMAGE` 选择镜像标签。
 
+若正在验收尚未发布镜像的分支，在该分支的源码目录构建并启动：
+
+```bash
+make docker-build-cups docker-build-web
+CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
+```
+
 #### 从旧版一体化 Docker 镜像迁移
 
 替换 Compose 文件前先停止旧部署，并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。如有扫描件，请单独保留 `./.scans`。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
@@ -316,7 +323,7 @@ docker compose -f docker-compose.split.yml up -d
 docker compose -f docker-compose.split.yml exec cups lpstat -p
 ```
 
-桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，使用默认的 `docker-compose.yml`。
+桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，使用默认的 `docker-compose.yml`。只部署 CUPS 时，在默认配置所在目录运行 `docker compose up -d cups`。
 
 ## Web Lite 预览版
 
@@ -326,7 +333,14 @@ Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提�
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
 ```
 
-已有 CUPS 时可用 `docker-compose.web.yml` 替换命令中的 `docker-compose.yml`，继续配置 `CUPS_HOST` 或 `CUPS_SOCKET_PATH`。本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 仅处理浏览器生成的 PDF；打印照片或执行定时任务请使用完整版。
+已有 CUPS 时，以 `docker-compose.web.yml` 为基础配置。通过 TCP 连接时设置 `CUPS_HOST`，再应用 Lite 覆盖文件。通过宿主机 Unix Socket 连接时，同时应用 Socket 和 Lite 覆盖文件：
+
+```bash
+docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
+  -f docker-compose.web.lite.yml up -d
+```
+
+本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 服务端只接收成品 PDF。照片打印模式和定时任务使用完整版。
 
 ## 仅 Web 镜像（外部 CUPS）
 

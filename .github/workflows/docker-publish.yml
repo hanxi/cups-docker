@@ -44,6 +44,9 @@ jobs:
             docker compose -f "$file" config --quiet
           done
           docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.web.lite.yml config --quiet
+          docker compose -f docker-compose.web.yml -f docker-compose.web.lite.yml config --quiet
+          docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml -f docker-compose.web.lite.yml config --quiet
 
       - name: Set up Go
         uses: actions/setup-go@v5

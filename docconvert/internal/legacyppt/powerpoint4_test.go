@@ -3,12 +3,14 @@ package legacyppt
 import (
 	"context"
 	"encoding/binary"
+	"math"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/hanxi/cups-web/docconvert/internal/officebinary"
+	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/text/encoding/charmap"
 )
 
@@ -443,6 +445,21 @@ func TestPowerPoint3WindowsLineUsesItsPenAndStoredEndpoints(t *testing.T) {
 	}
 }
 
+func TestPP40ArrowPresetKeepsNormalizedQuarterTurn(t *testing.T) {
+	_, paths, angle, flip, ok := ppt4FrameShape(0x500a)
+	if !ok || angle != 0 || flip || len(paths) != 1 || len(paths[0].Segments) != 8 {
+		t.Fatalf("got wrong geometry for the rotated and flipped wide arrow: %+v", paths)
+	}
+	check := func(point slidegeom.Point, x, y float64) {
+		t.Helper()
+		if math.Abs(point.X-x) > 1e-9 || math.Abs(point.Y-y) > 1e-9 {
+			t.Errorf("arrow point = %+v, want (%g, %g)", point, x, y)
+		}
+	}
+	check(paths[0].Segments[0].Points[0], .8, 1)
+	check(paths[0].Segments[3].Points[0], .5, 0)
+}
+
 func TestMacPowerPoint4CorpusKeepsLineFrames(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/legacy/unc-oxford.ppt")
 	if err != nil {
@@ -469,6 +486,30 @@ func TestMacPowerPoint4CorpusKeepsLineFrames(t *testing.T) {
 	}
 	if arrow < 0 || ellipse < 0 || arrow >= ellipse {
 		t.Fatalf("group arrow and following ellipse painted at positions %d and %d", arrow, ellipse)
+	}
+	wantArrowTips := map[[2]float64]float64{
+		{220.25, 89.25}: 325.875, {220.25, 173.25}: 325.875,
+		{220.25, 251.25}: 325.875, {220.25, 323.25}: 220.25,
+		{441.25, 89.25}: 546.875, {441.25, 173.25}: 546.875,
+		{441.25, 245.25}: 546.875, {441.25, 323.25}: 441.25,
+	}
+	for _, item := range slides[26].Elements {
+		key := [2]float64{item.Transform.X, item.Transform.Y}
+		tipX, found := wantArrowTips[key]
+		if !found || len(item.Paths) != 1 || len(item.Paths[0].Segments) != 8 {
+			continue
+		}
+		segments := item.Paths[0].Segments
+		tip := segments[3].Points[0]
+		x, y := item.Transform.Apply(tip.X*item.Width, tip.Y*item.Height)
+		if x != tipX || y != key[1]+15.75 || segments[7].Op != slidegeom.ClosePath ||
+			!item.Style.Filled || item.Style.Fill != 0xffffff || !item.Style.Stroked || item.Style.Stroke != 0 {
+			t.Errorf("incorrect filled arrow at %v ending at (%g, %g): %+v", key, x, y, item)
+		}
+		delete(wantArrowTips, key)
+	}
+	if len(wantArrowTips) != 0 {
+		t.Errorf("missing filled arrows at %v", wantArrowTips)
 	}
 	for offset, expected := range []int{12, 9, 23, 15} {
 		slide := slides[25+offset]

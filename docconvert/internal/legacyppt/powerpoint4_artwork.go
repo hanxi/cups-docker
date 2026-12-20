@@ -293,6 +293,24 @@ func ppt4FrameShape(raw int16) (uint16, []slidegeom.Path, float64, bool, bool) {
 		return 0, polygonPath(.25, 0, .75, 0, 1, 1, 0, 1), degrees, flipH, true
 	case 5:
 		return 0, polygonPath(.3, 0, .7, 0, 1, .3, 1, .7, .7, 1, .3, 1, 0, .7, 0, .3), degrees, flipH, true
+	case 9, 10:
+		shaft := 1.0 / 3
+		if shapeID == 10 {
+			shaft = .2
+		}
+		paths := horizontalArrowPath(.7, shaft)
+		// Rotate and mirror the preset within the unit square before stretching
+		// it to the saved frame. A quarter turn still fits the original frame.
+		square := slidegeom.Rect{W: 1, H: 1}
+		transform := slidegeom.Shape(square, 0, flipH, false).Then(slidegeom.Shape(square, degrees, false, false))
+		for i := range paths[0].Segments {
+			segment := &paths[0].Segments[i]
+			if segment.Op != slidegeom.ClosePath {
+				p := &segment.Points[0]
+				p.X, p.Y = transform.Apply(p.X, p.Y)
+			}
+		}
+		return 0, paths, 0, false, true
 	default:
 		return 0, nil, degrees, flipH, false
 	}

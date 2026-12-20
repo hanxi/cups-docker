@@ -20,6 +20,10 @@ func (s *shape) rightArrow() []slidegeom.Path {
 	s.textBox.Right += (1 - textRight) * s.box.W
 	s.textBox.Top += shaft * s.box.H
 	s.textBox.Bottom += shaft * s.box.H
+	return horizontalArrowPath(shoulder, shaft)
+}
+
+func horizontalArrowPath(shoulder, shaft float64) []slidegeom.Path {
 	return polygonPath(0, shaft, shoulder, shaft, shoulder, 0, 1, .5,
 		shoulder, 1, shoulder, 1-shaft, 0, 1-shaft)
 }

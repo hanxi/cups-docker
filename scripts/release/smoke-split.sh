@@ -2,16 +2,23 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: RUN_ID=<run-id> TMPDIR=<run-directory> $0 <cups-image> <web-image> <lite-image>" >&2
+  echo "Usage: RUN_ID=<run-id> TMPDIR=<run-directory> [SMOKE_CUPS_TRANSPORT=tcp|socket] $0 <cups-image> <web-image> <lite-image>" >&2
   exit 2
 }
 [[ $# == 3 && ${RUN_ID:-} =~ ^[a-z0-9-]+$ && -d ${TMPDIR:-} ]] || usage
 export CUPS_IMAGE=$1 WEB_IMAGE=$2 WEB_LITE_IMAGE=$3
 
+transport=${SMOKE_CUPS_TRANSPORT:-tcp}
+case "$transport" in
+  tcp) deployment=docker-compose.split.yml ;;
+  socket) deployment=docker-compose.yml ;;
+  *) usage ;;
+esac
+
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d "$TMPDIR/split-smoke.XXXXXX")
-project="codex-tmp-$RUN_ID"
-compose=(docker compose --project-name "$project" --env-file /dev/null -f "$root/docker-compose.split.yml" -f "$work/smoke.yml")
+project="codex-tmp-$RUN_ID-$transport"
+compose=(docker compose --project-name "$project" --env-file /dev/null -f "$root/$deployment" -f "$work/smoke.yml")
 cleanup() {
   local status=$?
   trap - EXIT
@@ -54,6 +61,34 @@ volumes:
     labels: *run-labels
 EOF
 
+if [[ $transport == socket ]]; then
+  # Keep the shared socket volume from the default deployment and isolate hardware and network access.
+  cat > "$work/socket.yml" <<EOF
+services:
+  cups:
+    network_mode: !reset null
+    privileged: false
+    security_opt: !reset []
+    device_cgroup_rules: !reset []
+    volumes: !override
+      - cups-settings:/etc/cups
+      - cups-drivers:/opt/cups-drivers/data
+      - cups-spool:/var/spool/cups
+      - cups-run:/run/cups
+  web:
+    volumes: !override
+      - web-data:/data
+      - web-uploads:/uploads
+      - cups-run:/run/cups:ro
+volumes:
+  cups-run:
+    labels:
+      com.openai.codex.managed: "true"
+      com.openai.codex.run: "$RUN_ID"
+EOF
+  compose+=(-f "$work/socket.yml")
+fi
+
 request=(curl --silent --show-error --fail-with-body --max-time 30)
 auth=()
 connect_web() {
@@ -67,6 +102,9 @@ connect_web() {
   [[ -n $session && -n $csrf ]]
   auth=(--cookie "$session; csrf_token=$csrf" --header "X-CSRF-Token: $csrf")
   printer=$("${request[@]}" "${auth[@]}" "$base/api/printers" | jq -er '.[] | select(.name == "SmokePDF") | .uri')
+  if [[ $transport == socket ]]; then
+    [[ $printer == http://localhost:631/printers/SmokePDF ]]
+  fi
   content_type=$("${request[@]}" --header 'Accept-Encoding: gzip' --write-out '%{content_type}' \
     "$base/docconvert/docconvert.wasm" --output "$work/docconvert.wasm.gz")
   [[ $content_type == application/wasm ]]
@@ -92,7 +130,7 @@ connect_web
 "${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
 submit_pdf
-echo "Web converted a document and submitted the PDF to CUPS."
+echo "Web converted a document and submitted the PDF to CUPS over $transport."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
   node "$root/scripts/release/smoke-browser.mjs" "$base" web
@@ -106,7 +144,7 @@ status=$(curl --silent --show-error --max-time 30 --output "$work/rejected.json"
 [[ $status == 415 ]]
 jq -e '.error | contains("prepared PDF")' "$work/rejected.json" >/dev/null
 submit_pdf
-echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS."
+echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS over $transport."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
   node "$root/scripts/release/smoke-browser.mjs" "$base" lite

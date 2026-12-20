@@ -188,6 +188,13 @@ jobs:
           SMOKE_PLAYWRIGHT: ${{ runner.temp }}/cups-web-playwright/node_modules/playwright
         run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
 
+      - name: Verify printing through the shared CUPS Unix socket
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+          SMOKE_CUPS_TRANSPORT: socket
+        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
       - name: Remove local smoke test images
         if: always()
         run: |

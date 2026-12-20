@@ -88,7 +88,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 候选分支先通过自动化构建和打印联调，再用同一批 FPK 做飞牛真机验收。已知版式差异可继续记录，候选包的构建和联调可以同步进行。浏览器版式验收通过后再将 Web Lite 纳入正式发行。交接时保留候选提交、构建记录、四个 FPK 的校验结果，以及需要真机或参考 PDF 复验的项目。
 
-推送镜像前，`docker-publish.yml` 用 amd64 构建运行 `scripts/release/smoke-split.sh`。它通过桥接 Compose 启动独立 CUPS，检查 Web 和 Web Lite 提供 gzip 压缩的 WASM 资源，验证 Web 转换文本后提交 PDF，再验证 Lite 拒绝原文档并向同一 CUPS 队列提交成品 PDF。
+推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
 
 同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。PDF.js 还会独立读取提交的 PDF，检查可搜索文字。PDF 修复测试验证文字和矢量描边得到保留，并验证取消图像版时预览保留原件，确认后才生成图像版。版式仍按独立参考 PDF 验收。
 

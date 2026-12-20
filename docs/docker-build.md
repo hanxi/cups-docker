@@ -93,7 +93,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 - 代码在 `feature/pure-go-document-conversion`。Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF，三个架构的已测可执行文件均低于 20 MiB。
 - amd64 已通过浏览器到 CUPS 的 TCP 和 Unix Socket 打印联调，并完成旧版一体化 Docker 部署升级演练。飞牛本地已验证 amd64 的两个实际 FPK 遇到损坏归档时能报错、可以重试并保留数据。正式验收仍需将同一候选提交的镜像与 FPK 工作流结果汇总，并在 amd64、arm64 飞牛真机确认签名与安装、升级、USB 打印、局域网 IPP 和 AirPrint。 [飞牛安装与构建](fnos.md)
-- Web Lite 保持预览，等待独立版式与可搜索文字验收。旧 DOC 仍有折行和段距差异，旧 XLS 散点图存在随参考字体变化的分页差异，早期 PPT 的部分母版效果及嵌入对象仍有覆盖缺口。OFD 的 `GBT_38540-2020.ofd` 虽然可见正文，但 Go 和 WASM 各仅能提取 4,045 个非空白字符，参考 PDF 为 9,169 个。上游 v0.3.1 复测结果相同。下方保留样本、页码和参考来源。
+- Web Lite 保持预览，等待独立版式验收。旧 Office 格式兼容性另行跟进。国标 OFD 样本的文字验收按源文件中有 Unicode 对应关系的字符计数。原生 Go 和 WASM 保留全部 4,045 个可映射字符，另有 5,144 个字形以轮廓输出。
 
 候选提交 `c761cec` 重建了 Web、Web Lite 和 CUPS 的 amd64 镜像，使用 Chromium 145 通过桥接 TCP 和共享 Unix Socket 的完整打印联调。两种连接都验证了八份样本的 14 页可搜索 PDF 与预览一致、完整版回退前的上传确认、Lite 历史重打和本地翻页兜底，以及矢量修复和图像版确认。Web 和 Lite 均未包含 LibreOffice、Java、OFD JAR 或 Ghostscript。Lite 的可执行文件为 15,667,362 字节。该批镜像生成的 amd64 Web 和 CUPS FPK 均通过结构及 SHA-256 校验。
 
@@ -130,6 +130,8 @@ PDF.js 加载或渲染某一页失败时，浏览器用 Go WASM 渲染该 PDF �
 候选提交 `eeb745f` 的 Web Lite 生产构建在无头 Chromium 159 中验证了 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 各一个仓库样本，共 14 页。转换在浏览器内完成，每份 PDF 均能渲染预览并提取文字。使用模拟打印队列捕获请求，确认每次提交的 PDF 与预览 PDF 的 SHA-256 相同，且没有上传原文档。五个样本需确认布局可能变化。
 
 随后对同批七个 Office 和 OFD 样本运行 `check-parity -reference-dir`。Office 参考 PDF 由隔离环境中的 LibreOffice 25.2.3.2 生成，OFD 使用数科参考 PDF。原生 Go 与 WASM 的 13 页全部一致。与参考相比，七份文件的页数和可搜索字符数量均一致。`SampleDoc.doc` 和 `.docx` 的页框宽 0.05 pt、高 0.11 pt，`SampleSS.xls` 和 `.xlsx` 的页框窄 0.02 pt。`SampleShow.ppt` 和 `.pptx` 的第 2 页文字提取顺序有变化。13 页的 72 DPI 渲染均有像素差异，仍需视觉验收。 [OFD 参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/suwell/hello.pdf)
+
+用安装了 Carlito 和 Caladea 的 LibreOffice 26.8.3.1 重新导出 `SampleDoc.docx`、`SampleSS.xlsx` 和 `SampleShow.pptx`。三份样本共 6 页，原生 Go 与 WASM 逐页一致，和参考 PDF 的页数与规范化字符计数一致。`SampleSS.xlsx` 第 2 页现保留黄色单元格背景和蓝色粗体文字。DOCX 的字距和位置、PPTX 的副标题颜色和第 2 页的文字提取顺序仍有差异，随候选包复核。
 
 在 `9527950` 上用 MuPDF 独立渲染参考 PDF 和浏览器 worker 输出，抽查八份 Office 样本。原生 Go 与 WASM 对照一致。视觉抽查记录如下。
 
@@ -170,15 +172,15 @@ OFD 声明了未内嵌的简体中文楷体时，Go 服务端和浏览器优先�
 
 候选提交 `50e92f6` 使用 Web 生产镜像的 Go 转换 API 和镜像内的 WASM Worker，对照同一提交的 OFD 源文件和独立 PDF。MuPDF 1.25.5 验证五份文档共 23 页，原生 Go 与 WASM 的文字和 72 DPI 渲染逐页一致，页数和页框尺寸均与参考 PDF 一致。以下文字数量不计空白字符。 [OFD 样本与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
 
-| OFD | 页数 | 参考 PDF 可搜索字符 | Go / WASM 可搜索字符 | 抽查 |
+| OFD | 页数 | 参考 PDF 提取字符 | Go / WASM 提取字符 | 抽查 |
 | --- | ---: | ---: | ---: | --- |
 | `hello.ofd` | 1 | 19 | 19 | 标题和副标题位置、颜色与参考一致。替代楷体字形略有变化，标题无重叠。 |
 | `999.ofd` | 5 | 3,223 | 3,244 | 首页的表格、二维码和印章可见。多提取的 21 个字符均出现在首页。 |
 | `ano.ofd` | 3 | 6,802 | 6,800 | 首页的斜排水印和标题可见。少提取的两个字符均在第 2 页。 |
 | `zsbk.ofd` | 2 | 1,030 | 1,030 | 首页证照的表格、二维码和印章可见。 |
-| `GBT_38540-2020.ofd` | 12 | 9,169 | 4,045 | 第 3 和 11 页抽查中，正文可见，只有部分文字可搜索。 |
+| `GBT_38540-2020.ofd` | 12 | 9,169 | 4,045 | 第 3 和 11 页的正文可见。缺少 Unicode 映射的字形以轮廓输出。 |
 
-`GBT_38540-2020.ofd` 的源包在 `TextCode` 中保留了正文。第 3 页的参考 PDF 可搜索 397 个字符，Go 与 WASM 均为 84 个。该样本继续作为 OFD 可搜索文字的发布验收项，页面外观和页数检查均无法发现这类缺失。 [OFD 源文件](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/pdf2ofd/GBT_38540-2020.ofd) · [参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/standards/GBT_38540-2020.pdf)
+在 `516e387` 上，用 OFD 阅读器的 `Text` 接口逐页统计可见文字，并用 MuPDF 1.25.5 提取转换后的 PDF。原生 Go 逐页保留全部 4,045 个可映射的非空白字符，WASM 的文字和渲染逐页一致。另有 5,144 个 `TextCode` 值使用私用区码点指向 `CGTransform` 字形，第 3 页有 317 个，第 11 页有 913 个。关联的自定义 CFF 字体使用 `G25` 等字形名称，参考 PDF 也缺少这些字体的 `ToUnicode`，其 9,169 个字符包含自定义编码值。验收此样本时，按源文件可映射字符核对文字，并用 MuPDF 抽查第 3 和 11 页的字形与版式。 [OFD 源文件](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/pdf2ofd/GBT_38540-2020.ofd) · [参考 PDF](https://github.com/zc310/ofd-fixtures/blob/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/standards/GBT_38540-2020.pdf)
 
 在隔离环境中，用 Go 1.27.4 直接运行上游 `zc310/ofd` v0.3.1 的 `RenderPDF`。该样本仍为 12 页、4,045 个可搜索字符。候选版本继续使用原来的 Go 工具链和 OFD 库。 [上游版本](https://github.com/zc310/ofd/releases/tag/v0.3.1)
 

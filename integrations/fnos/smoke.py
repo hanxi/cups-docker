@@ -36,7 +36,29 @@ def check_config_hook(fpk, work, variant, defaults):
     assert not (work / "tmp").exists()
 
 
-def check(path, variant, arch, version):
+def check_upgrade_hook(fpk, work, variant, runtime):
+    hook = work / "cmd" / "upgrade_callback"
+    hook.write_bytes(fpk.extractfile("cmd/upgrade_callback").read())
+    hook.chmod(0o755)
+    var = work / "var"
+    saved = var / ("cups/printers.conf" if variant == "cups" else "database/cups-web.db")
+    saved.parent.mkdir(parents=True)
+    saved.write_text("existing application data\n")
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "TRIM_APPDEST": str(work), "TRIM_PKGVAR": str(var),
+           "TRIM_PKGTMP": str(work / "tmp"), "TRIM_UID": "12345", "TRIM_GID": "12345"}
+    bundle = work / "runtime.tar"
+    ready = work / "runtime" / ".ready"
+    bundle.write_bytes(b"incomplete runtime archive")
+    result = subprocess.run([hook], cwd=hook.parent, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 1 and "Failed to prepare the bundled runtime." in result.stderr, result.stderr
+    assert not ready.parent.exists() and not any(path.is_dir() for path in work.glob("runtime.*"))
+    runtime.replace(bundle)
+    subprocess.run([hook], cwd=hook.parent, env=env, check=True, timeout=120)
+    assert ready.is_file() and (ready.parent / "opt/fnos/service").is_file()
+    assert saved.read_text() == "existing application data\n"
+
+
+def check(path, variant, arch, version, check_upgrade=False):
     with tarfile.open(path) as fpk:
         fields = {key.strip(): value.strip() for key, value in (
             line.split("=", 1) for line in fpk.extractfile("manifest").read().decode().splitlines() if "=" in line
@@ -68,6 +90,7 @@ def check(path, variant, arch, version):
                         if "initValue" in item}
             check_config_hook(fpk, work, variant, defaults)
             runtime = work / "runtime.tar.gz"
+            cups_files = {"usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf"}
             with tarfile.open(fileobj=fpk.extractfile("app.tgz"), mode="r|gz") as app:
                 found = set()
                 for member in app:
@@ -81,8 +104,11 @@ def check(path, variant, arch, version):
                             shutil.copyfileobj(app.extractfile(member), out, 1024 * 1024)
                     if member.name == "variant":
                         assert app.extractfile(member).read().decode().strip() == variant
+                    if check_upgrade and member.name in cups_files | {"inside"}:
+                        target = work / member.name
+                        target.write_bytes(app.extractfile(member).read())
+                        target.chmod(member.mode & 0o777)
                 assert {"variant", "inside", "runtime.tar"} <= found
-                cups_files = {"usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf"}
                 if variant == "web":
                     assert {"ui/config", "ui/images/icon_64.png"} <= found
                     assert not cups_files & found
@@ -90,6 +116,8 @@ def check(path, variant, arch, version):
                     assert cups_files <= found
                     assert not {"ui/config"} & found
             validate_runtime(runtime, variant, arch)
+            if check_upgrade:
+                check_upgrade_hook(fpk, work, variant, runtime)
 
 
 if __name__ == "__main__":
@@ -98,5 +126,8 @@ if __name__ == "__main__":
     parser.add_argument("--variant", choices=PORTS, required=True)
     parser.add_argument("--arch", choices=ARCH, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--check-upgrade", action="store_true", help="exercise extraction and chroot using the packaged upgrade hook")
     args = parser.parse_args()
-    check(args.package, args.variant, args.arch, args.version)
+    if args.check_upgrade and os.geteuid() != 0:
+        parser.error("--check-upgrade requires root to apply runtime ownership and chroot")
+    check(args.package, args.variant, args.arch, args.version, args.check_upgrade)

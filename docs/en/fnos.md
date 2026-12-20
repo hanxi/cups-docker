@@ -57,7 +57,7 @@ done
 
 The Web FPK uses pure Go document processing and contains no LibreOffice, Java, OFD JAR, or Ghostscript. Browser WASM handles document preview and print PDFs first; Go on the server handles API requests and scheduled jobs. The CUPS FPK retains Ghostscript for print filters that require it.
 
-`smoke.py` checks the runtime archive and lifecycle scripts and runs the packaged configuration validation hook with default ports, invalid ports, and Web Unix socket settings. An installation and upgrade rehearsal in temporary Linux directories used simulated runtimes and reused each package's persistent directory. Test data at the Web database and CUPS queue configuration paths was retained.
+`smoke.py` checks the runtime archive and lifecycle scripts and runs the packaged configuration validation hook with default ports, invalid ports, and Web Unix socket settings. The release workflow also runs `--check-upgrade` as root. It verifies that a damaged archive fails without leaving a readiness marker, then retries using the actual packaged archive and checks that test data at the Web database or CUPS queue configuration path survives. To run this check locally, use `sudo` with the same option on Linux matching the package architecture.
 
 Test on both fnOS architectures running version 1.2.1200 or later. Cover offline installation, separate start, stop and upgrade, printing from Web, USB printers, LAN IPP, AirPrint and A4 paper.
 

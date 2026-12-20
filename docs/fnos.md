@@ -57,7 +57,7 @@ done
 
 Web FPK 使用纯 Go 文档处理，不包含 LibreOffice、Java、OFD JAR 或 Ghostscript。浏览器 WASM 优先处理文档预览和打印 PDF，API 与定时任务由 Go 服务端处理。CUPS FPK 保留部分打印过滤器所需的 Ghostscript。
 
-`smoke.py` 检查运行归档和生命周期脚本，并直接执行包内配置校验钩子，覆盖默认端口、无效端口和 Web 的 Unix Socket 配置。Linux 临时目录中的安装与升级演练模拟了运行归档，并复用了两包各自的持久目录。Web 数据库路径和 CUPS 队列配置路径下的测试数据均得到保留。
+`smoke.py` 检查运行归档和生命周期脚本，并直接执行包内配置校验钩子，覆盖默认端口、无效端口和 Web 的 Unix Socket 配置。发布工作流还以 root 权限运行 `--check-upgrade`，先用损坏归档验证升级失败且不会留下就绪标记，再用实际打包的归档重试，核对 Web 数据库或 CUPS 队列配置路径下的测试数据得到保留。本地可在与 FPK 相同架构的 Linux 上用 `sudo` 和同一参数执行此项检查。
 
 真机验收适用于两种架构的 fnOS 1.2.1200 或更高版本，覆盖离线安装、应用独立启停与升级、Web 提交打印、USB 打印机、局域网 IPP、AirPrint 和 A4 纸型。
 

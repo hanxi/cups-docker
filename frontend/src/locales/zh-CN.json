@@ -321,7 +321,7 @@
     "could_not_decode_heic_2": "HEIC 解码失败",
     "office_documents_cannot_be_previewed_directly_select_convert_to_pdf": "Office 文档（无法直接预览）。点击\"转换为 PDF\"生成预览。",
     "web_lite_supported_formats": "Web Lite 支持 PDF、OFD、DOCX、XLSX、PPTX、纯文本及 JPG、PNG、GIF 和 HEIC 照片。",
-    "web_lite_supported_legacy_formats": "Web Lite 支持 PDF、OFD、DOCX、XLSX、PPTX、纯文本及 JPG、PNG、GIF 和 HEIC 照片，旧版 DOC、XLS 和 PPT 为试验功能。",
+    "web_lite_supported_legacy_formats": "Web Lite 支持 PDF、OFD、DOC/DOCX、XLS/XLSX、PPT/PPTX、纯文本及 JPG、PNG、GIF 和 HEIC 照片。",
     "pdf_scale_prepare_upload": "需先上传所选文件生成 PDF，再按指定比例缩放。是否继续？",
     "pdf_scale_confirm_upload": "浏览器无法缩放此 PDF。是否上传到服务端处理？",
     "pdf_reverse_confirm_upload": "浏览器无法重排此 PDF 的偶数页。是否上传到服务端处理？",

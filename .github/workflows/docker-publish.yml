@@ -48,7 +48,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Compare native and browser Office and OFD output
+      - name: Test browser printing and upload consent
+        env:
+          DOCKERHUB_USERNAME: ''
+          DOCKERHUB_TOKEN: ''
+        run: |
+          npm ci --prefix frontend
+          npm test --prefix frontend
+
+      - name: Compare native and browser document output
         env:
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local

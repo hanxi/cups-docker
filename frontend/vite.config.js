@@ -13,7 +13,7 @@ export default defineConfig({
     __CUPS_WEB_LITE__: webLite,
     __CUPS_GO_OFD__: enabled('VITE_EXPERIMENTAL_GO_OFD'),
     __CUPS_GO_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_OFFICE'),
-    __CUPS_GO_LEGACY_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_LEGACY_OFFICE', !webLite),
+    __CUPS_GO_LEGACY_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_LEGACY_OFFICE'),
     __CUPS_GO_PDF_REPAIR__: enabled('VITE_EXPERIMENTAL_GO_PDF_REPAIR')
   },
   plugins: [

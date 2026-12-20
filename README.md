@@ -267,7 +267,7 @@ CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
 
 #### 从旧版一体化 Docker 镜像迁移
 
-替换 Compose 文件前先停止旧部署，并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。如有扫描件，请单独保留 `./.scans`。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
+刚创建或修改过打印队列时，请先确认旧 CUPS 已将最新配置写入 `./.etc/printers.conf`。停止旧部署并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`，再替换 Compose 文件。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。如有扫描件，请单独保留 `./.scans`。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
 
 ### 2. 配置环境变量（可选）
 

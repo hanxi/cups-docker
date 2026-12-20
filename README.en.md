@@ -267,7 +267,7 @@ CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
 
 #### Migrating from the combined Docker image
 
-Stop the old Compose deployment before replacing its Compose file. Back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads`, then run the new file from the same directory to keep the queues, drivers, users, and print history. Retain `./.scans` separately if it contains scans. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
+If you recently created or changed a print queue, first check that CUPS has written the latest configuration to `./.etc/printers.conf`. Stop the old deployment and back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads` before replacing the Compose file. Run the new file from the same directory to keep the queues, drivers, users, and print history. Retain `./.scans` separately if it contains scans. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
 
 ### 2. Set Environment Variables (Optional)
 

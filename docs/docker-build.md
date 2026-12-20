@@ -89,6 +89,12 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 本地已完成三种镜像的跨架构构建、amd64 浏览器到 CUPS 联调，以及 amd64 和 arm64 FPK 的结构校验。各项验证对应的提交在下方列出。交接候选仍需在同一提交上汇总 GitHub Actions 结果，并补齐两种架构的飞牛真机验收。
 
+### 交接摘要
+
+- 代码在 `feature/pure-go-document-conversion`。Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF，三个架构的已测可执行文件均低于 20 MiB。
+- amd64 已通过浏览器到 CUPS 的 TCP 和 Unix Socket 打印联调，并完成旧版一体化 Docker 部署升级演练。飞牛本地已验证 amd64 的两个实际 FPK 遇到损坏归档时能报错、可以重试并保留数据。正式验收仍需将同一候选提交的镜像与 FPK 工作流结果汇总，并在 amd64、arm64 飞牛真机确认签名与安装、升级、USB 打印、局域网 IPP 和 AirPrint。 [飞牛安装与构建](fnos.md)
+- Web Lite 保持预览，等待独立版式与可搜索文字验收。旧 DOC 仍有折行和段距差异，旧 XLS 散点图存在随参考字体变化的分页差异，早期 PPT 的部分母版效果及嵌入对象仍有覆盖缺口。OFD 的 `GBT_38540-2020.ofd` 虽然可见正文，但 Go 和 WASM 各仅能提取 4,045 个非空白字符，参考 PDF 为 9,169 个。上游 v0.3.1 复测结果相同。下方保留样本、页码和参考来源。
+
 候选提交 `c761cec` 重建了 Web、Web Lite 和 CUPS 的 amd64 镜像，使用 Chromium 145 通过桥接 TCP 和共享 Unix Socket 的完整打印联调。两种连接都验证了八份样本的 14 页可搜索 PDF 与预览一致、完整版回退前的上传确认、Lite 历史重打和本地翻页兜底，以及矢量修复和图像版确认。Web 和 Lite 均未包含 LibreOffice、Java、OFD JAR 或 Ghostscript。Lite 的可执行文件为 15,667,362 字节。该批镜像生成的 amd64 Web 和 CUPS FPK 均通过结构及 SHA-256 校验。
 
 推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。

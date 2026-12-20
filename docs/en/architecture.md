@@ -1,6 +1,6 @@
 # Architecture and Technology Stack
 
-> This guide supplements [AGENTS.en.md](../../AGENTS.en.md) with the reasons behind the technology choices and known issues with external dependencies. The developer guide contains the quick-reference tables.
+> This guide explains the technology choices and known issues with external dependencies. For code locations and build commands, see the [development conventions](conventions.md).
 
 ## Backend Stack
 

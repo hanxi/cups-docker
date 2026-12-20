@@ -1,6 +1,6 @@
 # 容器启动流程深度说明
 
-> 本文档是 [AGENTS.md](../AGENTS.md)「容器启动流程」章节的深度补充，收录 entrypoint 各步骤的设计理由、cupsd watchdog 的 127 死循环案例与 restore-drivers 的容错设计。
+> 本文介绍 CUPS 容器启动步骤、存量卷迁移和驱动恢复。
 
 独立 CUPS 容器通过 `entrypoint.sh` 启动。Web 由同一个 Compose 文件中的独立服务启动。
 

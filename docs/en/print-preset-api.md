@@ -111,4 +111,37 @@ Successful submissions return the usual print response with `ok`, `jobId`, `page
 | `404` | The current account has no preset with that name. Call `GET /api/print-presets` with the same key to check the name. |
 | `500` | Check the response error. If the saved queue is unavailable, update the preset or pass a working `printer` explicitly. |
 
-See the [print form field reference](../../AGENTS.en.md#apiprint-form-fields) and [printer options](printer-options.md) for details.
+## `/api/print` form fields
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `file` | file | File to print |
+| `files` | file, repeatable | Upload 1–100 photos. Use either `file` or `files`. |
+| `preset_name` | string | Optional name of a preset owned by the current account. See the [parameter precedence](#parameter-precedence). |
+| `printer` | string | Printer URI. Can come from the preset's `printerUri`. |
+| `sides` | `one-sided` / `two-sided-long-edge` / `two-sided-short-edge` | Simplex, long-edge duplex, or short-edge duplex. Takes precedence over `duplex`. |
+| `duplex` | `"true"` / `"false"` | Compatibility field. Without `sides`, true means long-edge duplex. |
+| `color` | `"true"` / `"false"` | Color output |
+| `copies` | int | Number of copies |
+| `orientation` | `auto` / `portrait` / `landscape` | Page orientation. Defaults to `auto`, which omits IPP `orientation-requested` |
+| `paper_size` | `A4` / `A3` / `5inch`…`10inch` | Paper size |
+| `driver_options` | JSON string | `pageSize`, `mediaType`, and `quality` from `/api/printer-options`. The server validates and stores a snapshot. These override the corresponding legacy parameters. |
+| `paper_type` | `plain` / `photo` / … / `auto` | Media type |
+| `media_source` | string | Input tray. Omit `auto`. |
+| `print_scaling` | `auto` / `auto-fit` / `fit` / `fill` / `none` / numeric `10`–`400` | Scaling. A number is a custom percentage. |
+| `page_range` | string | Page range |
+| `page_set` | `all` / `odd` / `even` / `even-reverse` | Page subset. Omit `all`. |
+| `mirror` | `"true"` / `"false"` | Mirror output |
+| `invert` | `"true"` / `"false"` | Invert photo colors |
+| `compress_images` | `"true"` / `"false"` | Opt-in image compression during conversion. Each encoded image is at most 800,000 bytes. |
+| `photo_date_watermark` | `"true"` / `"false"` | Photo date watermark |
+| `watermark_text` | string | Text watermark. An empty string clears the inherited watermark. |
+| `allow_font_fallback` | `"true"` / `"false"` | Allow font fallback for this request. System settings can also enable it globally. |
+| `per_page` | `1` / `2` / `4` / `6` / `9` | Number of photos per page. Defaults to one. |
+| `rotations` | Comma-separated `0` / `90` / `180` / `270` | Rotation in degrees for each photo. Defaults to zero for every photo. |
+| `name` | string | File name of the PDF created from multiple photos |
+| `number_up` | `1` / `2` / `4` / `6` / `9` / `16` | N-up. Omit `1`. |
+| `number_up_layout` | `lrtb` / `rltb` / `tblr` / `tbrl` | N-up order |
+| `page_border` | `single` / `none` | N-up borders |
+
+For paper, media, and quality settings, see [printer options](printer-options.md).

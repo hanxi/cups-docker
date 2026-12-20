@@ -1,6 +1,6 @@
 # 驱动管理深度说明
 
-> 本文档是 [AGENTS.md](../AGENTS.md)「驱动管理」章节的深度补充，收录持久化原理、白名单翻车案例、EXIT trap 约定由来、架构探测历史、上传机制与 `lpinfo` 解析细节。规则速查（目录约定表、退出码表、ALLOW/DENY 速查）请回 AGENTS.md。
+> 本文介绍驱动持久化、安装与恢复、架构探测、上传和打印机发现。
 
 相关文件：`cmd/server/driver_handlers.go`、`cmd/server/driver_registry.go`、`scripts/driver/*.sh`、`frontend/src/views/DriversView.vue`（前端「驱动」页，路由 `/drivers`，仅 admin 可见）。
 

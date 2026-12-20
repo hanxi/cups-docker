@@ -1,6 +1,15 @@
 # 开发约定与常见任务
 
-> 本文档是 [AGENTS.md](../AGENTS.md) 的补充，收录常见开发任务的步骤模板、调试方法与代码风格约定。
+## 本地开发
+
+安装 Go 1.26 和 Bun，在仓库根目录初始化子模块并构建。
+
+```bash
+git submodule update --init --recursive
+make all
+```
+
+`make all` 先构建 WASM 和前端，再生成 `bin/cups-web`。联调时在根目录运行 `LISTEN_ADDR=:8090 go run ./cmd/server`，另开终端在 `frontend/` 运行 `bun run dev`。Vite 将 `/api` 代理到 8090 端口。
 
 ## 常见开发任务
 

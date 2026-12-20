@@ -111,4 +111,37 @@ curl --fail-with-body -H "Authorization: Bearer $CUPS_WEB_API_KEY" \
 | `404` | 当前账号没有该名称的预置。用同一个密钥调用 `GET /api/print-presets` 核对名称。 |
 | `500` | 检查响应中的错误信息。若存量预置引用的打印队列已失效，可更新预置或显式选择可用的 `printer`。 |
 
-完整的 [打印表单字段](../AGENTS.md#apiprint-表单字段) 和 [打印机选项](printer-options.md) 另见开发者指南。
+## `/api/print` 表单字段
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `file` | file | 待打印文件 |
+| `files` | file，可重复 | 上传 1–100 张照片，与 `file` 二选一 |
+| `preset_name` | string | 可选，按名称套用当前账号的打印预置，见[参数优先级](#参数优先级) |
+| `printer` | string | 打印机 URI，可从预置的 `printerUri` 取得 |
+| `sides` | `one-sided` / `two-sided-long-edge` / `two-sided-short-edge` | 单面 / 长边 / 短边，优先于 `duplex` |
+| `duplex` | `"true"` / `"false"` | 兼容旧客户端：缺少 `sides` 时，true 为长边双面 |
+| `color` | `"true"` / `"false"` | 彩色 |
+| `copies` | int | 份数 |
+| `orientation` | `auto` / `portrait` / `landscape` | 方向。默认 `auto`，省略 IPP 的 `orientation-requested` |
+| `paper_size` | `A4` / `A3` / `5inch`…`10inch` | 纸张尺寸 |
+| `driver_options` | JSON string | `pageSize` / `mediaType` / `quality`，从 `/api/printer-options` 选取，服务端校验并保存快照；覆盖对应传统参数 |
+| `paper_type` | `plain` / `photo` / … / `auto` | 纸张类型 |
+| `media_source` | string | 进纸盒（`auto` 不发送） |
+| `print_scaling` | `auto` / `auto-fit` / `fit` / `fill` / `none` / 纯数字 `10`–`400` | 缩放；纯数字＝自定义百分比 |
+| `page_range` | string | 页码范围 |
+| `page_set` | `all` / `odd` / `even` / `even-reverse` | 页面子集（`all` 不发送） |
+| `mirror` | `"true"` / `"false"` | 镜像 |
+| `invert` | `"true"` / `"false"` | 照片反色 |
+| `compress_images` | `"true"` / `"false"` | 图片压缩，默认关闭；每张图片编码大小不超过 800,000 字节，仅图片转换生效 |
+| `photo_date_watermark` | `"true"` / `"false"` | 照片日期水印 |
+| `watermark_text` | string | 文字水印，空串清除继承的水印 |
+| `allow_font_fallback` | `"true"` / `"false"` | 是否为本次请求允许字体替换，系统设置也可全局允许 |
+| `per_page` | `1` / `2` / `4` / `6` / `9` | 每页照片张数，默认 1 |
+| `rotations` | 逗号分隔的 `0` / `90` / `180` / `270` | 与照片一一对应的旋转角度，默认全为 0 |
+| `name` | string | 合并多张照片时使用的 PDF 文件名 |
+| `number_up` | `1` / `2` / `4` / `6` / `9` / `16` | N-up（`1` 不发送） |
+| `number_up_layout` | `lrtb` / `rltb` / `tblr` / `tbrl` | N-up 排布 |
+| `page_border` | `single` / `none` | N-up 边框 |
+
+纸张、介质和质量设置见[打印机选项](printer-options.md)。

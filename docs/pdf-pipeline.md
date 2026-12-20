@@ -1,6 +1,6 @@
 # PDF 处理流水
 
-> 本文补充说明 [AGENTS.md](../AGENTS.md) 中的打印与 PDF 处理流程。Web 不调用 Ghostscript 或 Office 软件。
+> 本文介绍打印与 PDF 处理流程。Web 使用 Go 和浏览器 WASM 转换文档。
 
 ## 文档转换
 

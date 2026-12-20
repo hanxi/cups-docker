@@ -1,6 +1,15 @@
 # Development Conventions and Common Tasks
 
-> This guide supplements [AGENTS.en.md](../../AGENTS.en.md) with implementation checklists, debugging commands, and code conventions.
+## Local Development
+
+Install Go 1.26 and Bun, then initialize the submodule and build from the repository root.
+
+```bash
+git submodule update --init --recursive
+make all
+```
+
+`make all` builds WASM and the frontend before compiling `bin/cups-web`. For local development, run `LISTEN_ADDR=:8090 go run ./cmd/server` from the repository root and `bun run dev` from `frontend/` in another terminal. Vite proxies `/api` to port 8090.
 
 ## Common Development Tasks
 

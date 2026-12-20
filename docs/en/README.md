@@ -2,7 +2,7 @@
 
 [简体中文](../README.md) · English
 
-This directory covers the architecture, troubleshooting, and decisions behind the contracts in the [Developer Guide](../../AGENTS.en.md).
+This directory covers deployment, printing, maintenance, and development.
 
 | Document | Contents |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Driver Management
 
-> This document expands the driver management section of [AGENTS.en.md](../../AGENTS.en.md). It explains persistence, allowlist failures, the `EXIT` trap convention, architecture detection, uploads, and `lpinfo` parsing. See the agent guide for the directory, exit-code, and path rule tables.
+> This guide covers driver persistence, installation and restore, architecture detection, uploads, and printer discovery.
 
 Related files are `cmd/server/driver_handlers.go`, `cmd/server/driver_registry.go`, `scripts/driver/*.sh`, and `frontend/src/views/DriversView.vue`. The Drivers page uses `/drivers` and is available to administrators.
 

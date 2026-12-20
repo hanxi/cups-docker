@@ -72,7 +72,7 @@ description: cups-web 的分阶段开发流程助手。用于处理需求、Bug 
 ### Bug
 
 - 根据描述、日志和代码调用链定位根因；区分已证实事实、推断和待验证假设。
-- 检查 `AGENTS.md` 中的踩坑记录（各类 🚫/⚠️ 标记）和 `docs/` 下的深度文档。
+- 检查 `AGENTS.md` 中的开发约定和 `docs/` 下的专题文档。
 - 说明为何现有行为会发生、修复点、回归风险和验证方法。
 
 ### 功能或优化
@@ -82,7 +82,7 @@ description: cups-web 的分阶段开发流程助手。用于处理需求、Bug 
 - 期望行为和不在 scope 内的内容
 - 涉及的文件：后端（`cmd/server/*.go`、`internal/*`）、前端（`frontend/src/`）、数据库（`internal/store/`）、容器（`Dockerfile`、`entrypoint.sh`、`scripts/`）
 - API 路由和 handler 设计（如新增接口）
-- 数据库迁移（幂等 SQL + `addColumnIfMissing`，见 AGENTS.md 表结构）
+- 数据库迁移（幂等 SQL + `addColumnIfMissing`，见 `internal/store/store.go`）
 - 前端状态、路由、组件和 UI 交互
 - 测试策略、兼容性、性能和安全（CSRF、会话、跨源防护、登录限流）
 - 需要用户决定的选项

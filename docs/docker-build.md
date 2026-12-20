@@ -1,6 +1,6 @@
 # Docker 构建与部署深度说明
 
-> 本文档是 [AGENTS.md](../AGENTS.md)「部署」章节的深度补充，收录构建目标与共享依赖、三架构基础镜像选型史、关键 `Dockerfile` 注释与 CI/CD 细节。docker-compose 配置速查表请回 AGENTS.md。
+> 本文介绍镜像构建目标、三种架构的基础镜像、Compose 配置与 CI/CD。
 
 ## Docker 多阶段构建
 

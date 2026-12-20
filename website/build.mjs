@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { cp, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, posix, resolve } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
@@ -17,12 +17,12 @@ const stylesheetPath = `assets/style.${stylesheetVersion}.css`
 const groups = [
   ['开始使用', 'Getting started', ['quick-start', 'fnos', 'configuration', 'usage', 'windows-shared-printer', 'reverse-proxy', 'faq', 'screenshots', 'changelog']],
   ['打印与运维', 'Printing and operations', ['printer-options', 'print-preset-api', 'driver-management', 'pdf-pipeline', 'container-startup']],
-  ['开发与构建', 'Development and builds', ['reference', 'architecture', 'conventions', 'docker-build']]
+  ['开发与构建', 'Development and builds', ['conventions', 'architecture', 'docker-build']]
 ]
 
 const languages = {
   'zh-CN': {
-    prefix: '', suffix: '', group: 0, reference: '开发者指南', siteTitle: 'CUPS Web · 网页打印管理',
+    prefix: '', suffix: '', group: 0, siteTitle: 'CUPS Web · 网页打印管理',
     description: '基于 CUPS 的开源网页打印管理工具，支持文档预览、定时打印、扫描和多用户管理。',
     footer: '基于 CUPS 的开源打印管理工具', license: 'MIT 许可证', docs: '文档', docsHome: '文档首页',
     docsLead: '部署、打印配置和维护指南。', start: '开始使用', siteNav: '站点导航', docsNav: '文档导航',
@@ -36,11 +36,11 @@ const languages = {
       ['飞牛 fnOS 安装', '按 NAS 架构安装 Web 包。可以连接已有 CUPS，也可以另装 CUPS 包。'],
       ['Windows 共享打印机', '从 Linux 的 CUPS 连接 Windows 上的 SMB 打印共享。'],
       ['打印机选项', '了解纸张、介质、质量选项和无边距打印。'],
-      ['开发者指南', '查阅架构、HTTP API、数据结构与项目约定。']
+      ['开发约定', '搭建本地环境，了解常见开发任务和验证命令。']
     ]
   },
   en: {
-    prefix: 'en/', suffix: '.en', group: 1, reference: 'Developer Guide', siteTitle: 'CUPS Web · Browser-based printing',
+    prefix: 'en/', suffix: '.en', group: 1, siteTitle: 'CUPS Web · Browser-based printing',
     description: 'CUPS Web is an open-source print manager for CUPS with document previews, scheduling, scanning, and user management.',
     footer: 'Open-source print management for CUPS', license: 'MIT license', docs: 'Docs', docsHome: 'Documentation home',
     docsLead: 'Guides for deployment, printing, and maintenance.', start: 'Get started', siteNav: 'Site navigation', docsNav: 'Documentation',
@@ -54,7 +54,7 @@ const languages = {
       ['Install on fnOS', 'Install the Web package for your NAS architecture. Connect to an existing CUPS server or install the separate CUPS package.'],
       ['Windows printer sharing', 'Connect Linux CUPS to an SMB printer shared from Windows.'],
       ['Printer options', 'Choose paper, media, quality, and borderless printing options.'],
-      ['Developer guide', 'See the architecture, HTTP API, data model, and project conventions.']
+      ['Development conventions', 'Set up a local environment and find common development and testing tasks.']
     ]
   }
 }
@@ -82,7 +82,6 @@ for (const [lang, labels] of Object.entries(languages)) {
     if (beginning < 0 || ending < 0) throw new Error(`${readmeFile} section missing: ${labels.sections[index]}`)
     pages.push({ lang, id, title: labels.sections[index], source: readmeFile, content: readme.slice(beginning, ending) })
   }
-  pages.push({ lang, id: 'reference', source: `AGENTS${labels.suffix}.md`, title: labels.reference })
   pages.push({ lang, id: 'changelog', source: `CHANGELOG${labels.suffix}.md` })
   for (const file of chineseDocs) {
     if (file === 'README.md') continue
@@ -275,7 +274,7 @@ for (const [lang, labels] of Object.entries(languages)) {
   const home = landing.replace('<!-- AI_INSTALL_PROMPT -->', () => renderInstallPrompt(prompts[0].content, lang, file))
   await save(file, shell(file, lang, labels.siteTitle, home))
   const index = docsFile(lang)
-  const topicIds = ['quick-start', 'fnos', 'windows-shared-printer', 'printer-options', 'reference']
+  const topicIds = ['quick-start', 'fnos', 'windows-shared-printer', 'printer-options', 'conventions']
   const cards = topicIds.map((id, i) => `<a href="${relative(index, byId.get(key(lang, id)).file)}"><h2>${labels.cards[i][0]}</h2><p>${labels.cards[i][1]}</p></a>`).join('')
   const indexBody = `<div class="doc-intro"><h1>${labels.docs}</h1><p>${labels.docsLead}</p></div><div class="topic-grid">${cards}</div>${sectionList(index, lang, true)}`
   await save(index, shell(index, lang, `${labels.docs} · CUPS Web`, docLayout(index, lang, indexBody), true, docsFile(otherLanguage(lang))))
@@ -308,7 +307,9 @@ await cp(resolve(root, 'docs'), resolve(output, 'assets/docs'), {
     return entry.isDirectory() || (entry.isFile() && assetExtension.test(source))
   }
 })
+// Remove the former developer reference from existing build directories.
 for (const [lang, labels] of Object.entries(languages)) {
+  await rm(resolve(output, labels.prefix, 'docs/reference.html'), { force: true })
   await writeFile(resolve(output, `assets/search-index${labels.suffix}.json`), JSON.stringify(search[lang]))
 }
 console.log(`Built ${pages.length} documentation pages in ${Object.keys(languages).length} languages to ${output}`)

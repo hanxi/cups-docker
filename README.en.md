@@ -24,7 +24,7 @@
 [![CUPS](https://img.shields.io/badge/CUPS-IPP-orange?style=flat-square)](https://www.cups.org)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square)](https://www.sqlite.org)
 
-🏠 [GitHub](https://github.com/hanxi/cups-web) • 🐳 [Docker Hub](https://hub.docker.com/r/hanxi/cups-web) • 📖 [Developer Guide](AGENTS.en.md) • [Changelog](CHANGELOG.en.md) • 💬 [WeChat Group](https://github.com/hanxi/cups-web/issues/36) • 💰 [Support the Project](https://afdian.com/a/imhanxi)
+🏠 [GitHub](https://github.com/hanxi/cups-web) • 🐳 [Docker Hub](https://hub.docker.com/r/hanxi/cups-web) • 📖 [Development conventions](docs/en/conventions.md) • [Changelog](CHANGELOG.en.md) • 💬 [WeChat Group](https://github.com/hanxi/cups-web/issues/36) • 💰 [Support the Project](https://afdian.com/a/imhanxi)
 
 </div>
 
@@ -761,7 +761,7 @@ docker compose logs -f cups
 
 ## 🤝 Contributing
 
-Issues and pull requests are welcome. [Developer Guide](AGENTS.en.md)
+Issues and pull requests are welcome. [Development conventions](docs/en/conventions.md)
 
 ## 📈 Star History
 

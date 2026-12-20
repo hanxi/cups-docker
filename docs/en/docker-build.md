@@ -1,6 +1,6 @@
 # Docker Builds and Deployment
 
-> This document expands the deployment section of [AGENTS.en.md](../../AGENTS.en.md). It covers build targets and shared dependencies, base image selection for three architectures, key `Dockerfile` decisions, and CI/CD. See the agent guide for the Compose reference table.
+> This guide covers image build targets, base images for three architectures, Compose configuration, and CI/CD.
 
 ## Multi-Stage Docker Build
 

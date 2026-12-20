@@ -1,6 +1,6 @@
 # PDF Processing Pipeline
 
-> This document supplements the print and PDF flow in [AGENTS.en.md](../../AGENTS.en.md). Web does not invoke Ghostscript or Office software.
+> This guide covers the print and PDF pipeline. Web converts documents using Go and browser WASM.
 
 ## Document conversion
 

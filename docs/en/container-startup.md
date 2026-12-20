@@ -1,6 +1,6 @@
 # Container Startup
 
-> This document expands the container startup section of [AGENTS.en.md](../../AGENTS.en.md). It explains the entrypoint steps, the cupsd watchdog's exit-127 loop, and the failure handling in `restore-drivers`.
+> This guide covers CUPS startup, configuration migration for existing volumes, and driver restore.
 
 The standalone CUPS container starts through `entrypoint.sh`. Compose starts Web as a separate service.
 

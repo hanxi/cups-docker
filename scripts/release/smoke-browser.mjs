@@ -200,6 +200,10 @@ async function checkFixture(context, file, expectedPages) {
       const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)))
       const contents = await Promise.all(pages.map(source => source.getTextContent()))
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
+      if (file === 'office/hello.ofd') {
+        assert.ok(contents[0].items.some(item => item.str === 'Hello, World!'), 'OFD title is searchable as a single run')
+        assert.match(pdf.toString('latin1'), /\/BaseFont\s*\/[A-Z]{6}\+UKaiCN\b/, 'printed OFD embeds the Kai fallback')
+      }
     })
     console.log(`${file}: ${expectedPages} page(s), searchable PDF matches the preview`)
     if (file === 'office/plain-text.txt') {
@@ -446,8 +450,11 @@ try {
   context.setDefaultTimeout(60_000)
   const login = await context.request.post('/api/login', { data: { username: 'admin', password: 'admin' } })
   assert.ok(login.ok(), `test login returned ${login.status()}`)
+  const kaiLicense = await context.request.get('/docconvert/LICENSE-ARPL-UKai.txt')
+  assert.ok(kaiLicense.ok() && (await kaiLicense.text()).includes('ARPHIC PUBLIC LICENSE'), 'Kai font license is served with the browser assets')
   if (variant === 'web') {
     await checkServerFallback(context)
+    await checkFixture(context, 'office/hello.ofd', 1)
   } else {
     for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
     await checkLocalPreviewFallback(context)

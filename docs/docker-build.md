@@ -160,6 +160,8 @@ PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯�
 
 OFD 声明了未内嵌的简体中文楷体时，Go 服务端和浏览器优先尝试字宽匹配的 AR PL UKai CN 子集。子集覆盖所用文字时，`hello.ofd` 标题的字符仍按原文件的 9 mm 步进定位，拉丁字形宽度适合该步进，文字仍可搜索。字体由原包的 CN 字体面提取，仅保留 GB2312、拉丁字符和常用标点，浏览器资源同时分发该字体的许可。遇到子集未覆盖的字形时使用文档转换器的通用回退字体。 [字体来源与许可](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
 
+发布联调用 Chromium 在 Web 和 Web Lite 中本地转换 `hello.ofd`，核对字体许可资源可访问、标题能连续搜索、打印 PDF 嵌入楷体替代字体，以及 CUPS 收到的 PDF 与预览一致。
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

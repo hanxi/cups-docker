@@ -154,6 +154,8 @@ Candidate commit `dd38c97` used the published amd64 `v0.2.34` combined image as 
 
 For an OFD that declares an unembedded Simplified Chinese Kai font, the Go server and browser first try a metrically compatible AR PL UKai CN subset. The `hello.ofd` title keeps its original 9 mm character positions, fits the Latin glyphs within that spacing, and remains searchable. The subset retains GB2312, Latin characters and common punctuation from the original CN face. The browser assets include its license. When the Kai text uses glyphs outside the subset, the converter keeps its general fallback font. [Font source and license](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
 
+The release smoke test converts `hello.ofd` locally in Chromium on Web and Web Lite. It checks that the license is served, the complete title is searchable, the printed PDF embeds the Kai fallback, and CUPS receives the preview PDF.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

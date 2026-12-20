@@ -266,7 +266,8 @@ jobs:
       - name: Report Docker build result
         run: |
           if [ "$PUBLISH_IMAGES" = true ]; then
-            echo "Docker images built and pushed successfully."
+            result="Docker images built and pushed successfully."
           else
-            echo "Docker image verification completed successfully."
+            result="Docker image verification completed successfully."
           fi
+          printf '%s\n\nSource commit %s\n' "$result" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"

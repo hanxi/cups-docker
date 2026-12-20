@@ -184,9 +184,12 @@ jobs:
           package="$RUNNER_TEMP/fnos-artifacts/cups-web-fnos-$VARIANT-$ARCH.fpk"
           python3 integrations/fnos/smoke.py "$package" --variant "$VARIANT" --arch "$ARCH" --version "$version"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            commit="$(git rev-parse HEAD)"
+            test "$commit" = "$GITHUB_SHA"
             cd "$RUNNER_TEMP/fnos-artifacts"
             filename="${package##*/}"
             sha256sum "$filename" > "$filename.sha256"
+            printf '%s\n' "$commit" > "$filename.commit"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -208,16 +211,18 @@ jobs:
           path: fnos-candidate
           merge-multiple: true
 
-      - name: Verify candidate checksums
+      - name: Verify candidate commits and checksums
         working-directory: fnos-candidate
         run: |
           packages=(cups-web-fnos-{cups,web}-{amd64,arm64}.fpk)
           for package in "${packages[@]}"; do
             test -s "$package"
-            test -s "$package.sha256"
+            cmp "$package.commit" <(printf '%s\n' "$GITHUB_SHA")
             cmp "$package.sha256" <(sha256sum "$package")
           done
+          printf '%s\n' "$GITHUB_SHA" > cups-web-fnos-commit.txt
           cat "${packages[@]/%/.sha256}" > cups-web-fnos-checksums.txt
+          sha256sum cups-web-fnos-commit.txt >> cups-web-fnos-checksums.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -225,6 +230,7 @@ jobs:
           path: |
             fnos-candidate/*.fpk
             fnos-candidate/cups-web-fnos-checksums.txt
+            fnos-candidate/cups-web-fnos-commit.txt
           if-no-files-found: error
           compression-level: 0
 

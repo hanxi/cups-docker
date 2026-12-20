@@ -487,7 +487,7 @@ KV 表。当前键：`retention_days`（`0` = 永久）、`save_history`、`max_
 
 ## 🧹 维护任务
 
-`maintenance.go` 每小时：读 `retention_days`（`0` 跳过）→ 删过期 `print_jobs` + 文件 → `VACUUM` + `wal_checkpoint`。管理员可 `POST /api/admin/cleanup` 手动触发。
+`maintenance.go` 每小时：读 `retention_days`（`0` 跳过）→ 删过期 `print_jobs` + `scan_records` 及各自文件（扫描文件用 `os.OpenRoot(scanDir)` 收敛）→ `VACUUM` + `wal_checkpoint`。管理员可 `POST /api/admin/cleanup` 手动触发，同样覆盖两类记录。
 
 ## 🧩 驱动管理
 

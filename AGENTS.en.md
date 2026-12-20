@@ -470,7 +470,7 @@ Numeric `print_scaling` uses `resolveCustomScaling` to scale PDF content using G
 
 ## 🧹 Maintenance
 
-`maintenance.go` runs hourly. Read `retention_days` and skip if it is `0`, delete expired `print_jobs` and files, then run `VACUUM` and `wal_checkpoint`. Administrators can trigger cleanup via `POST /api/admin/cleanup`.
+`maintenance.go` runs hourly. Read `retention_days` and skip if it is `0`, delete expired `print_jobs` and `scan_records` with their files (scan files are confined with `os.OpenRoot(scanDir)`), then run `VACUUM` and `wal_checkpoint`. Administrators can trigger the same cleanup for both record types via `POST /api/admin/cleanup`.
 
 ## 🧩 Driver management
 

@@ -120,6 +120,25 @@ func TestPICTRegionExpandsVerticalInversions(t *testing.T) {
 	}
 }
 
+func TestPICTIndexedPixMapWithUnspecifiedComponentFields(t *testing.T) {
+	data := quickDrawBytes(t, `
+		0000 0000 0000 0001 0002 0011 02ff 0c00
+		ffff ffff 0000 0000 0000 0000 0002 0000 0001 0000 0000 0000
+		0098 8002 0000 0000 0001 0002
+		0000 0000 00000000 00480000 00480000 0000 0008 0000 0000 00000000 00000000 00000000
+		00000000 0000 0001
+		0000 ffff 0000 0000
+		0001 0000 0000 ffff
+		0000 0000 0001 0002 0000 0000 0001 0002 0000
+		0001 00ff
+	`)
+	page, err := pictPDF(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPICTDrawing(t, page, 1, 1)
+}
+
 func TestPICTPackBitsAndPlanarColor(t *testing.T) {
 	var decoded [8]byte
 	if err := unpackPICTRow(decoded[:], []byte{0xff, 0x7c, 0, 1, 1, 0, 0x80, 0x80}, 2); err != nil {

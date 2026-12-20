@@ -8,6 +8,7 @@ import (
 
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/hanxi/cups-web/docconvert/internal/officebinary"
+	"golang.org/x/text/encoding/charmap"
 )
 
 func TestParsePowerPoint4StreamUsesHeaderZoneDirectory(t *testing.T) {
@@ -146,7 +147,7 @@ func TestPowerPoint4StructuredTextBlocksKeepEmptySlotsAndPositions(t *testing.T)
 	addBlock("Visible", [4]int16{80, 160, 480, 240})
 	addBlock("", [4]int16{240, 320, 560, 400})
 
-	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil)
+	got, structured, err := ppt4StructuredTextBlocks(context.Background(), zone, 5, 7, nil, binary.LittleEndian)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 		[]byte("whole text"), "whole text",
 		[]ppt4CharacterStyle{{count: 5, size: 28}},
 		[]ppt4ParagraphStyle{{count: 10}},
-		nil,
+		charmap.Windows1252,
 	)
 	if len(paragraphs) != 1 || paragraphs[0].Text != "whole text" || len(paragraphs[0].Runs) != 0 || paragraphs[0].FontSize != 18 {
 		t.Fatalf("incomplete character-style coverage changed the text: %+v", paragraphs)
@@ -182,7 +183,7 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 			{count: 5, size: 18, color: TextColor{RGB: 0x003366, Set: true}},
 		},
 		[]ppt4ParagraphStyle{{count: 9}},
-		nil,
+		charmap.Windows1252,
 	)
 	if len(paragraphs) != 1 || len(paragraphs[0].Runs) != 2 ||
 		paragraphs[0].Runs[0].End != 4 || paragraphs[0].Runs[0].Color.RGB != 0xc00000 ||
@@ -194,7 +195,7 @@ func TestPowerPoint4TextStylesDoNotTruncateUncoveredCharacters(t *testing.T) {
 	binary.LittleEndian.PutUint32(colorRef, 5)
 	binary.LittleEndian.PutUint16(colorRef[6:], 18)
 	binary.LittleEndian.PutUint32(colorRef[10:], 0xfe123456)
-	if got := ppt4CharacterStyleFromRecord(colorRef, nil).color; got != (TextColor{RGB: 0x123456, Set: true}) {
+	if got := ppt4CharacterStyleFromRecord(colorRef, nil, binary.LittleEndian).color; got != (TextColor{RGB: 0x123456, Set: true}) {
 		t.Fatalf("literal character color = %+v", got)
 	}
 }
@@ -345,7 +346,7 @@ func TestPowerPoint4FramesKeepTextOrderAndRenderBasicShapes(t *testing.T) {
 		{Text: "title", Bounds: ppt4TextBox{left: 10, top: 20, width: 90, height: 40}},
 		{Text: "shape label", Bounds: ppt4TextBox{left: 110, top: 20, width: 100, height: 100}},
 	}
-	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette)
+	got := ppt4FrameAndTextElements(frames, blocks, 0, 0, palette, binary.LittleEndian, nil)
 	if len(got) != 3 || got[0].Text != "title" || got[1].Text != "shape label" || got[2].TextBox != nil {
 		t.Fatalf("frame elements = %#v, want frame text followed by its labeled shape", got)
 	}

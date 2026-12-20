@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 
+	"github.com/hanxi/cups-web/docconvert/internal/officeart"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 )
 
@@ -11,63 +12,98 @@ const ppt4FrameSize = 32
 
 // ppt4FrameAndTextElements joins the positioned text blocks back to their
 // frames and emits supported basic frames in their recorded drawing order.
-func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte) []Element {
+func ppt4FrameAndTextElements(frames []byte, blocks []ppt4TextBlock, originX, originY float64, palette []byte, order binary.ByteOrder, picture func(uint16) officeart.Picture) []Element {
 	used := make([]bool, len(blocks))
 	var elements []Element
+	mac := order == binary.BigEndian
+	paletteColor := func(index byte) (uint32, bool) {
+		if mac {
+			return ppt4MacPaletteColor(palette, uint16(index))
+		}
+		return ppt4PaletteColor(palette, index)
+	}
 	if len(frames)%ppt4FrameSize == 0 && len(frames)/ppt4FrameSize <= 16384 {
 		for offset := 0; offset < len(frames); offset += ppt4FrameSize {
 			frame := frames[offset : offset+ppt4FrameSize]
-			if binary.LittleEndian.Uint16(frame) != 1 {
+			frameType := order.Uint16(frame)
+			if mac {
+				frameType >>= 13
+			}
+			if frameType != 1 {
 				continue
 			}
-			flags := binary.LittleEndian.Uint16(frame[2:])
-			left := float64(int16(binary.LittleEndian.Uint16(frame[4:]))) / 8
-			top := float64(int16(binary.LittleEndian.Uint16(frame[6:]))) / 8
-			right := float64(int16(binary.LittleEndian.Uint16(frame[8:]))) / 8
-			bottom := float64(int16(binary.LittleEndian.Uint16(frame[10:]))) / 8
+			hasText := order.Uint16(frame[2:])&1 != 0
+			if mac {
+				hasText = frame[2]&0x80 != 0
+			}
+			left := float64(int16(order.Uint16(frame[4:]))) / 8
+			top := float64(int16(order.Uint16(frame[6:]))) / 8
+			right := float64(int16(order.Uint16(frame[8:]))) / 8
+			bottom := float64(int16(order.Uint16(frame[10:]))) / 8
+			if mac {
+				left, top = top, left
+				right, bottom = bottom, right
+			}
 			width, height := right-left, bottom-top
 			if width <= 0 || height <= 0 || width > 12000 || height > 12000 {
 				continue
 			}
-			if flags&1 != 0 { // Windows text-bearing frame.
+			shapeID := int16(order.Uint16(frame[24:]))
+			kind, paths, degrees, flipH, ok := ppt4FrameShape(shapeID)
+			style := ShapeStyle{}
+			solidFill, solidStroke := frame[12] == 1, frame[16] == 1
+			fillIndex, strokeIndex := frame[14], frame[18]
+			if mac {
+				typ := order.Uint16(frame)
+				solidFill, solidStroke = (typ>>10)&7 == 1, (typ>>6)&7 == 1 && frame[15] != 0
+				fillIndex, strokeIndex = frame[13], frame[17]
+			}
+			if solidFill {
+				if color, ok := paletteColor(fillIndex); ok {
+					style.Fill, style.Filled = color, true
+				}
+			}
+			if solidStroke {
+				if color, ok := paletteColor(strokeIndex); ok {
+					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
+				}
+			}
+			frameStart := len(elements)
+			if hasText {
 				for index, block := range blocks {
 					if used[index] || block.Text == "" || !ppt4FrameMatchesText(block.Bounds, originX+left, originY+top, width, height) {
 						continue
 					}
-					elements = append(elements, ppt4TextElement(block, palette))
+					elements = append(elements, ppt4TextElement(block))
 					used[index] = true
 					break
 				}
 			}
-			shapeID := int16(binary.LittleEndian.Uint16(frame[24:]))
-			kind, paths, degrees, flipH, ok := ppt4FrameShape(shapeID)
-			if !ok {
-				continue
+			if ok && (style.Filled || style.Stroked) {
+				item := Element{
+					Kind: kind, Width: width, Height: height, Style: style, Paths: paths,
+					Transform: slidegeom.Shape(slidegeom.Rect{X: originX + left, Y: originY + top, W: width, H: height}, degrees, flipH, false),
+				}
+				elements = append(elements, item)
 			}
-			style := ShapeStyle{}
-			if frame[12] == 1 { // solid fill; patterned and shaded modes need separate rendering.
-				if color, ok := ppt4PaletteColor(palette, frame[14]); ok {
-					style.Fill, style.Filled = color, true
+			if picture != nil && frame[2]&0x40 != 0 {
+				if image := picture(order.Uint16(frame[28:])); !image.Empty() {
+					elements = append(elements, Element{
+						Image: image, Width: width, Height: height,
+						Transform: slidegeom.Translate(originX+left, originY+top),
+					})
 				}
 			}
-			if frame[16] == 1 { // solid outline.
-				if color, ok := ppt4PaletteColor(palette, frame[18]); ok {
-					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
-				}
+			if mac && len(elements)-frameStart > 1 && elements[frameStart].TextBox != nil {
+				text := elements[frameStart]
+				copy(elements[frameStart:], elements[frameStart+1:])
+				elements[len(elements)-1] = text
 			}
-			if !style.Filled && !style.Stroked {
-				continue
-			}
-			item := Element{
-				Kind: kind, Width: width, Height: height, Style: style, Paths: paths,
-				Transform: slidegeom.Shape(slidegeom.Rect{X: originX + left, Y: originY + top, W: width, H: height}, degrees, flipH, false),
-			}
-			elements = append(elements, item)
 		}
 	}
 	for index, block := range blocks {
 		if !used[index] && block.Text != "" {
-			elements = append(elements, ppt4TextElement(block, palette))
+			elements = append(elements, ppt4TextElement(block))
 		}
 	}
 	return elements

@@ -2,11 +2,24 @@ package officeart
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"image"
 	"io"
 )
+
+// DecodePICT renders a standalone QuickDraw picture as a PDF form.
+func DecodePICT(ctx context.Context, data []byte) (Picture, error) {
+	if len(data) > maxMetafileBytes {
+		return Picture{}, ErrUnsupportedImage
+	}
+	if err := ctx.Err(); err != nil {
+		return Picture{}, err
+	}
+	page, err := pictPDF(data)
+	return Picture{Vector: page}, err
+}
 
 // PICT carries QuickDraw operations. Convert them to PDF paths so the drawing
 // can be placed at any size without flattening its artwork to a bitmap.

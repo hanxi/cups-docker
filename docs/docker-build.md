@@ -100,7 +100,10 @@ go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 | --- | --- |
 | [NEWSSLID.DOC](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Word-file/NEWSSLID.DOC) | Word 2.0 DOC，14 页均可搜索，逐页一致。 |
 | [Reviews.xls](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/Old-Access/Reviews.xls) | Excel XLS，6 页均可搜索，逐页一致。 |
-| [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，两份文件均在原生 Go 解析旧版流头时失败。 |
+| [ecdl paris.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%20paris.ppt), [unc- oxford.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%20oxford.ppt) | Mac PowerPoint 4.0 PPT，分别输出 16 页和 38 页，逐页一致。 |
+| [ecdl+paris2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt), [unc-+oxford2001.ppt](https://github.com/ross-spencer/opf-format-corpus/blob/70d283ca8c79cf1c991328c0a0b2fcdb09efb19a/format-corpus/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt) | PowerPoint 2001 另存版已通过旧版索引色 PixMap 解析。巴黎样例仍有文字超出原文本框，牛津样例仍有 QuickDraw 弧形绘制未支持。 |
+
+Macintosh PP40 使用大端区域目录和 MacRoman 文字。转换保留幻灯片顺序、页面尺寸、文字位置及解析到的配色、基本矢量形状和 QuickDraw 图片。牛津样例第 12、13 页只有图片，现已输出。母版内容、组合图形、线条和部分 QuickDraw 操作仍需支持。
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
 

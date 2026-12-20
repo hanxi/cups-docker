@@ -127,7 +127,11 @@ func (p *pictDecoder) bitmapHeader(op uint16) (pictBitmap, error) {
 				return pictBitmap{}, fmt.Errorf("%w: unsupported QuickDraw direct packing", ErrUnsupportedImage)
 			}
 		} else {
-			if pixelType != 0 || components != 1 || int(componentSize) != bitmap.depth ||
+			// Some PowerPoint-generated indexed PixMaps leave both component
+			// fields zero while still supplying bit depth and a color table.
+			indexedComponents := components == 1 && int(componentSize) == bitmap.depth ||
+				components == 0 && componentSize == 0
+			if pixelType != 0 || !indexedComponents ||
 				bitmap.depth != 1 && bitmap.depth != 2 && bitmap.depth != 4 && bitmap.depth != 8 {
 				return pictBitmap{}, fmt.Errorf("%w: unsupported QuickDraw indexed color layout", ErrUnsupportedImage)
 			}

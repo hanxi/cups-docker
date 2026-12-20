@@ -53,13 +53,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify document conversion and Web Lite PDF submission
+      - name: Test native document conversion and both Web editions
         env:
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local
         run: |
           make test-docconvert
-          go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
+          # The full server embeds the frontend even in Go-only tests.
+          mkdir -p frontend/dist
+          printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
+          go test -count=1 ./cmd/server
+          go test -count=1 -tags web_lite ./cmd/server
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

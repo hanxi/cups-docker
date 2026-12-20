@@ -2,14 +2,60 @@ package docconvert
 
 import (
 	"bytes"
-	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"image/png"
+	"os"
 	"strings"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
+	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestBIFFChartLegendPrintsOnItsSavedPage(t *testing.T) {
+	ctx := t.Context()
+	source, err := os.ReadFile("testdata/legacy/SimpleChart.xls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	converter := NewOfficeConverter(goregular.TTF, "")
+	if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, "xls", "SimpleChart.xls"); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	page, err := document.Page(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range list.Items {
+		run, ok := item.(*displaylist.TextRun)
+		if !ok || run.Clip < 0 || run.Clip >= len(list.Clips) {
+			continue
+		}
+		var label strings.Builder
+		for _, glyph := range run.Glyphs {
+			label.WriteString(glyph.Text)
+		}
+		if label.String() == "Series 1" {
+			clip := list.Clips[run.Clip].Bounds
+			first, last := run.Glyphs[0], run.Glyphs[len(run.Glyphs)-1]
+			if first.Origin.X >= clip.X0 && last.Origin.X+last.Advance <= clip.X1 {
+				return
+			}
+		}
+	}
+	t.Fatal("series label is missing or horizontally clipped on the second print page")
+}
 
 func TestScatterChartNumericAxisTicks(t *testing.T) {
 	for _, test := range []struct {

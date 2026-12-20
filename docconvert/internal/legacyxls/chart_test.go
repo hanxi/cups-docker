@@ -63,6 +63,17 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	biff(0x1051, []byte{2, 2, 0, 0, 0, 0, 11, 0, 0x3b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0})
 	biff(0x1034, nil)
 	biff(0x1017, []byte{0, 0, 150, 0, 0, 0})
+	legend := make([]byte, 20)
+	le.PutUint16(legend[18:], 0x001f) // Automatic position, single column.
+	biff(0x1015, legend)
+	biff(0x1033, nil)
+	position := make([]byte, 20)
+	le.PutUint16(position, 5)     // Chart-relative origin.
+	le.PutUint16(position[2:], 2) // Automatic size.
+	le.PutUint16(position[4:], 3200)
+	le.PutUint16(position[8:], 1500)
+	biff(0x104f, position)
+	biff(0x1034, nil)
 	label := make([]byte, 32)
 	le.PutUint16(label[24:], 0x0010) // Automatic label linked to the chart title.
 	biff(0x1025, label)
@@ -90,6 +101,10 @@ func TestBIFFChartUsesReferencedNumericValuesAndDisplayedLabels(t *testing.T) {
 	}
 	if chart.Kind != sheetplot.ColumnChart || len(chart.Series) != 1 || chart.Title != "Retail" {
 		t.Fatalf("unexpected chart: %#v", chart)
+	}
+	wantLegend := sheetplot.ChartLegendPosition{X: .8, Y: .375, Vertical: true}
+	if !chart.Legend || chart.LegendPosition == nil || *chart.LegendPosition != wantLegend {
+		t.Fatalf("chart lost legend position: %+v", chart.LegendPosition)
 	}
 	series := chart.Series[0]
 	if series.Name != "Retail" || series.Categories[0] != "January" || series.Categories[1] != "February" ||

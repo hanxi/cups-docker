@@ -30,12 +30,21 @@ type Chart struct {
 	DrawOrder                   int
 	Series                      []ChartSeries
 	Stacked, Percent, Legend    bool
+	LegendPosition              *ChartLegendPosition
 	LinkScatterPoints           bool
 	HideScatterMarkers          bool
 	FirstSlice, HolePercent     float64
 	EmptyCells                  string
 	XAxis, YAxis                ChartAxis
 	Width, Height               float64
+}
+
+// ChartLegendPosition places the legend relative to the chart frame.
+// A zero width or height lets the renderer size the entries.
+type ChartLegendPosition struct {
+	X, Y          float64
+	Width, Height float64 // points
+	Vertical      bool
 }
 
 type ChartSeries struct {

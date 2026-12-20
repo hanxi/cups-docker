@@ -54,6 +54,8 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 	}
 	result := pendingChart{source: source, cache: make(map[chartCacheKey]chartDatum)}
 	depth, seriesDepth, axis, cacheKind := 0, -1, -1, 0
+	legendDepth := -1
+	legendVertical := false
 	cacheRecords := 0
 	var title string
 	var titleSource chartSource
@@ -105,6 +107,9 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 			if depth == seriesDepth {
 				seriesDepth = -1
+			}
+			if depth == legendDepth {
+				legendDepth = -1
 			}
 		case 0x1002: // Chart: ideal aspect ratio of a standalone chart.
 			if len(rec.data) < 16 {
@@ -196,6 +201,14 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			}
 		case 0x1015: // Legend.
 			result.chart.Legend = true
+			if len(rec.data) >= 20 {
+				legendDepth = depth
+				legendVertical = le.Uint16(rec.data[18:])&0x10 != 0
+			}
+		case 0x104f: // Pos.
+			if legendDepth >= 0 && depth == legendDepth+1 {
+				result.chart.LegendPosition = decodeLegendPosition(rec.data, legendVertical)
+			}
 		case 0x1017, 0x1018, 0x1019, 0x101a, 0x101b:
 			if err := readBIFFChartKind(&result.chart, rec); err != nil {
 				return pendingChart{}, err
@@ -223,6 +236,32 @@ func readBIFFChart(ctx context.Context, data []byte, offset *int, source int, st
 			return pendingChart{}, fmt.Errorf("%w: nested BIFF chart", ErrUnsupportedLayout)
 		}
 	}
+}
+
+func decodeLegendPosition(data []byte, vertical bool) *sheetplot.ChartLegendPosition {
+	const (
+		absoluteSize = 1
+		ownerSize    = 2
+		chartOrigin  = 5
+		unitsPerSide = 4000.0 // SPRC
+	)
+	if len(data) < 20 || le.Uint16(data) != chartOrigin {
+		return nil
+	}
+	x, y := int16(le.Uint16(data[4:])), int16(le.Uint16(data[8:]))
+	if x < 0 || x >= unitsPerSide || y < 0 || y >= unitsPerSide {
+		return nil
+	}
+	position := &sheetplot.ChartLegendPosition{X: float64(x) / unitsPerSide, Y: float64(y) / unitsPerSide, Vertical: vertical}
+	switch le.Uint16(data[2:]) {
+	case absoluteSize:
+		position.Width = float64(max(0, int16(le.Uint16(data[12:]))))
+		position.Height = float64(max(0, int16(le.Uint16(data[16:]))))
+	case ownerSize:
+	default:
+		return nil
+	}
+	return position
 }
 
 func decodeChartAxis(data []byte) (sheetplot.ChartAxis, error) {

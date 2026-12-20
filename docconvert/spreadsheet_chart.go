@@ -88,13 +88,14 @@ func (l *layout) standaloneChartWithPage(chart sheetplot.Chart, page *sheetChart
 		return err
 	}
 	frame := chartRect{l.left, l.top, l.width - l.left - l.right, l.height - l.top - l.bottom}
+	scale := 1.0
 	if chart.Width > 0 && chart.Height > 0 {
-		scale := min(frame.w/chart.Width, frame.h/chart.Height)
+		scale = min(frame.w/chart.Width, frame.h/chart.Height)
 		w, h := chart.Width*scale, chart.Height*scale
 		frame.x, frame.y = frame.x+(frame.w-w)/2, frame.y+(frame.h-h)/2
 		frame.w, frame.h = w, h
 	}
-	return l.sheetChart(chart, frame)
+	return l.sheetChart(chart, frame, scale)
 }
 
 var sheetChartPalette = [][3]uint8{
@@ -102,7 +103,7 @@ var sheetChartPalette = [][3]uint8{
 	{255, 192, 0}, {91, 155, 213}, {112, 48, 160}, {192, 80, 77},
 }
 
-func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect) error {
+func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect, scale float64) error {
 	if frame.w < 75 || frame.h < 65 {
 		return fmt.Errorf("%w: chart has insufficient printable space", sheetplot.ErrUnsupported)
 	}
@@ -125,17 +126,21 @@ func (l *layout) sheetChart(chart sheetplot.Chart, frame chartRect) error {
 		}
 		area.y, area.h = area.y+17, area.h-17
 	}
+	var legend chartRect
+	var legendColumns int
 	if chart.Legend {
-		legend := chartRect{area.x, area.y + area.h - 15, area.w, 15}
-		if err := l.chartLegend(chart, legend); err != nil {
-			return err
-		}
-		area.h -= legend.h + 2
+		legend, legendColumns = chartLegendFrame(chart, frame, &area, scale)
 	}
+	var err error
 	if chart.Circular() {
-		return l.chartPie(chart, area)
+		err = l.chartPie(chart, area)
+	} else {
+		err = l.chartCartesian(chart, area)
 	}
-	return l.chartCartesian(chart, area)
+	if err != nil || !chart.Legend {
+		return err
+	}
+	return l.chartLegend(chart, legend, legendColumns)
 }
 
 func (l *layout) chartText(text string, x, y, width, size float64, align string) error {
@@ -182,20 +187,55 @@ func chartSeriesColor(series sheetplot.ChartSeries, index int) [3]uint8 {
 	return sheetChartPalette[index%len(sheetChartPalette)]
 }
 
-func (l *layout) chartLegend(chart sheetplot.Chart, rect chartRect) error {
+func chartLegendFrame(chart sheetplot.Chart, frame chartRect, plot *chartRect, scale float64) (chartRect, int) {
+	n := len(chart.Series)
+	if chart.Circular() && n > 0 {
+		n = len(chart.Series[0].Values)
+	}
+	if p := chart.LegendPosition; p != nil && n != 0 {
+		x, y := frame.x+p.X*frame.w, frame.y+p.Y*frame.h
+		w, h := frame.x+frame.w-x, frame.y+frame.h-y
+		columns, rows := n, 1
+		if p.Vertical {
+			columns, rows = 1, n
+		}
+		if p.Width > 0 {
+			w = min(w, max(p.Width*scale, 10*float64(columns)))
+		}
+		if p.Height > 0 {
+			h = min(h, max(p.Height*scale, 11*float64(rows)))
+		}
+		if w >= 10*float64(columns) && h >= 11*float64(rows) {
+			// Reserve room for a legend along the plot's right or bottom edge.
+			if p.X >= 2.0/3 && p.Y < 2.0/3 && x-plot.x >= 75 {
+				plot.w = min(plot.w, x-plot.x-3)
+			} else if p.Y >= 2.0/3 && y-plot.y >= 40 {
+				plot.h = min(plot.h, y-plot.y-2)
+			}
+			return chartRect{x, y, w, min(h, 13*float64(rows))}, columns
+		}
+	}
+	legend := chartRect{plot.x, plot.y + plot.h - 15, plot.w, 15}
+	plot.h -= legend.h + 2
+	return legend, n
+}
+
+func (l *layout) chartLegend(chart sheetplot.Chart, rect chartRect, columns int) error {
+	if columns == 0 {
+		return nil
+	}
 	n := len(chart.Series)
 	if chart.Circular() {
 		n = len(chart.Series[0].Values)
 	}
-	if n == 0 {
-		return nil
-	}
-	step := rect.w / float64(n)
-	if step < 10 {
+	if rect.w/float64(columns) < 10 {
 		return fmt.Errorf("%w: too many chart legend entries for the print area", sheetplot.ErrUnsupported)
 	}
+	columnWidth := rect.w / float64(columns)
+	rowHeight := rect.h / float64((n+columns-1)/columns)
 	for i := 0; i < n; i++ {
-		x := rect.x + float64(i)*step
+		x := rect.x + float64(i%columns)*columnWidth
+		y := rect.y + float64(i/columns)*rowHeight
 		color := sheetChartPalette[i%len(sheetChartPalette)]
 		var text string
 		if chart.Circular() {
@@ -206,8 +246,8 @@ func (l *layout) chartLegend(chart sheetplot.Chart, rect chartRect) error {
 			text, color = chart.Series[i].Name, chartSeriesColor(chart.Series[i], i)
 		}
 		l.pdf.SetFillColor(color[0], color[1], color[2])
-		l.pdf.RectFromUpperLeftWithStyle(x, rect.y+4, 5, 5, "F")
-		if err := l.chartText(text, x+7, rect.y+1, step-9, 8, ""); err != nil {
+		l.pdf.RectFromUpperLeftWithStyle(x, y+4, 5, 5, "F")
+		if err := l.chartText(text, x+7, y+1, columnWidth-9, 8, ""); err != nil {
 			return err
 		}
 	}

@@ -821,7 +821,7 @@ func (sheet *sheetPagination) drawingColumnX(pane sheetPane, column, fraction in
 
 func (l *layout) drawWorksheetObject(drawing worksheetDrawing, rect chartRect, scale float64) error {
 	if drawing.chart != nil {
-		return l.sheetChart(*drawing.chart, rect)
+		return l.sheetChart(*drawing.chart, rect, scale)
 	}
 	if drawing.markup != nil {
 		return l.drawWorksheetMarkup(*drawing.markup, rect, scale)

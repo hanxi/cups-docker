@@ -56,11 +56,6 @@ func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legac
 		}
 		formHeight = needed
 	}
-	if box.SlideFill {
-		if err := l.drawShapeSlideFill(box, background); err != nil {
-			return fmt.Errorf("slide-aligned fill: %w", err)
-		}
-	}
 	shift := 0.0
 	if box.TextBox != nil {
 		switch box.TextBox.Anchor {
@@ -73,6 +68,14 @@ func (l *layout) drawLegacySlideElement(box legacyppt.Element, background *legac
 	extent := box.Style.StrokeWidth
 	if box.Line != nil {
 		extent = decoratedLineExtent(box.Line, extent)
+	}
+	if err := l.drawLegacySlideShadows(box, extent); err != nil {
+		return err
+	}
+	if box.SlideFill {
+		if err := l.drawShapeSlideFill(box, background); err != nil {
+			return fmt.Errorf("slide-aligned fill: %w", err)
+		}
 	}
 	for _, line := range lines {
 		// A hanging indent may put the marker outside the shape's form.

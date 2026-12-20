@@ -42,9 +42,17 @@ type Element struct {
 	Gradient      *LinearGradient
 	Rectangular   *RectangularGradient
 	Tile          *TileFill
+	Shadows       []ShapeShadow
 	// FillTransparency is the fraction of underlying artwork visible through
 	// a solid fill. Line and text paint retain their own opacity.
 	FillTransparency float64
+}
+
+// ShapeShadow is a silhouette offset in slide points, before the shape paints.
+type ShapeShadow struct {
+	Offset    slidegeom.Point
+	Color     uint32
+	EdgesOnly bool // An embossed edge leaves the original shape interior intact.
 }
 
 type ShapeStyle struct {

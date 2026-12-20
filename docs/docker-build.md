@@ -123,6 +123,8 @@ Windows PowerPoint 3/4 会沿图片区表读取嵌入的 WMF，按原图形框�
 
 PowerPoint 3/4 读取每个文本框引用的标尺及段落级别，按原值应用首行和续行缩进。左对齐、居中、右对齐和小数点对齐的制表位由共享的文字排版器处理。项目符号保留颜色和字号，已映射的 Monotype Sorts 与 Wingdings 字符输出为可搜索的 Unicode 字符。巴黎样例第 2、3 页验证了圆形项目符号及嵌套段落。少数符号字形仍使用通用圆点替代。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz) · [Wingdings 2 字符映射](https://www.alanwood.net/demos/wingdings-2.html) · [Wingdings 3 字符映射](https://www.alanwood.net/demos/wingdings-3.html)
 
+PowerPoint 3/4 的图形投影使用保存的调色板颜色和水平、垂直偏移。文件未提供偏移时使用右下各 6 磅。浮雕沿轮廓绘制相反方向的深浅边缘，透明图形的中心继续透出底图。牛津样例第 29 页的六个浮雕图形包含三个实心椭圆和三个透明矩形。双层颜色与一磅的边缘偏移参考同一文件的 PowerPoint 2001 转存记录。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz) · [OfficeArt 阴影类型](https://officeprotocoldoc.z19.web.core.windows.net/files/MS-ODRAW/%5BMS-ODRAW%5D-241112.pdf#page=500)
+
 PowerPoint 3/4 的独立弧形按保存的起始角和扫角输出为贝塞尔曲线。无填充时保留开放弧线，有填充时保留闭合扇形，完整一周保留为椭圆。渐变和双色图案保持矢量，沿曲线的细分轮廓裁切。测试覆盖大端和小端记录。另在牛津样例的临时副本中加入弧形记录，使用 LibreOffice 对照弧线和扇形。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
 
 QuickDraw 图表中的圆弧、扇区和椭圆以 PDF 矢量路径输出。MacRoman 标签使用 PDF 基础字体替代原字体，并通过 Unicode 映射保留文字搜索。 [Inside Macintosh: QuickDraw](https://dev.os9.ca/techpubs/mac/QuickDraw/QuickDraw-461.html)

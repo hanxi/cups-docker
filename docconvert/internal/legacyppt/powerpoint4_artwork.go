@@ -37,11 +37,10 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 			}
 			frame := frames[offset : offset+ppt4FrameSize]
 			frameType, fillMode := ppt4FramePaintKind(frame, order, version)
-			var tone *int16
+			var format []byte
 			// Format records run in frame order, including frames we cannot draw.
 			if frame[2]&formatFlag != 0 && len(formats) >= formatSize {
-				value := int16(order.Uint16(formats[10:]))
-				tone = &value
+				format = formats[:formatSize]
 				formats = formats[formatSize:]
 			}
 			var polygon []slidegeom.Path
@@ -68,6 +67,7 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 			}
 			if frameType == 0 {
 				if item, ok := ppt4Line(frame, order, version, palette, originX+left, originY+top, originX+right, originY+bottom); ok {
+					item.Shadows = ppt4ShapeShadows(frame, format, order, version, palette, item.Style)
 					elements = append(elements, item)
 				}
 				continue
@@ -134,16 +134,24 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 				tile = ppt4Pattern(frame, palette)
 			} else if fillMode == 4 {
 				if color, valid := ppt4PaletteColor(palette, uint16(fillIndex)); valid {
+					var tone *int16
+					if format != nil {
+						value := int16(order.Uint16(format[10:]))
+						tone = &value
+					}
 					gradient, rectangular = ppt4FrameGradient(frame[12], color, tone)
 					if gradient == nil && rectangular == nil {
 						style.Fill, style.Filled = color, true
 					}
 				}
 			}
-			if ok && (style.Filled || style.Stroked || tile != nil || gradient != nil || rectangular != nil) {
+			shadows := ppt4ShapeShadows(frame, format, order, version, palette, style)
+			hasEmboss := len(shadows) != 0 && shadows[0].EdgesOnly
+			if ok && (style.Filled || style.Stroked || tile != nil || gradient != nil || rectangular != nil || hasEmboss) {
 				item := Element{
 					Kind: kind, Width: width, Height: height, Style: style, Paths: paths,
 					Gradient: gradient, Rectangular: rectangular, Tile: tile,
+					Shadows:   shadows,
 					Transform: slidegeom.Shape(slidegeom.Rect{X: originX + left, Y: originY + top, W: width, H: height}, degrees, flipH, false),
 				}
 				elements = append(elements, item)

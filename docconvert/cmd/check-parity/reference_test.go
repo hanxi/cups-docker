@@ -27,3 +27,15 @@ func TestReferenceComparisonReportsLostAndExtraCharacters(t *testing.T) {
 		t.Errorf("got %d missing, %d extra", missing, extra)
 	}
 }
+
+func TestReferenceComparisonAcceptsPageBoxRounding(t *testing.T) {
+	reference := []pdfPage{{width: 595.28, height: 841.89}, {width: 595.28, height: 841.89}}
+	native := []pdfPage{{width: 595.2756, height: 841.8898}, {width: 595.26, height: 841.89}}
+	var report strings.Builder
+	writeReferenceComparison(&report, "source.ofd.pdf", reference, native)
+	if strings.Contains(report.String(), "page 1 differs") ||
+		!strings.Contains(report.String(), "page 2 differs: size 595.28 x 841.89 -> 595.26 x 841.89 pt") ||
+		!strings.Contains(report.String(), "2 paired pages compared; 1 size, 0 text, 0 render differences") {
+		t.Fatalf("unexpected page-box comparison:\n%s", report.String())
+	}
+}

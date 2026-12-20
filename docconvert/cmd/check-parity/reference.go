@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,10 @@ func writeReferenceComparison(report io.Writer, path string, reference, native [
 	matched := min(len(reference), len(native))
 	for i := 0; i < matched; i++ {
 		old, next := reference[i], native[i]
-		sameSize := old.width == next.width && old.height == next.height
+		// Independent exporters round page boxes at different precisions.
+		const pageSizeTolerance = 0.01 // PDF points
+		sameSize := math.Abs(old.width-next.width) <= pageSizeTolerance &&
+			math.Abs(old.height-next.height) <= pageSizeTolerance
 		sameText := normalizedVisibleText(old.text) == normalizedVisibleText(next.text)
 		sameRender := old.png == next.png
 		var changes []string

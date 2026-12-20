@@ -88,11 +88,13 @@ go run ./cmd/check-parity /path/to/corpus/*
 go run ./cmd/check-parity -reference-dir /path/to/references /path/to/corpus/*
 ```
 
+独立参考 PDF 的页框比较允许 0.01 pt 的导出舍入差，原生 Go 与 WASM 的页框仍进行精确比对。
+
 镜像、可执行文件和飞牛 FPK 的发布工作流在构建前运行 `make test-docconvert-parity`，使用实际前端 worker 逐页比对仓库中的 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD 样例。新增样例覆盖 Word 页眉页脚和表格、Excel 图表页和工作表内嵌图片及基本矢量形状、PowerPoint 图表及主题表格，以及 OFD 多文档和渐变。原版打印版式仍通过参考 PDF 单独核对。[样例来源和许可](../docconvert/testdata/office/SOURCES.md)
 
 新增的 13 份 Apache POI 旧版 Office 样例覆盖 Word 分节、合并表格、脚注和浮动图片，Excel 多图表、散点图和数组公式，以及 PowerPoint 母版、背景和表格。这 13 份均已纳入发布前 Go/WASM 回归。旧版 XLS 图表支持从单一系列名称生成文档标记的自动标题。独立图表页读取保存的纸张、方向和页边距。散点图样例在 Go 和 WASM 均输出 2 页，包含工作表上的嵌入图表和独立图表页。LibreOffice 26.8.3.1 将嵌入图表最右侧的两个刻度排到额外一页，自动散点图的 X 轴（0–1.2）和 Y 轴（0–1.6）刻度与参考一致。XLS 和 XLSX 的数值轴也会应用文档保存的主刻度间隔，刻度文字仍可搜索。Word 2.0 样例 `word2.doc` 的样式表末尾缺少两条继承记录，转换器仍可使用样式自身的段落和字符格式。该样例的 Go、WASM 和 LibreOffice 参考均输出 4 页。可见非空白字符的数量一致，文字顺序和渲染仍有差异。混合字体 PPT 样例中的增补平面汉字 `𠮟` 在两端生成的 PDF 中均可搜索。[样例来源与复测命令](../docconvert/testdata/legacy/SOURCES.md)
 
-对照数科版式阅读器导出的 PDF，`hello.ofd`、`ano.ofd`、`999.ofd`、`intro.ofd` 和 `zsbk.ofd` 共 53 页，页数一致，逐页宽高差均在 0.5 pt 以内。Go 输出保留了 `intro.ofd` 第 18 页源文件声明的背景图片，该页在参考 PDF 中显示为纯黑背景。楷体等未嵌入字体仍会出现字形差异。[OFD 样例与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
+对照数科版式阅读器导出的 PDF，`hello.ofd`、`ano.ofd`、`999.ofd`、`intro.ofd` 和 `zsbk.ofd` 共 53 页，页数一致，逐页宽高差均在 0.5 pt 以内。Go 输出保留了 `intro.ofd` 第 18 页源文件声明的背景图片，该页在参考 PDF 中显示为纯黑背景。`999.ofd` 的 Go PDF 保留了首页的矢量印章和 21 个可搜索的印章字符，数科 PDF 的同一区域没有显示该印章。楷体等未嵌入字体仍会出现字形差异。[OFD 样例与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
 
 默认 Noto Sans SC 使用原有可变字体在字重 400 生成的静态 Regular 实例。原生 Go 和 WASM 使用同一份字体，保留全部 30,890 个 Unicode 字符映射，未嵌入字体的 OFD 文档使用常规字重。用 FontTools 4.65.0 执行 `python -m fontTools.varLib.instancer <source-font> wght=400 --update-name-table --output NotoSansSC.ttf` 可以重建。[原始字体](https://github.com/hanxi/cups-web/blob/3cc4c1f0888e67ca7dac2e238ae8eda57dd06909/cmd/server/assets/fonts/NotoSansSC.ttf) · [字体许可](../cmd/server/assets/fonts/NotoSansSC-OFL.txt)
 

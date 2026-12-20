@@ -2,12 +2,38 @@
 """Check the actual FPK layout and embedded runtime before publishing."""
 import argparse
 import json
+import os
 import shutil
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
 
 from build import ARCH, PORTS, validate_runtime
+
+
+def check_config_hook(fpk, work, variant, defaults):
+    cmd = work / "cmd"
+    cmd.mkdir()
+    for name in ("config_init", "service"):
+        script = cmd / name
+        script.write_bytes(fpk.extractfile(f"cmd/{name}").read())
+        script.chmod(0o755)
+    (work / "variant").write_text(variant + "\n")
+    env = {"PATH": os.defpath, "TRIM_APPDEST": str(work),
+           "TRIM_PKGVAR": str(work / "var"), "TRIM_PKGTMP": str(work / "tmp")}
+    cases = [(defaults, ""), ({**defaults, "wizard_port": "65536"}, "port must be")]
+    if variant == "web":
+        socket = {**defaults, "wizard_connection": "socket", "wizard_cups_socket": "/run/cups/cups.sock"}
+        cases += [(socket, ""), ({**socket, "wizard_cups_socket": "cups.sock"}, "absolute CUPS socket path")]
+    for values, error in cases:
+        result = subprocess.run([cmd / "config_init"], cwd=cmd, env={**env, **values},
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == (1 if error else 0), (values, result.stderr)
+        if error:
+            assert error in result.stderr, result.stderr
+    assert not (work / "var").exists()
+    assert not (work / "tmp").exists()
 
 
 def check(path, variant, arch, version):
@@ -18,7 +44,8 @@ def check(path, variant, arch, version):
         assert fields["appname"] == f"cups-web-{variant}"
         assert fields["platform"] == ARCH[arch][0]
         assert fields["version"] == version
-        for name in ["main", "install_callback", "upgrade_callback", "config_callback", "uninstall_init"]:
+        for name in ("main", "service", "install_init", "install_callback", "config_init",
+                     "config_callback", "upgrade_init", "upgrade_callback", "uninstall_init", "uninstall_callback"):
             assert fpk.getmember(f"cmd/{name}").mode & 0o111
         install = json.load(fpk.extractfile("wizard/install"))
         items = {item["field"]: item for step in install for item in step["items"]}
@@ -35,7 +62,12 @@ def check(path, variant, arch, version):
             assert items["wizard_share"]["initValue"] == "false"
             assert not fields.get("desktop_applaunchname")
         with tempfile.TemporaryDirectory(prefix="fnos-smoke-") as work:
-            runtime = Path(work) / "runtime.tar.gz"
+            work = Path(work)
+            config = json.load(fpk.extractfile("wizard/config"))
+            defaults = {item["field"]: item["initValue"] for step in config for item in step["items"]
+                        if "initValue" in item}
+            check_config_hook(fpk, work, variant, defaults)
+            runtime = work / "runtime.tar.gz"
             with tarfile.open(fileobj=fpk.extractfile("app.tgz"), mode="r|gz") as app:
                 found = set()
                 for member in app:

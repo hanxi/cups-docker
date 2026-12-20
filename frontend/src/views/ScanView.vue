@@ -75,6 +75,19 @@
           <template #hint>{{ t('ui.single_page_scanning_adf_and_duplex_are_not_supported_yet') }}</template>
         </UFormField>
 
+        <UFormField v-if="form.format === 'pdf'" :label="t('ui.scan_pages')">
+          <UCheckbox v-model="form.manualPages" :label="t('ui.scan_manual_pages')" />
+          <UInput
+            v-if="form.manualPages"
+            v-model="form.pages"
+            type="number"
+            :min="1"
+            :max="50"
+            class="mt-2 w-32"
+          />
+          <template #hint>{{ t('ui.scan_manual_pages_help') }}</template>
+        </UFormField>
+
         <UFormField :label="t('ui.filename_optional')">
           <UInput v-model="form.filename" :placeholder="t('ui.scan_generated_automatically_if_blank')" />
           <template #hint>{{ t('ui.scan_filename_help') }}</template>
@@ -124,6 +137,7 @@
           <span>{{ localizeScanValue('mode', currentJob.mode) }} / {{ currentJob.resolution }}dpi / {{ currentJob.format }}</span>
           <span v-if="currentJob.filename">{{ t('ui.file_2') }}{{ currentJob.filename }}</span>
           <span v-if="currentJob.sizeBytes">{{ t('ui.size') }}{{ formatSize(currentJob.sizeBytes) }}</span>
+          <span v-if="currentJob.pagesTotal">{{ t('ui.scan_pages_progress', { p0: currentJob.pagesDone || 0, p1: currentJob.pagesTotal }) }}</span>
         </div>
         <div v-if="currentJob.error" class="text-sm text-error">{{ translateError(currentJob.error) }}</div>
         <pre v-if="currentJob.log" class="text-xs bg-elevated/60 border border-default rounded p-2 max-h-48 overflow-auto whitespace-pre-wrap">{{ currentJob.log }}</pre>
@@ -156,6 +170,7 @@
               <span>{{ rec.username }}</span>
               <span>{{ rec.device }}</span>
               <span>{{ localizeScanValue('mode', rec.mode) }} / {{ rec.resolution }}dpi</span>
+              <span v-if="rec.pages > 1">{{ t('ui.scan_pages_count', { p0: rec.pages }) }}</span>
               <span v-if="rec.sizeBytes">{{ formatSize(rec.sizeBytes) }}</span>
               <span>{{ formatTime(rec.createdAt) }}</span>
             </div>
@@ -218,7 +233,16 @@ const form = ref({
   resolution: '300',
   source: '',
   format: 'png',
+  manualPages: false,
+  pages: '2',
   filename: ''
+})
+
+// 只在手动逐页模式提交 pages；不按来源或机型推断。
+const pagesRequested = computed(() => {
+  if (form.value.format !== 'pdf' || !form.value.manualPages) return 0
+  const n = Number(form.value.pages)
+  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 0
 })
 
 const modeItems = computed(() => ([
@@ -451,6 +475,10 @@ async function startScan() {
     }
     resolution = String(n)
   }
+  if (form.value.format === 'pdf' && form.value.manualPages && !pagesRequested.value) {
+    toast.add({ title: t('ui.scan_pages_invalid'), color: 'warning' })
+    return
+  }
   starting.value = true
   try {
     const resp = await apiFetch('/api/scan/jobs', {
@@ -461,6 +489,7 @@ async function startScan() {
         resolution,
         source: form.value.source,
         format: form.value.format,
+        pages: pagesRequested.value,
         filename: form.value.filename
       })
     }, () => emit('logout'))
@@ -477,7 +506,9 @@ async function startScan() {
       status: 'running',
       log: '',
       error: '',
-      sizeBytes: 0
+      sizeBytes: 0,
+      pagesDone: 0,
+      pagesTotal: pagesRequested.value
     }
     pollJob(data.jobId)
     toast.add({ title: t('ui.scan_started'), color: 'success', icon: 'i-lucide-check-circle' })

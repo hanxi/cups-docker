@@ -152,6 +152,8 @@ Candidate commit `dd38c97` used the published amd64 `v0.2.34` combined image as 
 - Both versions preserve the searchable red `This one is red` on page 1 of `SampleSS.xls` and `SampleSS.xlsx`. Both preserve the green italic text on page 1 of `SampleShow.ppt`. The small bullet on page 2 still differs in font weight.
 - The page count and non-whitespace character counts match for `hello.ofd`. The old output uses KaiTi for the blue English title. Some glyphs overlap when the candidate uses its Noto Sans SC fallback. This fixture still needs browser layout acceptance.
 
+For an OFD that declares an unembedded Simplified Chinese Kai font, the Go server and browser first try a metrically compatible AR PL UKai CN subset. The `hello.ofd` title keeps its original 9 mm character positions, fits the Latin glyphs within that spacing, and remains searchable. The subset retains GB2312, Latin characters and common punctuation from the original CN face. The browser assets include its license. When the Kai text uses glyphs outside the subset, the converter keeps its general fallback font. [Font source and license](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

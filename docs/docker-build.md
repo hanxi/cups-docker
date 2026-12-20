@@ -158,6 +158,8 @@ PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯�
 - `SampleSS.xls` 和 `SampleSS.xlsx` 的第 1 页在两端都能提取到红色的 `This one is red`。`SampleShow.ppt` 的第 1 页在两端都保留绿色斜体，第 2 页小字号项目符号所用字体的字重仍有差异。
 - `hello.ofd` 的页数和非空白字符数量一致。旧输出以楷体排出蓝色英文标题，候选用 Noto Sans SC 回退字体时部分字形相互重叠。该样本仍需通过浏览器版式验收。
 
+OFD 声明了未内嵌的简体中文楷体时，Go 服务端和浏览器优先尝试字宽匹配的 AR PL UKai CN 子集。子集覆盖所用文字时，`hello.ofd` 标题的字符仍按原文件的 9 mm 步进定位，拉丁字形宽度适合该步进，文字仍可搜索。字体由原包的 CN 字体面提取，仅保留 GB2312、拉丁字符和常用标点，浏览器资源同时分发该字体的许可。遇到子集未覆盖的字形时使用文档转换器的通用回退字体。 [字体来源与许可](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

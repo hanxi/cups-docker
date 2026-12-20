@@ -44,7 +44,7 @@ func ConvertOFDWithFallbackFont(ctx context.Context, src io.ReaderAt, size int64
 	}
 	defer doc.Close()
 	if len(font) != 0 {
-		if err := useOFDFallback(doc, font); err != nil {
+		if err := useOFDFallback(ctx, doc, font); err != nil {
 			return 0, err
 		}
 	}
@@ -64,8 +64,15 @@ func ConvertOFDWithFallbackFont(ctx context.Context, src io.ReaderAt, size int64
 // the family between its registration and the reader acquiring it.
 var ofdFallbackMu sync.Mutex
 
-func useOFDFallback(doc *reader.Reader, font []byte) error {
+func useOFDFallback(ctx context.Context, doc *reader.Reader, font []byte) error {
 	family := fmt.Sprintf("cups-web-print-%x", sha256.Sum256(font))
+	if err := registerOFDFallback(doc, family, font); err != nil {
+		return err
+	}
+	return useOFDKaiFallback(ctx, doc)
+}
+
+func registerOFDFallback(doc *reader.Reader, family string, font []byte) error {
 	ofdFallbackMu.Lock()
 	defer ofdFallbackMu.Unlock()
 	if err := reader.RegisterFallbackFont(reader.FontSource{Family: family, Data: font}); err != nil {

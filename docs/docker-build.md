@@ -93,6 +93,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
 
+联调也检查运行镜像的依赖分工。三种镜像均排除 LibreOffice、Java 和 OFD JAR。Web 与 Web Lite 运行 Go 服务，CUPS 镜像运行 cupsd，并保留打印过滤器需要的 Ghostscript。
+
 同一工作流用无头 Chromium 在 Lite 打印页逐个打开 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 样本。测试检查预览画布、打印页数、向 CUPS 提交的 PDF 和预览 PDF 的字节一致性，以及是否尝试向其他 API 上传文件。PDF.js 还会独立读取提交的 PDF，检查可搜索文字。PDF 修复测试验证文字和矢量描边得到保留，并验证取消图像版时预览保留原件，确认后才生成图像版。版式仍按独立参考 PDF 验收。
 
 Lite 联调也验证浏览器将 PDF 缩放至 65% 后按偶数页倒序打印，以及将两张发票拼在同一页。两项均检查实际提交的 PDF 与预览逐字节一致，并用 PDF.js 验证缩放后的文字尺寸、倒序后的页序和拼版后的可搜索文字。联调会在临时 CUPS 实例保留作业文件，按作业 ID 核对 CUPS 收到的 PDF 与提交内容一致。

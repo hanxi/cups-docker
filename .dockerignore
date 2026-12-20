@@ -2,7 +2,6 @@
 .data
 .uploads
 .drivers
-ofd-converter/target/
 .git/
 bin/
 frontend/node_modules/

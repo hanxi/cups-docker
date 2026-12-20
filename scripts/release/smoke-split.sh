@@ -91,6 +91,31 @@ fi
 
 request=(curl --silent --show-error --fail-with-body --max-time 30)
 auth=()
+verify_runtime() {
+  "${compose[@]}" exec -T "$1" sh -es -- "$2" <<'SH'
+absent_command() {
+  if command -v "$1" >/dev/null; then
+    printf 'Unexpected runtime executable %s\n' "$1" >&2
+    exit 1
+  fi
+}
+absent_command libreoffice
+absent_command soffice
+absent_command java
+test ! -e /ofd-converter.jar
+if [ "$1" = cups ]; then
+  command -v cupsd >/dev/null
+  command -v gs >/dev/null
+  test ! -e /cups-web
+else
+  absent_command cupsd
+  absent_command gs
+  test -x /cups-web
+fi
+SH
+  printf 'Verified runtime dependencies for %s.\n' "$2"
+}
+
 connect_web() {
   local headers session csrf content_type
   base="http://$("${compose[@]}" port web 8080)"
@@ -124,6 +149,8 @@ submit_pdf() {
 }
 
 "${compose[@]}" up --wait --wait-timeout 120 --pull never
+verify_runtime cups cups
+verify_runtime web web
 "${compose[@]}" exec -T cups cupsctl PreserveJobFiles=Yes
 export SMOKE_CUPS_CONTAINER
 SMOKE_CUPS_CONTAINER=$("${compose[@]}" ps -q cups)
@@ -144,6 +171,7 @@ fi
 
 compose+=(-f "$root/docker-compose.web.lite.yml")
 "${compose[@]}" up --wait --wait-timeout 120 --pull never
+verify_runtime web web-lite
 connect_web
 status=$(curl --silent --show-error --max-time 30 --output "$work/rejected.json" --write-out '%{http_code}' \
   "${auth[@]}" --form "file=@$source" --form-string "printer=$printer" "$base/api/print")

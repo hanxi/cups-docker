@@ -84,6 +84,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 开发分支先运行原生 Go、浏览器打印及上传确认、Go/WASM 回归和 Lite 接口测试。手动运行 `build-release.yml` 可下载各个 FPK 及其 `.fpk.sha256` 文件。在解包后的目录用 `sha256sum -c *.fpk.sha256` 校验。`docker-publish.yml` 构建前检查所有 Compose 部署配置，包括 Unix Socket 覆盖文件与 Web 基础文件的组合。手动运行该工作流默认只验证，显式开启 `publish` 才推送镜像。正式镜像和 Release 走仓库现有的版本标签流程。两类 Compose 部署见上文，飞牛从旧集成包迁移见 [飞牛安装与构建](fnos.md)。
 
+交接时，对同一候选分支手动运行 `Build and Release Binaries` 和 `Build and Push Docker images`。前者生成 amd64 和 arm64 的 Web、CUPS 四个 FPK 及校验文件，后者保持 `publish` 关闭即可验证三种镜像和三个架构。
+
 旧格式细节集中记录在下方。已知差异包括 Excel 的三维图表与多轴组合图、早期 PowerPoint 的部分母版效果和嵌入对象，以及旧 Word 混合字体、分栏和脚注的分页。OFD 文件未嵌入专用字体时可能采用替代字形。原生 Go 与 WASM 比对验证两端一致，版式与独立参考 PDF 另行对照。Web Lite 保持预览，直到浏览器版式验收通过。
 
 候选提交 `b8600ae` 的本地演练通过 amd64 三个镜像的构建和桥接 Compose 联调。Web 将测试文本转换为 PDF 并提交到独立 CUPS 的虚拟 PDF 队列。切换到 Lite 后，源文本被拒绝，成品 PDF 提交成功。amd64 的 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。
@@ -91,6 +93,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 候选提交 `5552cb6` 的 Web、Web Lite 和独立 CUPS 镜像均在 BuildKit 的 ARM 模拟环境中完成 arm64 构建。Web 和 Web Lite 在 ARM 模拟环境中启动，成功返回版本和 WASM 资源。Lite 的 arm64 可执行文件为 14,745,762 字节，低于 20 MiB 上限。arm64 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。安装、升级和外设打印仍需两种架构的飞牛真机验收。
 
 候选提交 `9ea78c1` 的 Web、Web Lite 和独立 CUPS 镜像均完成 `linux/arm/v7` 构建。Web 和 Web Lite 在 QEMU 中启动，版本接口和 gzip 压缩的 WASM 资源响应正常。Lite 的 32 位 ARM 可执行文件为 15,138,978 字节，低于 20 MiB 上限。独立 CUPS 的 32 位 `cupsd` 在 QEMU 中通过 `cupsd -t` 配置检查。
+
+收尾时以 `6db83d2` 复建 amd64 Web Lite，运行镜像内的 Go 可执行文件为 15,667,362 字节，约 14.94 MiB。
 
 候选提交 `eeb745f` 的 Web Lite 生产构建在无头 Chromium 159 中验证了 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 各一个仓库样本，共 14 页。转换在浏览器内完成，每份 PDF 均能渲染预览并提取文字。使用模拟打印队列捕获请求，确认每次提交的 PDF 与预览 PDF 的 SHA-256 相同，且没有上传原文档。五个样本需确认布局可能变化。
 
@@ -105,6 +109,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 后续修复了 `SampleSS.xls` 和 `.xlsx` 的红字问题。普通 XLS 单元格按保存的字体和 BIFF 调色板取色，XLSX 普通单元格沿用富文本的直接颜色、索引色和主题色解析。两份样本现在都保留红色文字，文字仍可搜索。
 
 `SampleShow.ppt` 的占位框也已修复。旧 PPT 会从 `hspMaster` 指向的母版形状继承是否填充和描边，幻灯片上的显式设置优先。没有绘制属性的矩形文本占位框保持透明。绿字斜体和弯引号字距仍待复核。 [OfficeArt 形状与母版标志](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+
+后续用 `check-parity -reference-dir` 复查上述样本，优先确认旧 Word 的分节分页和 Excel 图表的打印范围，再对照 PPT 绿字斜体及 PPT/PPTX 弯引号字距。每项记录文件、页码及参考 PDF。PowerPoint 2.0/3.0 仍需补充真实样本。上述版式差异和样本缺口留待跟进，候选包可继续验证构建、安装及打印流程。
 
 ## 版本管理
 

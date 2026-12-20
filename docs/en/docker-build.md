@@ -78,6 +78,8 @@ Use `docker-compose.split.yml` for bridge networking or `docker-compose.web.yml`
 
 On a feature branch, run the native Go tests, browser printing and upload consent tests, native/WASM parity checks, and Lite API tests. Manually run `build-release.yml` to download each FPK and its `.fpk.sha256` file. Run `sha256sum -c *.fpk.sha256` in the extracted directory to verify the packages. Before building images, `docker-publish.yml` validates each Compose deployment, including the Web base file with the Unix socket override. A manual run defaults to verification. Enable `publish` to push the images. Stable images and releases follow the repository's existing version tag process. The Compose deployment options are above. The [fnOS installation and build guide](fnos.md) covers migration from the old integrated package.
 
+For handoff, manually run `Build and Release Binaries` and `Build and Push Docker images` on the same candidate branch. The first produces all four amd64 and arm64 Web and CUPS FPKs with checksums. Keep `publish` off in the second to verify the three images across all three architectures.
+
 The sections below track legacy-format details, including Excel 3D and multi-axis combination charts, some effects and embedded objects in early PowerPoint, and pagination of mixed fonts, columns, and footnotes in legacy Word. OFD files with unembedded specialist fonts can use replacement glyphs. Native/WASM checks verify agreement between runtimes. Layout fidelity is checked separately against independent reference PDFs. Web Lite remains in preview until the browser layout checks pass.
 
 The local rehearsal for candidate commit `b8600ae` built all three amd64 images and exercised the bridged Compose deployment. Web converted a test text file to PDF and submitted it to a virtual PDF queue in standalone CUPS. After switching to Lite, the test confirmed rejection of the source text and submission of a prepared PDF. Both amd64 FPKs passed package structure and SHA-256 checks.
@@ -85,6 +87,8 @@ The local rehearsal for candidate commit `b8600ae` built all three amd64 images 
 The Web, Web Lite, and standalone CUPS images for candidate commit `5552cb6` all built for arm64 under ARM emulation in BuildKit. Web and Web Lite started under ARM emulation and served the version endpoint and WASM asset. The arm64 Lite executable measured 14,745,762 bytes, below the 20 MiB limit. Both arm64 FPKs passed package structure and SHA-256 checks. Installation, upgrades, and peripheral printing still require fnOS hardware on both architectures.
 
 The Web, Web Lite, and standalone CUPS images for candidate commit `9ea78c1` built for `linux/arm/v7`. Web and Web Lite started in QEMU and served the version endpoint and gzip-compressed WASM asset. The 32-bit ARM Lite executable measured 15,138,978 bytes, below the 20 MiB limit. The standalone image's 32-bit `cupsd` passed its configuration check with `cupsd -t` in QEMU.
+
+The handoff rebuild of amd64 Web Lite from `6db83d2` produced a Go executable of 15,667,362 bytes, approximately 14.94 MiB, in the runtime image.
 
 The production Web Lite build for candidate commit `eeb745f` ran in headless Chromium 159 against one repository fixture each for DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT, totaling 14 pages. The browser converted the documents, rendered each PDF preview, and extracted text. Captured requests to a simulated print queue contained PDFs with the same SHA-256 as the previews, and the original documents were not uploaded. Five fixtures required confirmation of possible layout changes.
 
@@ -99,6 +103,8 @@ MuPDF independently rendered the reference PDFs and browser worker output from `
 A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells resolve colors from the saved font and BIFF palette. Plain XLSX cells share direct, indexed, and theme color handling with rich text. Both fixtures now preserve red text, and the text remains searchable.
 
 The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. The green italics and curly apostrophe spacing still need review. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
+
+Use `check-parity -reference-dir` to revisit these fixtures. Start with section pagination in legacy Word and chart print ranges in Excel, then review the green italics in PPT and curly apostrophe spacing in PPT and PPTX. Record the file, page, and reference PDF for each finding. PowerPoint 2.0 and 3.0 still need real-world fixtures. Build, installation, and printing checks can proceed on the candidate packages while these layout differences and fixture gaps are tracked.
 
 ## Release Versions
 

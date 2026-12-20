@@ -82,11 +82,12 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 | Web Lite | 构建 `web-lite-runtime`，验证三个架构的服务端二进制不超过 20 MiB，并验证上传成品 PDF 成功、上传源文档被拒绝 | 开发镜像 `dev-web-lite` |
 | 飞牛 Web 与 CUPS FPK | 从两个运行镜像分别打包，运行 `integrations/fnos/smoke.py` 校验两种架构的四个包，在飞牛设备上复验安装、升级、USB 打印及 AirPrint | `build-release.yml` 上传四个 FPK 及 SHA-256 校验文件 |
 
-开发分支先运行原生 Go、浏览器打印及上传确认、Go/WASM 回归和 Lite 接口测试。手动运行 `build-release.yml` 后，从运行详情下载 `fnos-candidate-<尝试次数>`。该产物包含四个已校验的 FPK 及 `cups-web-fnos-checksums.txt`。在解包后的目录运行 `sha256sum -c cups-web-fnos-checksums.txt`。`docker-publish.yml` 构建前检查所有 Compose 部署配置，包括 Unix Socket 覆盖文件与 Web 基础文件的组合。手动运行该工作流默认只验证，显式开启 `publish` 才推送镜像。正式镜像和 Release 走仓库现有的版本标签流程。两类 Compose 部署见上文，飞牛从旧集成包迁移见 [飞牛安装与构建](fnos.md)。
+1. 固定候选提交，运行 Go 文档库、原生/WASM 对照、完整版与 Lite 服务端和前端测试。
+2. 针对同一提交手动运行 `Build and Push Docker images`，保持 `publish` 关闭。工作流验证 Compose 配置、Web/CUPS/Web Lite 三种镜像在 amd64、arm64、arm/v7 的构建，以及 amd64 的浏览器和 CUPS 打印联调。
+3. 针对同一提交手动运行 `Build and Release Binaries`，下载 `fnos-candidate-<尝试次数>`。解包后，运行 `sha256sum -c cups-web-fnos-checksums.txt` 校验 amd64 和 arm64 的 Web、CUPS 四个 FPK。使用同一批包做真机安装、升级、USB 打印、局域网 IPP 和 AirPrint 验收。 [飞牛安装与构建](fnos.md)
+4. 交接时保留候选提交、两条工作流的运行记录和 FPK 校验结果。将版式差异按样本文件、页码、参考 PDF 和参考环境记录，候选构建与打印联调可先完成。Web Lite 在浏览器版式验收通过后进入正式发行，Web 与 CUPS 走现有的版本标签流程。
 
-交接时，对同一候选分支手动运行 `Build and Release Binaries` 和 `Build and Push Docker images`。前者生成 amd64 和 arm64 的 Web、CUPS 四个 FPK 及校验文件，后者保持 `publish` 关闭即可验证三种镜像和三个架构。
-
-候选分支先通过自动化构建和打印联调，再用同一批 FPK 做飞牛真机验收。已知版式差异可继续记录，候选包的构建和联调可以同步进行。浏览器版式验收通过后再将 Web Lite 纳入正式发行。交接时保留候选提交、构建记录、四个 FPK 的校验结果，以及需要真机或参考 PDF 复验的项目。
+本地已完成三种镜像的跨架构构建、amd64 浏览器到 CUPS 联调，以及 amd64 和 arm64 FPK 的结构校验。各项验证对应的提交在下方列出。交接候选仍需在同一提交上汇总 GitHub Actions 结果，并补齐两种架构的飞牛真机验收。
 
 推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
 

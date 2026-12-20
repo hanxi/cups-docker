@@ -360,6 +360,7 @@
     "reprint_submitted": "أُرسلت إعادة الطباعة",
     "pages_job_id": "صفحة واحدة، معرّف المهمة: {p1} | عدد الصفحات: {p0}، معرّف المهمة: {p1}",
     "reprint_failed": "فشلت إعادة الطباعة",
+    "lite_reprint_requires_saved_pdf": "لا يحتوي سجل الطباعة هذا على ملف PDF محفوظ لإعادة طباعته.",
     "cannot_connect_to_the_printer": "لا يمكن الاتصال بالطابعة",
     "could_not_load_printers": "تعذّر تحميل الطابعات",
     "merge_complete": "اكتمل الدمج",

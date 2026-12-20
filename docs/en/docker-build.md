@@ -31,7 +31,7 @@ Web Lite prepares single-photo and multi-photo PDFs in the browser. It supports 
 
 Web and Web Lite can reverse the even pages of a PDF in the browser for manual duplex. An odd source page count adds a blank first page, followed by the even pages in descending order. Preview, download, and printing use the same reordered PDF with searchable text and vector artwork. The full edition asks for consent before using the server if local processing fails. API clients can submit `reverse_even=true` with a single PDF to `POST /api/convert`.
 
-Web and Web Lite can add a text watermark to a PDF in the browser before applying custom scaling and page reversal. Preview and printing use the same prepared PDF. The full edition asks before uploading the PDF if local watermarking fails. API clients can submit `watermark_text` with a single PDF to `POST /api/convert`. Web Lite can watermark, scale, or reorder a saved PDF in the browser when reprinting from history, then submit the prepared PDF.
+Web and Web Lite can add a text watermark to a PDF in the browser before applying custom scaling and page reversal. Preview and printing use the same prepared PDF. The full edition asks before uploading the PDF if local watermarking fails. API clients can submit `watermark_text` with a single PDF to `POST /api/convert`. When reprinting from history in Web Lite, the browser reads the saved PDF, applies any requested watermark, scaling, or page reversal, and submits it through the regular print endpoint. Changes to print options such as copy count and duplex preserve the PDF bytes.
 
 ### Web-Only Image
 

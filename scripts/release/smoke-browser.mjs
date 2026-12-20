@@ -182,6 +182,19 @@ async function checkFixture(context, file, expectedPages) {
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
     })
     console.log(`${file}: ${expectedPages} page(s), searchable PDF matches the preview`)
+    if (file === 'office/plain-text.txt') {
+      await page.getByText('plain-text.pdf', { exact: true }).first().click()
+      await page.getByRole('button', { name: 'Print again', exact: true }).click()
+      const [response] = await Promise.all([
+        page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
+        page.getByRole('button', { name: 'Confirm printing', exact: true }).click()
+      ])
+      assert.ok(response.ok(), `reprint returned ${response.status()}: ${await response.text()}`)
+      assert.equal((await response.json()).pages, expectedPages)
+      const reprinted = await submittedFile(response.request())
+      assert.deepEqual(Buffer.from(await reprinted.arrayBuffer()), pdf, 'reprint submits the saved prepared PDF unchanged')
+      console.log('Web Lite history reprint submitted the saved PDF unchanged.')
+    }
   })
 }
 

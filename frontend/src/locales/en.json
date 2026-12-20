@@ -360,6 +360,7 @@
     "reprint_submitted": "Reprint submitted",
     "pages_job_id": "{p0} page, job ID: {p1} | {p0} pages, job ID: {p1}",
     "reprint_failed": "Reprint failed",
+    "lite_reprint_requires_saved_pdf": "This print record has no saved PDF to reprint.",
     "cannot_connect_to_the_printer": "Cannot connect to the printer",
     "could_not_load_printers": "Could not load printers",
     "merge_complete": "Merge complete",

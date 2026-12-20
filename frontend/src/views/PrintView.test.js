@@ -259,22 +259,23 @@ test('print settings are remembered after printing and restored per printer (iss
   }
 })
 
-test('Lite prepares watermarked previews and transformed history reprints in the browser', async () => {
+test('Lite submits saved PDFs from history and prepares requested reprint changes in the browser', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'watermarked-print-view-test' }).content
-  const source = new File(['source PDF'], 'source.pdf', { type: 'application/pdf' })
+  const source = new File(['%PDF-1.7 source PDF'], 'source.pdf', { type: 'application/pdf' })
   const stamped = new Blob(['watermarked PDF'], { type: 'application/pdf' })
   const scaled = new Blob(['scaled PDF'], { type: 'application/pdf' })
   const reversed = new Blob(['reversed PDF'], { type: 'application/pdf' })
   const requests = []
   const stages = []
+  const notices = []
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
     ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
     useI18n: () => i18n.global,
     readPreference: () => null, writePreference: () => {}, translateError: value => value,
     File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
     appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
-    useToast: () => ({ add: () => {} }),
+    useToast: () => ({ add: notice => notices.push(notice) }),
     localStorage: { getItem: () => null, setItem: () => {} },
     __CUPS_WEB_LITE__: true,
     paperDimensions: () => ({ width: 210, height: 297 }),
@@ -297,7 +298,13 @@ test('Lite prepares watermarked previews and transformed history reprints in the
     },
     apiFetch: async (url, options) => {
       requests.push({ url, options })
-      return { ok: true, blob: async () => source, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 2 } }
+      return {
+        ok: true,
+        blob: async () => url === '/api/print-records/3/file' ? new Blob(['original Office document']) : source,
+        json: async () => url === '/api/print-records'
+          ? [{ id: 1, filename: 'source.pdf' }, { id: 2, filename: 'source.jpg', hasRenderedPDF: true }]
+          : { ok: true, pages: 2 }
+      }
     }
   })
   const scope = effectScope()
@@ -326,6 +333,23 @@ test('Lite prepares watermarked previews and transformed history reprints in the
     assert.equal(print.get('print_scaling'), 'none')
     assert.equal(print.has('page_set'), false)
     assert.equal(print.has('watermark_text'), false)
+
+    await state.handleReprint({ id: 1, printer, sides: 'two-sided-short-edge', printScaling: 'fit', pageRange: '2' })
+    print = requests.filter(request => request.url === '/api/print').at(-1).options.body
+    assert.equal(await print.get('file').text(), await source.text())
+    assert.equal(print.get('sides'), 'two-sided-short-edge')
+    assert.equal(print.get('print_scaling'), 'fit')
+    assert.equal(print.get('page_range'), '2')
+
+    await state.handleReprint({ id: 2, printer, sides: 'one-sided', printScaling: 'none' })
+    assert.ok(requests.some(request => request.url === '/api/print-records/2/file?variant=rendered'))
+    assert.deepEqual(stages, ['watermark', 'watermark', 'scale', 'reverse'])
+
+    const printsBeforeInvalidRecord = requests.filter(request => request.url === '/api/print').length
+    await state.handleReprint({ id: 3, printer, sides: 'one-sided', printScaling: 'none' })
+    assert.equal(requests.filter(request => request.url === '/api/print').length, printsBeforeInvalidRecord)
+    assert.equal(notices.at(-1).description, i18n.global.t('ui.lite_reprint_requires_saved_pdf'))
+    assert.ok(!requests.some(request => request.url === '/api/convert' || request.url.endsWith('/reprint')))
   } finally {
     state.clearFile()
     scope.stop()

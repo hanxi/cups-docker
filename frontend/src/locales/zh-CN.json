@@ -360,6 +360,7 @@
     "reprint_submitted": "重新打印已提交",
     "pages_job_id": "{p0} 页，任务ID：{p1}",
     "reprint_failed": "重新打印失败",
+    "lite_reprint_requires_saved_pdf": "这条打印记录没有可用于重打的 PDF。",
     "cannot_connect_to_the_printer": "无法连接到打印机",
     "could_not_load_printers": "加载打印机失败",
     "merge_complete": "合并成功",

@@ -1960,15 +1960,18 @@ async function loadPrintRecords(silent = false) {
 
 async function prepareLiteReprint(payload, percent, reverse) {
   const controller = new AbortController()
-  const response = await apiFetch(`/api/print-records/${payload.id}/file`, { signal: controller.signal }, () => emit('logout'))
+  const record = printRecords.value.find(record => record.id === payload.id)
+  const variant = record?.hasRenderedPDF ? '?variant=rendered' : ''
+  const response = await apiFetch(`/api/print-records/${payload.id}/file${variant}`, { signal: controller.signal }, () => emit('logout'))
   if (!response.ok) throw new Error(await readError(response))
   let pdf = await response.blob()
+  if (await pdf.slice(0, 5).text() !== '%PDF-') throw new Error(t('ui.lite_reprint_requires_saved_pdf'))
   if (payload.watermarkText) pdf = await watermarkPDFLocally(pdf, payload.watermarkText, controller.signal)
   if (percent !== 100) pdf = await scalePDFLocally(pdf, percent, controller.signal)
   if (reverse) pdf = await reverseInBrowser(pdf, payload.paperSize, payload.orientation, controller.signal)
 
   const form = new FormData()
-  const filename = printRecords.value.find(record => record.id === payload.id)?.filename || 'document.pdf'
+  const filename = record?.filename || 'document.pdf'
   form.append('file', pdf, filename.replace(/\.[^/.]+$/, '') + '.pdf')
   const options = {
     printer: payload.printer,
@@ -1999,9 +2002,8 @@ async function handleReprint(payload) {
   try {
     const percent = /^\d+$/.test(payload.printScaling) ? Number(payload.printScaling) : 100
     const reverse = payload.pageSet === 'even-reverse'
-    const prepare = webLite && (payload.watermarkText || percent !== 100 || reverse)
     // 重打对话框已复用 PrintOptions，选项完全由弹窗内的表单决定，直接透传给后端。
-    const resp = prepare ? await prepareLiteReprint(payload, percent, reverse) : await apiFetch(`/api/print-records/${id}/reprint`, {
+    const resp = webLite ? await prepareLiteReprint(payload, percent, reverse) : await apiFetch(`/api/print-records/${id}/reprint`, {
       method: 'POST',
       body: JSON.stringify({
         printer: payload.printer,

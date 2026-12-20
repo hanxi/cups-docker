@@ -13,7 +13,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func checkReference(ctx context.Context, report io.Writer, dir, source string, native []pdfPage) error {
+func checkReference(ctx context.Context, report io.Writer, dir, source string, native []pdfPage, savePNG func(int, []byte) error) error {
 	path := filepath.Join(dir, filepath.Base(source)+".pdf")
 	file, err := os.Open(path)
 	if err != nil {
@@ -27,12 +27,22 @@ func checkReference(ctx context.Context, report io.Writer, dir, source string, n
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("reference PDF %q must be a regular file", path)
 	}
-	reference, err := describePDF(ctx, file, info.Size())
+	reference, err := describePDF(ctx, file, info.Size(), savePNG)
 	if err != nil {
 		return fmt.Errorf("read reference PDF %q: %w", path, err)
 	}
 	writeReferenceComparison(report, path, reference, native)
 	return nil
+}
+
+func pagePNGWriter(dir, variant string) func(int, []byte) error {
+	if dir == "" {
+		return nil
+	}
+	return func(page int, data []byte) error {
+		path := filepath.Join(dir, fmt.Sprintf("page-%04d-%s.png", page, variant))
+		return os.WriteFile(path, data, 0600)
+	}
 }
 
 func writeReferenceComparison(report io.Writer, path string, reference, native []pdfPage) {

@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/phpdave11/gofpdf"
 )
 
 func TestReferenceComparisonReportsPaginationWithoutLosingText(t *testing.T) {
@@ -37,5 +44,33 @@ func TestReferenceComparisonAcceptsPageBoxRounding(t *testing.T) {
 		!strings.Contains(report.String(), "page 2 differs: size 595.28 x 841.89 -> 595.26 x 841.89 pt") ||
 		!strings.Contains(report.String(), "2 paired pages compared; 1 size, 0 text, 0 render differences") {
 		t.Fatalf("unexpected page-box comparison:\n%s", report.String())
+	}
+}
+
+func TestReferenceImagesContainRenderedPages(t *testing.T) {
+	dir := t.TempDir()
+	var data bytes.Buffer
+	pdf := gofpdf.New("P", "pt", "A4", "")
+	pdf.AddPage()
+	pdf.SetFont("Helvetica", "", 12)
+	pdf.Text(36, 48, "Sample page")
+	if err := pdf.Output(&data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sample.doc.pdf"), data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := describePDF(t.Context(), bytes.NewReader(data.Bytes()), int64(data.Len()), pagePNGWriter(dir, "go"))
+	if err != nil || len(pages) != 1 {
+		t.Fatalf("rendered %d pages, err = %v", len(pages), err)
+	}
+	if err := checkReference(t.Context(), io.Discard, dir, "sample.doc", pages, pagePNGWriter(dir, "reference")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"page-0001-go.png", "page-0001-reference.png"} {
+		png, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) || sha256.Sum256(png) != pages[0].png {
+			t.Fatalf("%s did not contain the rendered page, err = %v", name, err)
+		}
 	}
 }

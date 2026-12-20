@@ -372,7 +372,7 @@
     "resolution_dpi": "Resolution (dpi)",
     "output_format": "Output format",
     "source": "Source",
-    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "ADF scans multiple pages into one PDF; flatbed is single-page; duplex is not supported yet",
+    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "ADF scans multiple pages into one PDF; flatbed can combine pages scanned one by one; duplex is not supported yet",
     "filename_optional": "Filename (optional)",
     "scan_generated_automatically_if_blank": "scan (generated automatically if blank)",
     "scanning": "Scanning…",

@@ -372,7 +372,7 @@
     "resolution_dpi": "分辨率(dpi)",
     "output_format": "输出格式",
     "source": "来源",
-    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "送稿器可一次连续扫描多页合成 PDF；平板为单页，双面暂不支持",
+    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "送稿器可一次连续扫描多页合成 PDF；平板可逐页换纸合成多页；双面暂不支持",
     "filename_optional": "文件名(可选)",
     "scan_generated_automatically_if_blank": "scan(留空自动生成)",
     "scanning": "扫描中…",

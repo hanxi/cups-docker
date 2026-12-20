@@ -372,7 +372,7 @@
     "resolution_dpi": "الدقة (نقطة في البوصة)",
     "output_format": "صيغة المخرجات",
     "source": "المصدر",
-    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "المسح من وحدة التغذية التلقائية ينتج ملف PDF متعدد الصفحات؛ الماسح المسطّح لصفحة واحدة؛ المسح على الوجهين غير مدعوم بعد",
+    "single_page_scanning_adf_and_duplex_are_not_supported_yet": "المسح من وحدة التغذية التلقائية ينتج ملف PDF متعدد الصفحات؛ ويمكن للماسح المسطّح دمج الصفحات الممسوحة واحدة تلو الأخرى؛ المسح على الوجهين غير مدعوم بعد",
     "filename_optional": "اسم الملف (اختياري)",
     "scan_generated_automatically_if_blank": "scan (يُنشأ تلقائيًا إذا تُرك فارغًا)",
     "scanning": "جارٍ المسح…",

@@ -176,10 +176,15 @@ jobs:
             --version "$version" --runtime "$TMPDIR/runtime.tar" --output "$RUNNER_TEMP/fnos-artifacts"
           package="$RUNNER_TEMP/fnos-artifacts/cups-web-fnos-$VARIANT-$ARCH.fpk"
           python3 integrations/fnos/smoke.py "$package" --variant "$VARIANT" --arch "$ARCH" --version "$version"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            cd "$RUNNER_TEMP/fnos-artifacts"
+            filename="${package##*/}"
+            sha256sum "$filename" > "$filename.sha256"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: cups-web-fnos-${{ matrix.variant }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/fnos-artifacts/*.fpk
+          path: ${{ runner.temp }}/fnos-artifacts/
           if-no-files-found: error
           compression-level: 0
 

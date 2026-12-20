@@ -38,6 +38,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate Compose deployments
+        run: |
+          for file in docker-compose.yml docker-compose.split.yml docker-compose.web.yml docker-compose.web.lite.yml; do
+            docker compose -f "$file" config --quiet
+          done
+          docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml config --quiet
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:

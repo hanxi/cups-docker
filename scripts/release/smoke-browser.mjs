@@ -198,6 +198,29 @@ async function checkFixture(context, file, expectedPages) {
   })
 }
 
+async function checkLocalPreviewFallback(context) {
+  await withPrintPage(context, 'Web Lite WASM preview', message => message === layoutWarning && 'accept', async page => {
+    let blockedWorkers = 0
+    await page.route('**/pdf.worker*.mjs', route => {
+      blockedWorkers++
+      return route.abort()
+    })
+    await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('legacy/SampleDoc.doc', corpus)))
+    await page.getByRole('button', { name: 'Convert to PDF', exact: true }).click()
+    const preview = page.getByRole('img', { name: 'Preview', exact: true })
+    await preview.waitFor({ state: 'visible' })
+    const first = await preview.getAttribute('src')
+    assert.match(first, /^blob:/)
+    await page.getByRole('button', { name: 'Next page', exact: true }).click()
+    await page.waitForFunction(previous => {
+      const image = document.querySelector('img[alt="Preview"]')
+      return image?.src.startsWith('blob:') && image.src !== previous && image.complete && image.naturalWidth > 0
+    }, first)
+    assert.ok(blockedWorkers > 0, 'PDF.js worker was blocked during the preview')
+    console.log('Web Lite rendered and paged through a PDF locally with the Go WASM fallback.')
+  })
+}
+
 // Use ASCII so byte offsets in the PDF cross-reference table match string lengths.
 function repairFixture(font) {
   const drawing = '0 0 0 RG 12 20 m 180 20 l S\nBT /F1 16 Tf 12 40 Td (Vector repair smoke) Tj ET\n'
@@ -274,6 +297,7 @@ try {
     await checkServerFallback(context)
   } else {
     for (const [file, pages] of fixtures) await checkFixture(context, file, pages)
+    await checkLocalPreviewFallback(context)
     await checkRepair(context, false)
     await checkRepair(context, true)
   }

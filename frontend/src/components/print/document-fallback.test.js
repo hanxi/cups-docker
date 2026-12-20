@@ -76,3 +76,75 @@ test('PDF preview tries WASM and uploads only each approved PDF in full Web', as
     state.resetFallback()
   }
 })
+
+test('a later PDF.js page failure previews that page through the consent-gated fallback', async () => {
+  for (const { lite, local, approved } of [
+    { local: true },
+    { approved: false },
+    { approved: true },
+    { lite: true, approved: true }
+  ]) {
+    const renders = []
+    const uploads = []
+    const prompts = []
+    const events = []
+    const image = new Blob(['image'], { type: 'image/png' })
+    const source = 'same-prepared-pdf'
+    const doc = {
+      numPages: 3,
+      async getPage(page) {
+        if (page === 2) throw new Error('PDF.js could not render page 2')
+        return {
+          getViewport: () => ({ width: 100, height: 100 }),
+          render: () => ({ promise: Promise.resolve() })
+        }
+      }
+    }
+    const state = setupComponent('./PdfCanvas.vue', { src: source, startPage: 1, contentScale: 1 }, {
+      __CUPS_WEB_LITE__: !!lite,
+      pdfjsWorker: '',
+      pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve(doc) }) },
+      requestAnimationFrame: callback => callback(),
+      fetch: async src => new Response(src),
+      renderPDFPageLocally: async (file, page) => {
+        assert.equal(await file.text(), source)
+        renders.push(page)
+        if (!local) throw new Error('WASM could not render the page')
+        return { image, count: 3 }
+      },
+      window: { confirm: key => { prompts.push(key); return approved } },
+      apiFetch: async (url, { body }) => {
+        assert.equal(url, '/api/preview-page')
+        uploads.push([await body.get('file').text(), body.get('page')])
+        return new Response(image, { headers: { 'X-Page-Count': '3' } })
+      }
+    }, (...args) => events.push(args))
+    state.canvas.value = { style: {}, getContext: () => ({}) }
+    state.container.value = { clientWidth: 100, clientHeight: 100 }
+    try {
+      await state.renderPdf()
+      assert.equal(state.currentPage.value, 1)
+      assert.equal(state.fallbackMode.value, false)
+      await state.nextPage()
+      const previewed = local || (!lite && approved)
+      assert.equal(state.loading.value, false)
+      assert.equal(state.error.value, !previewed)
+      assert.equal(state.fallbackMode.value, previewed)
+      assert.equal(state.currentPage.value, 2)
+      assert.deepEqual(renders, [2])
+      assert.deepEqual(prompts, local || lite ? [] : ['ui.pdf_preview_confirm_upload'])
+      assert.deepEqual(uploads, !lite && approved ? [[source, '2']] : [])
+      assert.equal(events.some(([event]) => event === 'preview-failed'), !previewed)
+      if (previewed) {
+        const page2 = state.fallbackImgUrl.value
+        await state.nextPage()
+        assert.equal(state.currentPage.value, 3)
+        assert.notEqual(state.fallbackImgUrl.value, page2)
+        assert.deepEqual(renders, [2, 3])
+        assert.equal(prompts.length, local ? 0 : 1)
+      }
+    } finally {
+      state.resetFallback()
+    }
+  }
+})

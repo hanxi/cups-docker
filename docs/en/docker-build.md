@@ -88,6 +88,8 @@ The workflow also opens one DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT fixtur
 
 The full Web fallback test blocks the browser from loading WASM. It first declines the upload and verifies that the DOC stays in the browser, then approves the upload. The test checks that the server receives the exact original file and that printing uses the exact PDF returned by the Go backend.
 
+If PDF.js cannot load the PDF or render a page, the browser uses Go WASM for that PDF's preview. Full Web asks before uploading the preview PDF if local rendering also fails. The Lite Chromium test blocks the PDF.js worker and verifies local fallback rendering and page navigation.
+
 The sections below track legacy-format details, including Excel 3D and multi-axis combination charts, some effects and embedded objects in early PowerPoint, and pagination of mixed fonts, columns, and footnotes in legacy Word. OFD files with unembedded specialist fonts can use replacement glyphs. Native/WASM checks verify agreement between runtimes. Layout fidelity is checked separately against independent reference PDFs. Web Lite remains in preview until the browser layout checks pass.
 
 The local rehearsal for candidate commit `b8600ae` built all three amd64 images and exercised the bridged Compose deployment. Web converted a test text file to PDF and submitted it to a virtual PDF queue in standalone CUPS. After switching to Lite, the test confirmed rejection of the source text and submission of a prepared PDF. Both amd64 FPKs passed package structure and SHA-256 checks.

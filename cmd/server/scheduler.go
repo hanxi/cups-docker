@@ -231,8 +231,8 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 	}
 
 	pageSet := task.PageSet
-	if pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
-		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(printPath, pages, task.PaperSize)
+	if pageSet == "even-reverse" && printMime == "application/pdf" {
+		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(ctx, printPath, task.PaperSize, task.Orientation)
 		if rerr != nil {
 			log.Printf("[scheduler] even-reverse reorder failed: %v", rerr)
 			pageSet = "even"

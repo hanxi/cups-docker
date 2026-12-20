@@ -28,6 +28,7 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	// 读取方向和纸张大小参数
 	orientation := r.FormValue("orientation")
 	paperSize := r.FormValue("paper_size")
+	reverseEven := r.FormValue("reverse_even") == "true"
 	imageLayout := imagePDFOptions{
 		PhotoDateWatermark: r.FormValue("photo_date_watermark") == "true",
 		Borderless:         r.FormValue("borderless") == "true",
@@ -47,6 +48,10 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 		if headers, ok := r.MultipartForm.File["files"]; ok && len(headers) > 0 {
 			if r.FormValue("scale_percent") != "" {
 				writeJSONError(w, http.StatusBadRequest, "scale_percent accepts one prepared PDF")
+				return
+			}
+			if reverseEven {
+				writeJSONError(w, http.StatusBadRequest, "reverse_even requires one prepared PDF")
 				return
 			}
 			imageLayout.PhotoDates, err = parsePhotoDates(r.FormValue("photo_dates"), len(headers))
@@ -105,6 +110,21 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	kind := detectFileKind(inPath, fh.Filename)
+	if reverseEven {
+		if kind != fileKindPDF || !fileHasPDFHeader(inPath) || r.FormValue("normalize") == "true" || r.FormValue("scale_percent") != "" {
+			writeJSONError(w, http.StatusBadRequest, "reverse_even requires one prepared PDF")
+			return
+		}
+		path, cleanup, err := reorderPDFForManualDuplex(ctx, inPath, paperSize, orientation)
+		if err != nil {
+			writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(err))
+			return
+		}
+		defer cleanup()
+		base := filepath.Base(fh.Filename)
+		streamPDF(w, path, strings.TrimSuffix(base, filepath.Ext(base))+".pdf")
+		return
+	}
 	if scale := r.FormValue("scale_percent"); scale != "" {
 		percent, valid := parseScalePercent(scale)
 		if kind != fileKindPDF || !fileHasPDFHeader(inPath) || !valid || percent < minScalePercent || percent > maxScalePercent || r.FormValue("normalize") == "true" {

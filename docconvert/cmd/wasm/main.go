@@ -21,9 +21,28 @@ func main() {
 	js.Global().Set("cupsWebScalePDF", js.FuncOf(scalePDF))
 	js.Global().Set("cupsWebConvertText", js.FuncOf(convertText))
 	js.Global().Set("cupsWebConvertPhotos", js.FuncOf(convertPhotos))
+	js.Global().Set("cupsWebReverseEvenPDF", js.FuncOf(reverseEvenPDF))
 	js.Global().Set("cupsWebComposeDocuments", js.FuncOf(composeDocuments))
 	js.Global().Set("cupsWebRenderPDFPage", js.FuncOf(renderPDFPage))
 	select {}
+}
+
+func reverseEvenPDF(_ js.Value, args []js.Value) any {
+	if len(args) != 3 || !isByteArray(args[0]) || args[1].Type() != js.TypeNumber || args[2].Type() != js.TypeNumber {
+		return map[string]any{"error": "expected PDF bytes and paper dimensions"}
+	}
+	length := args[0].Length()
+	width, height := args[1].Float(), args[2].Float()
+	if length < 1 || length > 64<<20 || !(width > 0 && width <= 2500 && height > 0 && height <= 2500) {
+		return map[string]any{"error": "PDF or paper size exceeds browser limits"}
+	}
+	data := make([]byte, length)
+	js.CopyBytesToGo(data, args[0])
+	var output bytes.Buffer
+	if err := docconvert.ReverseEvenPDF(context.Background(), bytes.NewReader(data), &output, width, height); err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return documentResult(output.Bytes(), 0)
 }
 
 func convertText(_ js.Value, args []js.Value) any {

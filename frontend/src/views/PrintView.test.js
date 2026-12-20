@@ -258,6 +258,77 @@ test('print settings are remembered after printing and restored per printer (iss
   }
 })
 
+test('reverse even printing submits the prepared preview once and uses one-sided printing', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'reverse-print-view-test' }).content
+  for (const scenario of ['lite-preview', 'lite-batch', 'lite-failed', 'web-approved', 'web-declined']) {
+    const lite = scenario.startsWith('lite')
+    const failed = ['lite-failed', 'web-approved', 'web-declined'].includes(scenario)
+    const source = new File(['original PDF'], 'original.pdf', { type: 'application/pdf' })
+    const prepared = new Blob(['reordered PDF'], { type: 'application/pdf' })
+    const requests = []
+    const prompts = []
+    let attempts = 0
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
+      appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
+      useToast: () => ({ add: () => {} }),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      __CUPS_WEB_LITE__: lite,
+      paperDimensions: () => ({ width: 210, height: 297 }),
+      reverseEvenPDFLocally: async (file, width, height, signal) => {
+        attempts++
+        assert.equal(file, source)
+        assert.deepEqual([width, height, signal.aborted], [297, 210, false])
+        if (failed) throw new Error('local reverse failed')
+        return prepared
+      },
+      window: { confirm: message => { prompts.push(message); return scenario === 'web-approved' } },
+      apiFetch: async (url, options) => {
+        requests.push({ url, options })
+        return { ok: true, blob: async () => prepared, json: async () => url === '/api/print-records' ? [] : { ok: true, pages: 2 } }
+      }
+    })
+    const scope = effectScope()
+    const state = scope.run(() => component.setup({}, { expose: () => {}, emit: () => {} }))
+    try {
+      state.printer.value = 'ipp://localhost:631/printers/test'
+      state.orientation.value = 'landscape'
+      state.duplex.value = 'two-sided-long-edge'
+      state.pageSet.value = 'even-reverse'
+      if (scenario === 'lite-batch') state.batchFiles.value = [source]
+      else state.processFile(source)
+      if (scenario === 'lite-preview') {
+        assert.equal(await state.prepareReversedPDF(source), prepared)
+        assert.equal(state.reversedPreview.value.pdf, prepared)
+      }
+      await state.uploadAndPrint()
+      assert.equal(attempts, 1, scenario)
+      assert.equal(prompts.length, !lite && failed ? 1 : 0, scenario)
+      const conversions = requests.filter(request => request.url === '/api/convert')
+      assert.equal(conversions.length, scenario === 'web-approved' ? 1 : 0, scenario)
+      for (const { options: { body } } of conversions) {
+        assert.equal(body.get('reverse_even'), 'true')
+        assert.equal(await body.get('file').text(), await source.text())
+      }
+      const prints = requests.filter(request => request.url === '/api/print')
+      assert.equal(prints.length, !failed || scenario === 'web-approved' ? 1 : 0, scenario)
+      for (const { options: { body } } of prints) {
+        assert.equal(await body.get('file').text(), await prepared.text())
+        assert.equal(body.get('sides'), 'one-sided')
+        assert.equal(body.get('duplex'), 'false')
+        assert.equal(body.has('page_set'), false)
+      }
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})
+
 test('Lite prepares single, combined and batch photos locally', async () => {
   const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
   const script = compileScript(descriptor, { id: 'lite-photo-print-view-test' }).content

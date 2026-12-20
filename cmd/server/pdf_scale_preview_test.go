@@ -72,3 +72,33 @@ func TestConvertPDFScaleProvidesPreparedPreview(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertPDFReverseEvenProvidesPreparedPreview(t *testing.T) {
+	s, _ := scheduledTestStore(t)
+	previous := appStore
+	appStore = s
+	t.Cleanup(func() { appStore = previous })
+	source := twoPagePDF(t)
+	for _, tc := range []struct {
+		field string
+		data  []byte
+		want  int
+	}{
+		{"file", source, http.StatusOK},
+		{"files", source, http.StatusBadRequest},
+		{"file", []byte("%PDF-1.4\ninvalid\n"), http.StatusUnprocessableEntity},
+	} {
+		request := photoUploadRequest(t, "/api/convert", tc.field, tc.data, 1, map[string]string{"reverse_even": "true"})
+		response := httptest.NewRecorder()
+		convertHandler(response, request)
+		if response.Code != tc.want {
+			t.Fatalf("status %d, want %d: %s", response.Code, tc.want, response.Body)
+		}
+		if tc.want == http.StatusOK {
+			count, err := docconvert.PDFPageCount(t.Context(), bytes.NewReader(response.Body.Bytes()))
+			if count != 1 || err != nil {
+				t.Fatalf("reverse even PDF has %d pages: %v", count, err)
+			}
+		}
+	}
+}

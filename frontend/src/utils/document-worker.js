@@ -25,6 +25,11 @@ export async function scalePDFLocally(file, percent, signal) {
   return new Blob([result.data], { type: 'application/pdf' })
 }
 
+export async function reverseEvenPDFLocally(file, width, height, signal) {
+  const result = await processDocument(file, { task: 'reverseEven', width, height }, signal)
+  return new Blob([result.data], { type: 'application/pdf' })
+}
+
 export async function convertTextLocally(file, width, height, signal) {
   const result = await processDocument(file, { task: 'text', width, height }, signal)
   return new Blob([result.data], { type: 'application/pdf' })

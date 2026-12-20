@@ -373,7 +373,7 @@ const pageSetItems = computed(() => ([
   { label: t('ui.all_pages'), value: 'all', icon: 'i-lucide-copy' },
   { label: t('ui.odd_pages'), value: 'odd', icon: 'i-lucide-list-ordered' },
   { label: t('ui.even_pages'), value: 'even', icon: 'i-lucide-list-ordered' },
-  ...(props.webLite ? [] : [{ label: t('ui.even_pages_reverse_order'), value: 'even-reverse', icon: 'i-lucide-arrow-down-up' }])
+  { label: t('ui.even_pages_reverse_order'), value: 'even-reverse', icon: 'i-lucide-arrow-down-up' }
 ]))
 
 const numberUpItems = computed(() => ([

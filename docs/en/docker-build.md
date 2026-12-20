@@ -22,6 +22,8 @@ Web and Web Lite prepare plain-text files and Quick Text Print locally in the br
 
 Web Lite prepares single-photo and multi-photo PDFs in the browser. It supports 1, 2, 4, 6, or 9 photos per sheet, plus rotation, inversion, compression, fill cropping, borderless layout, and EXIF capture dates. Preview, printing, and the print record use the same prepared PDF. The full edition keeps the source photos in print history so users can change the layout when reprinting. Both editions use the same Go photo layout library.
 
+Web and Web Lite can reverse the even pages of a PDF in the browser for manual duplex. An odd source page count adds a blank first page, followed by the even pages in descending order. Preview, download, and printing use the same reordered PDF with searchable text and vector artwork. The full edition asks for consent before using the server if local processing fails. API clients can submit `reverse_even=true` with a single PDF to `POST /api/convert`.
+
 ### Web-Only Image
 
 `make docker-build-web` builds `web-runtime`. BuildKit runs only the stages the selected target needs, so Web skips `cups-builder` and does not run a CUPS service.

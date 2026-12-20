@@ -46,7 +46,7 @@ func applyWatermarkToPDF(string, string) (string, func(), error) {
 	return "", nil, errLiteNativeConversion
 }
 
-func reorderPDFForManualDuplex(string, int, string) (string, func(), error) {
+func reorderPDFForManualDuplex(context.Context, string, string, string) (string, func(), error) {
 	return "", nil, errLiteNativeConversion
 }
 

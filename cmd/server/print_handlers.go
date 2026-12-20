@@ -394,8 +394,8 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Handle even-reverse: reorder PDF pages for manual duplex (even pages
 	// in reverse order, with a blank page prepended when total is odd).
-	if !webLite && pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
-		reorderedPath, reorderCleanup, err := reorderPDFForManualDuplex(printPath, pages, paperSize)
+	if !webLite && pageSet == "even-reverse" && printMime == "application/pdf" {
+		reorderedPath, reorderCleanup, err := reorderPDFForManualDuplex(countCtx, printPath, paperSize, orientation)
 		if err != nil {
 			log.Printf("[print] even-reverse reorder failed: %v, falling back to normal even", err)
 			pageSet = "even"

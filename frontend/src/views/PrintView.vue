@@ -87,7 +87,7 @@
           :converted="converted"
           :preview-url="effectivePreviewUrl"
           :download-name="downloadName"
-          :pdf-blob="scaledPreview?.pdf || pdfBlob"
+          :pdf-blob="reversedPreview?.pdf || scaledPreview?.pdf || pdfBlob"
           :can-print="canPrint"
           :can-convert="!initializing && canConvert"
           :printing="printing"
@@ -416,7 +416,7 @@ import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
 import { isOfficeFile, isOFDFile } from '../utils/file'
-import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, scalePDFLocally } from '../utils/document-worker'
+import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, reverseEvenPDFLocally, scalePDFLocally } from '../utils/document-worker'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload'
 import FileUpload from '../components/print/FileUpload.vue'
 import IdCardUpload from '../components/print/IdCardUpload.vue'
@@ -556,7 +556,6 @@ function currentPrintSettings(options) {
 function applyPrintSettings(raw) {
   const settings = { ...DEFAULT_PRINT_SETTINGS, ...sanitizePrintSettings(raw) }
   if (webLite) {
-    if (settings.pageSet === 'even-reverse') settings.pageSet = 'all'
     settings.watermarkText = ''
   }
   for (const [key, r] of Object.entries(settingRefs)) r.value = settings[key]
@@ -874,7 +873,7 @@ const scaledPreview = computed(() => {
   const result = scaledResult.value
   return result && result.source === pdfBlob.value && result.percent === customPDFScale.value ? result : null
 })
-const effectivePreviewUrl = computed(() => scaledPreview.value?.url || previewUrl.value)
+const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || previewUrl.value)
 let scaleJob
 let batchScale
 
@@ -923,6 +922,71 @@ async function scalePDFViaServer(source, percent, signal) {
   return response.blob()
 }
 
+const reverseEnabled = computed(() => pageSet.value === 'even-reverse' && (webLite || !isImageKind.value))
+const reverseInput = computed(() => reverseEnabled.value
+  ? customPDFScale.value === 100 ? pdfBlob.value : scaledPreview.value?.pdf || null
+  : null)
+const reverseResult = ref(null)
+const reversedPreview = computed(() => {
+  const result = reverseResult.value
+  return result && result.source === reverseInput.value &&
+    result.paper === paperSize.value && result.orientation === orientation.value ? result : null
+})
+let reverseJob
+
+function clearReversedPDF() {
+  reverseJob?.controller.abort()
+  reverseJob = undefined
+  if (reverseResult.value) URL.revokeObjectURL(reverseResult.value.url)
+  reverseResult.value = null
+}
+
+watch([reverseInput, paperSize, orientation], ([source], _, onCleanup) => {
+  clearReversedPDF()
+  if (!source) return
+  const timer = setTimeout(() => prepareReversedPDF(source).catch(() => {}), 150)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
+
+function reverseInBrowser(source, paper, orient, signal) {
+  const { width, height } = paperDimensions(paper) || paperDimensions('A4')
+  return orient === 'landscape'
+    ? reverseEvenPDFLocally(source, height, width, signal)
+    : reverseEvenPDFLocally(source, width, height, signal)
+}
+
+function prepareReversedPDF(source, processor = reverseInBrowser) {
+  if (reversedPreview.value?.source === source) return Promise.resolve(reversedPreview.value.pdf)
+  const paper = paperSize.value
+  const orient = orientation.value
+  if (reverseJob?.source === source && reverseJob.paper === paper && reverseJob.orientation === orient) return reverseJob.promise
+  reverseJob?.controller.abort()
+  const controller = new AbortController()
+  const job = { source, paper, orientation: orient, controller }
+  reverseJob = job
+  job.promise = Promise.resolve().then(() => processor(source, paper, orient, controller.signal)).then(pdf => {
+    controller.signal.throwIfAborted()
+    if (source === reverseInput.value && paper === paperSize.value && orient === orientation.value) {
+      reverseResult.value = { source, paper, orientation: orient, pdf, url: URL.createObjectURL(pdf) }
+    }
+    return pdf
+  }).finally(() => {
+    if (reverseJob === job) reverseJob = undefined
+  })
+  return job.promise
+}
+
+async function reverseViaServer(source, paper, orient, signal) {
+  const form = new FormData()
+  form.append('file', source, source.name || downloadName.value || 'document.pdf')
+  form.append('reverse_even', 'true')
+  form.append('paper_size', paper)
+  form.append('orientation', orient)
+  const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  return response.blob()
+}
+
 
 const paperPreviewStyle = computed(() => {
   const dim = previewPaperDimensions.value
@@ -949,6 +1013,7 @@ let localConversion
 
 function clearFile() {
   clearScaledPDF()
+  clearReversedPDF()
   batchScale?.abort()
   localConversion?.abort()
   imageConversionVersion++
@@ -1264,13 +1329,35 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
         }
       }
 
+      const reverse = pageSet.value === 'even-reverse' && (webLite || !photo)
+      if (reverse) {
+        const controller = new AbortController()
+        batchScale = controller
+        try {
+          const paper = paperSize.value
+          const orient = orientation.value
+          let result
+          try {
+            result = await reverseInBrowser(fileToSend, paper, orient, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted || version !== imageConversionVersion) break
+            if (webLite) throw error
+            if (!window.confirm(t('ui.pdf_reverse_confirm_upload'))) continue
+            result = await reverseViaServer(fileToSend, paper, orient, controller.signal)
+          }
+          if (version !== imageConversionVersion || controller.signal.aborted) break
+          fileToSend = new File([result], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (batchScale === controller) batchScale = undefined
+        }
+      }
       const form = new FormData()
       if (photo && !webLite && percent === 100) appendPhotoUploads(form, [file])
       else form.append('file', fileToSend, fileToSend.name)
       if (forceAllowFallback || allowFontFallback.value) form.append('allow_font_fallback', 'true')
       form.append('printer', printer.value)
-      form.append('sides', duplex.value)
-      form.append('duplex', duplex.value === 'one-sided' ? 'false' : 'true')
+      form.append('sides', reverse ? 'one-sided' : duplex.value)
+      form.append('duplex', String(!reverse && duplex.value !== 'one-sided'))
       form.append('color', isColor.value ? 'true' : 'false')
       form.append('copies', String(copies.value))
       form.append('orientation', orientation.value)
@@ -1280,7 +1367,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
       if (mediaSource.value && mediaSource.value !== 'auto') form.append('media_source', mediaSource.value)
       form.append('print_scaling', effectiveScaling)
       if (pageRange.value.trim()) form.append('page_range', pageRange.value.trim())
-      if (pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
+      if (!reverse && pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
       if (mirror.value) form.append('mirror', 'true')
       form.append('compress_images', String(compressImages.value))
       if (invert.value) form.append('invert', 'true')
@@ -1592,6 +1679,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const needsPDFScale = percent !== 100
   const sourceVersion = imageConversionVersion
   const targetPrinter = printer.value
+  const reverse = reverseEnabled.value
   let printPDF
 
   if (needsPDFScale) {
@@ -1632,10 +1720,39 @@ async function uploadAndPrint(forceAllowFallback = false) {
     }
   }
 
+  let reversedPDF
+  if (reverse) {
+    const base = printPDF || pdfBlob.value
+    const paper = paperSize.value
+    const orient = orientation.value
+    const current = () => base && base === reverseInput.value && targetPrinter === printer.value &&
+      sourceVersion === imageConversionVersion && paper === paperSize.value && orient === orientation.value
+    if (!current()) return
+    printing.value = true
+    try {
+      try {
+        reversedPDF = await prepareReversedPDF(base)
+      } catch (error) {
+        if (!current()) return
+        if (webLite) throw error
+        if (!window.confirm(t('ui.pdf_reverse_confirm_upload'))) return
+        reversedPDF = await prepareReversedPDF(base, reverseViaServer)
+      }
+      if (!current()) return
+    } catch (error) {
+      if (error.name !== 'AbortError') toast.add({ title: t('ui.pdf_reverse_failed'), description: error.message, color: 'error' })
+      return
+    } finally {
+      printing.value = false
+    }
+  } else if (reverseEnabled.value) {
+    return // Page options changed while preparing the source PDF.
+  }
+
   const photos = !webLite && !printPDF && isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
-  const convertedFile = printPDF || pdfBlob.value
+  const convertedFile = reversedPDF || printPDF || pdfBlob.value
   const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()
@@ -1650,8 +1767,8 @@ async function uploadAndPrint(forceAllowFallback = false) {
     form.append('allow_font_fallback', 'true')
   }
   form.append('printer', printer.value)
-  form.append('sides', duplex.value)
-  form.append('duplex', duplex.value === 'one-sided' ? 'false' : 'true')
+  form.append('sides', reverse ? 'one-sided' : duplex.value)
+  form.append('duplex', String(!reverse && duplex.value !== 'one-sided'))
   form.append('color', isColor.value ? 'true' : 'false')
   form.append('copies', String(copies.value))
   form.append('orientation', orientation.value)
@@ -1662,7 +1779,7 @@ async function uploadAndPrint(forceAllowFallback = false) {
   const fillPrepared = webLite && isImageKind.value && printScalingParam.value === 'fill'
   form.append('print_scaling', printPDF || fillPrepared ? 'none' : printScalingParam.value)
   if (pageRange.value.trim()) form.append('page_range', pageRange.value.trim())
-  if (pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
+  if (!reverse && pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
   if (mirror.value) form.append('mirror', 'true')
   form.append('photo_date_watermark', String(!webLite && photoDateWatermark.value))
   if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())

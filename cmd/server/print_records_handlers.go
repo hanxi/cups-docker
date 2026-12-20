@@ -541,8 +541,8 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pageSet := req.PageSet
-	if pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
-		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(printPath, pages, req.PaperSize)
+	if pageSet == "even-reverse" && printMime == "application/pdf" {
+		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(countCtx, printPath, req.PaperSize, req.Orientation)
 		if rerr != nil {
 			log.Printf("[reprint] even-reverse reorder failed: %v, falling back to normal even", rerr)
 			pageSet = "even"

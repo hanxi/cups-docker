@@ -28,6 +28,14 @@ func (l *layout) drawDecoratedLine(box legacyppt.Element, x, y float64) {
 	if box.Line.Horizontal {
 		dy = 0
 	}
+	if box.Line.ReverseX {
+		x += dx
+		dx = -dx
+	}
+	if box.Line.ReverseY {
+		y += dy
+		dy = -dy
+	}
 	length := math.Hypot(dx, dy)
 	if length == 0 {
 		return

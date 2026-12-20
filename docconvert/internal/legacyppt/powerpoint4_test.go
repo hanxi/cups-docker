@@ -405,6 +405,56 @@ func TestPowerPoint4MasterUsesInsetFramesAndExpandsPrintableFields(t *testing.T)
 	}
 }
 
+func TestPowerPoint3WindowsLineUsesItsPenAndStoredEndpoints(t *testing.T) {
+	frame := make([]byte, ppt4FrameSize)
+	frame[1], frame[2] = 1, 0x10 // Solid stroke, arrow at the second endpoint.
+	frame[15], frame[17] = 3, 1
+	for i, value := range []uint16{800, 640, 400, 640} {
+		binary.LittleEndian.PutUint16(frame[4+2*i:], value)
+	}
+	lines := ppt4FrameAndTextElements(frame, nil, nil, 10, 20,
+		[]byte{0, 0, 0, 0, 0x90, 0x40, 0x20, 1}, binary.LittleEndian, 3, nil, nil)
+	if len(lines) != 1 || lines[0].Line == nil {
+		t.Fatalf("expected a Windows PowerPoint 3 line, got %+v", lines)
+	}
+	item := lines[0]
+	if item.Transform.X != 60 || item.Transform.Y != 100 || item.Width != 50 ||
+		item.Style.StrokeWidth != 3 || item.Style.Stroke != 0x204090 ||
+		!item.Line.Horizontal || !item.Line.ReverseX || item.Line.Start.Kind != NoArrowhead || item.Line.End.Kind != TriangleArrowhead {
+		t.Fatalf("incorrect line geometry or paint: %+v, %+v", item, item.Line)
+	}
+}
+
+func TestMacPowerPoint4CorpusKeepsLineFrames(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/legacy/unc-oxford.ppt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slides, err := Read(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slides) != 38 {
+		t.Fatalf("got %d slides, want 38", len(slides))
+	}
+	for offset, expected := range []int{12, 9, 23, 15} {
+		slide := slides[25+offset]
+		count := 0
+		for _, item := range slide.Elements {
+			if item.Kind != Line || item.Line == nil {
+				continue
+			}
+			count++
+			if offset == 1 && (len(item.Line.Dashes) != 2 || item.Line.Dashes[0] != 1 || item.Line.Dashes[1] != 1 || !item.Line.Vertical) {
+				t.Fatalf("slide %d has an incorrect dotted line: %+v", slide.Number, item.Line)
+			}
+		}
+		if count != expected {
+			t.Errorf("slide %d has %d line frames, want %d", slide.Number, count, expected)
+		}
+	}
+}
+
 func TestPowerPoint4CorpusFollowsSlideListAndTextFrames(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/legacy/PowerPoint4.pp40.ppt")
 	if err != nil {

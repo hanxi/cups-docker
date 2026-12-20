@@ -38,7 +38,7 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 			if masterPlaceholders != nil && (frameIndex == masterPlaceholders[0] || frameIndex == masterPlaceholders[1]) {
 				continue
 			}
-			if frameType != 1 {
+			if frameType != 0 && frameType != 1 {
 				continue
 			}
 			hasText := order.Uint16(frame[2:])&1 != 0
@@ -52,6 +52,12 @@ func ppt4FrameAndTextElements(frames, formats []byte, blocks []ppt4TextBlock, or
 			if mac {
 				left, top = top, left
 				right, bottom = bottom, right
+			}
+			if frameType == 0 {
+				if item, ok := ppt4Line(frame, order, version, palette, originX+left, originY+top, originX+right, originY+bottom); ok {
+					elements = append(elements, item)
+				}
+				continue
 			}
 			width, height := right-left, bottom-top
 			if width <= 0 || height <= 0 || width > 12000 || height > 12000 {

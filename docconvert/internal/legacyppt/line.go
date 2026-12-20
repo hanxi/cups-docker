@@ -15,6 +15,8 @@ type LineStyle struct {
 	Start, End Arrowhead
 	Horizontal bool
 	Vertical   bool
+	ReverseX   bool // Start at the right edge of the local bounds.
+	ReverseY   bool // Start at the bottom edge of the local bounds.
 }
 
 type StrokeBand struct {

@@ -29,6 +29,17 @@ jobs:
           GOTOOLCHAIN: local
         run: make test-docconvert
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compare native and browser legacy Office output
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: make test-docconvert-parity
+
   build:
     name: Build binaries
     runs-on: ubuntu-latest

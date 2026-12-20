@@ -43,6 +43,17 @@ jobs:
           make test-docconvert
           go test -count=1 -tags web_lite ./cmd/server -run '^(TestWebLiteSubmitsOnlyPreparedPDF|TestDocumentFeatureRoute|TestPreparedPDFValidation)$'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compare native and browser legacy Office output
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: make test-docconvert-parity
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 

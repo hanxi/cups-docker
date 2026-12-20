@@ -14,7 +14,7 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert
+.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity
 all: frontend build
 
 frontend: docconvert-wasm
@@ -51,3 +51,6 @@ docker-build-web-lite:
 
 test-docconvert:
 	cd docconvert && go test ./...
+
+test-docconvert-parity: docconvert-wasm
+	cd docconvert && go run ./cmd/check-parity testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt

@@ -127,7 +127,7 @@ connect_web() {
   [[ -n $session && -n $csrf ]]
   auth=(--cookie "$session; csrf_token=$csrf" --header "X-CSRF-Token: $csrf")
   printer=$("${request[@]}" "${auth[@]}" "$base/api/printers" | jq -er '.[] | select(.name == "SmokePDF") | .uri')
-  if [[ $transport == socket ]]; then
+  if [[ ${1:-$transport} == socket ]]; then
     [[ $printer == http://localhost:631/printers/SmokePDF ]]
   fi
   content_type=$("${request[@]}" --header 'Accept-Encoding: gzip' --write-out '%{content_type}' \
@@ -136,16 +136,54 @@ connect_web() {
   gzip -t "$work/docconvert.wasm.gz"
 }
 
-submit_pdf() {
-  local id spool_file
-  id=$("${request[@]}" "${auth[@]}" --form "file=@$work/prepared.pdf;type=application/pdf" \
-    --form-string "printer=$printer" "$base/api/print" | jq -er 'select(.ok and .pages > 0) | .jobId')
-  id=${id##*/}
+verify_cups_job() {
+  local id=${1##*/} spool_file
   [[ $id =~ ^[0-9]+$ ]]
   "${compose[@]}" exec -T cups lpstat -W all -o SmokePDF |
     awk -v job="SmokePDF-$id" '$1 == job {found = 1} END {exit !found}'
   printf -v spool_file '/var/spool/cups/d%05d-001' "$id"
   "${compose[@]}" exec -T -u 0 cups cat "$spool_file" | cmp "$work/prepared.pdf" -
+}
+
+submit_pdf() {
+  submitted_job=$("${request[@]}" "${auth[@]}" --form "file=@$work/prepared.pdf;type=application/pdf" \
+    --form-string "printer=$printer" "$base/api/print" | jq -er 'select(.ok and .pages > 0) | .jobId')
+  verify_cups_job "$submitted_job"
+}
+
+verify_tcp_to_socket_migration() {
+  local original_printer record reprinted_job
+  local -a socket_compose=("${compose[@]}")
+  cat > "$work/legacy-tcp.yml" <<'YAML'
+services:
+  web:
+    environment:
+      CUPS_HOST: cups:631
+      CUPS_SOCKET_PATH: ""
+YAML
+  compose+=(-f "$work/legacy-tcp.yml")
+  "${compose[@]}" up --no-deps --wait --wait-timeout 120 --pull never web
+  connect_web tcp
+  original_printer=$printer
+  [[ $original_printer == http://cups:631/printers/SmokePDF ]]
+  submit_pdf
+
+  compose=("${socket_compose[@]}")
+  "${compose[@]}" up --no-deps --wait --wait-timeout 120 --pull never web
+  base="http://$("${compose[@]}" port web 8080)"
+  "${request[@]}" --retry 12 --retry-connrefused --retry-delay 1 "${auth[@]}" "$base/api/me" | \
+    jq -e '.username == "admin"' >/dev/null
+  connect_web socket
+  record=$("${request[@]}" "${auth[@]}" "$base/api/print-records" | \
+    jq -er --arg printer "$original_printer" --arg job "$submitted_job" \
+      '.[] | select(.printerUri == $printer and .jobId == $job) | .id')
+  "${request[@]}" "${auth[@]}" "$base/api/print-records/$record/file" | cmp "$work/prepared.pdf" -
+  reprinted_job=$("${request[@]}" "${auth[@]}" --header 'Content-Type: application/json' \
+    --data "$(jq -cn --arg printer "$original_printer" '{printer: $printer, copies: 1}')" \
+    "$base/api/print-records/$record/reprint" | jq -er 'select(.ok) | .jobId')
+  [[ $reprinted_job != "$submitted_job" ]]
+  verify_cups_job "$reprinted_job"
+  echo 'Web preserved and reprinted a TCP print record after switching to the shared CUPS Unix socket.'
 }
 
 "${compose[@]}" up --wait --wait-timeout 120 --pull never
@@ -164,6 +202,10 @@ connect_web
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
 submit_pdf
 echo "Web converted a document and CUPS received the exact PDF over $transport."
+
+if [[ $transport == socket ]]; then
+  verify_tcp_to_socket_migration
+fi
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
   node "$root/scripts/release/smoke-browser.mjs" "$base" web

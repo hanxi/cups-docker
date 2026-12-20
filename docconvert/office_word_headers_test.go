@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
@@ -12,6 +13,59 @@ import (
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestWord6SectionTitleKeepsBothParagraphRules(t *testing.T) {
+	source, err := os.ReadFile("testdata/legacy/Word6_sections2.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	var output bytes.Buffer
+	if _, err := NewOfficeConverter(goregular.TTF, "").Convert(ctx, bytes.NewReader(source), int64(len(source)), &output, "doc"); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	if document.NumPages() != 2 {
+		t.Fatalf("got %d pages, want 2", document.NumPages())
+	}
+	page, err := document.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := page.DisplayList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const title = "STATEMENT"
+	var rules []float64
+	var baseline float64
+	var foundTitle bool
+	for _, item := range list.Items {
+		switch item := item.(type) {
+		case *displaylist.Path:
+			if item.Stroke != nil && len(item.Segments) == 2 &&
+				math.Abs(item.Line.Width-.75) < .01 && item.Bounds.X1-item.Bounds.X0 > 350 {
+				rules = append(rules, item.Bounds.Y0)
+			}
+		case *displaylist.TextRun:
+			var text strings.Builder
+			for _, glyph := range item.Glyphs {
+				text.WriteString(glyph.Text)
+			}
+			if len(item.Glyphs) > 0 && strings.HasPrefix(text.String(), title) {
+				baseline = item.Glyphs[0].Origin.Y
+				foundTitle = true
+			}
+		}
+	}
+	if !foundTitle || len(rules) != 2 || min(rules[0], rules[1]) >= baseline || max(rules[0], rules[1]) <= baseline {
+		t.Fatalf("want two vector rules around the searchable title, got rules %v and title baseline %.2f (found %t)", rules, baseline, foundTitle)
+	}
+}
 
 func TestEarlyWordCorpusKeepsTitleAndFooterRulesAsVectors(t *testing.T) {
 	source, err := os.ReadFile("testdata/legacy/newsslid.doc")

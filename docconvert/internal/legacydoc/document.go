@@ -296,10 +296,23 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		level.cells = nil
 		return nil
 	}
+	lastParagraph := -1
+	var previousRules paragraphRules
+	word6Container := d.word6 && d.flatParagraphStyles == nil
 	appendParagraph := func() {
-		result = append(result, takeText(Block{Floating: floating, Notes: notes, Alignment: props.alignment,
+		block := takeText(Block{Floating: floating, Notes: notes, Alignment: props.alignment,
 			BeforeSpacing: float64(props.spacing.before) / 20,
-			AfterSpacing:  float64(props.spacing.after) / 20, LineSpacing: props.spacing.line, PageBreakBefore: pageBreak}))
+			AfterSpacing:  float64(props.spacing.after) / 20, LineSpacing: props.spacing.line, PageBreakBefore: pageBreak})
+		if word6Container && lastParagraph >= 0 && lastParagraph == len(result)-1 && !block.PageBreakBefore &&
+			props.paragraphRules.continues(previousRules) {
+			previous := &result[lastParagraph]
+			if !previous.ColumnBreak && previous.LeftIndent == block.LeftIndent && previous.RightIndent == block.RightIndent {
+				// Consecutive paragraphs in the same border share only the outer lines.
+				previous.BottomRule, block.TopRule = ParagraphRule{}, ParagraphRule{}
+			}
+		}
+		lastParagraph, previousRules = len(result), props.paragraphRules
+		result = append(result, block)
 		notes = nil
 		floating = nil
 		pageBreak = false

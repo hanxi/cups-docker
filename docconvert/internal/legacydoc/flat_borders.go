@@ -6,6 +6,28 @@ type ParagraphRule struct {
 	RGB        uint32
 }
 
+type paragraphRules struct {
+	topRule, bottomRule       ParagraphRule
+	hasTopRule, hasBottomRule bool
+	hasOtherBorder            bool
+}
+
+func (p *paragraphRules) inherit(parent paragraphRules) {
+	if !p.hasTopRule {
+		p.topRule, p.hasTopRule = parent.topRule, parent.hasTopRule
+	}
+	if !p.hasBottomRule {
+		p.bottomRule, p.hasBottomRule = parent.bottomRule, parent.hasBottomRule
+	}
+	p.hasOtherBorder = p.hasOtherBorder || parent.hasOtherBorder
+}
+
+func (p paragraphRules) continues(previous paragraphRules) bool {
+	return !p.hasOtherBorder && !previous.hasOtherBorder &&
+		(p.topRule.Width > 0 || p.bottomRule.Width > 0) &&
+		p.topRule == previous.topRule && p.bottomRule == previous.bottomRule
+}
+
 func flatWordRule(value uint16) ParagraphRule {
 	width := value & 7
 	style := value >> 3 & 3

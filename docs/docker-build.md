@@ -114,6 +114,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 后续修复了 `SampleSS.xls` 和 `.xlsx` 的红字问题。普通 XLS 单元格按保存的字体和 BIFF 调色板取色，XLSX 普通单元格沿用富文本的直接颜色、索引色和主题色解析。两份样本现在都保留红色文字，文字仍可搜索。
 
+Word 6/95 复合文档现在按 2 字节读取段落边框。相邻段落使用相同的上下边线和缩进，且没有侧边框或段间边框时，共用最外侧的横线。`Word6_sections2.doc` 首页恢复了标题区上下两条矢量横线，正文仍可搜索，页数仍为两页。折行和段距仍待对照。 [Word 6 边框操作数](https://docs.libreoffice.org/sw/html/ww8scan_8cxx_source.html) · [Word 段落边框](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/484822ee-a9d9-4af4-8423-29fda67a6a58)
+
 `SampleShow.ppt` 的占位框也已修复。旧 PPT 会从 `hspMaster` 指向的母版形状继承是否填充和描边，幻灯片上的显式设置优先。没有绘制属性的矩形文本占位框保持透明。 [OfficeArt 形状与母版标志](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
 
 旧 PPT 没有匹配的字体族时，会按文档保存的粗体与斜体标志选择对应的替代字体。`SampleShow.ppt` 首页的 `This bit is in italic green` 使用内嵌的 DejaVu Sans Oblique，保留绿色和可搜索文字。

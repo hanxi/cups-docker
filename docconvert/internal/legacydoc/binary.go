@@ -623,15 +623,15 @@ type paraProps struct {
 	alignment                 string
 	leftIndent, rightIndent   int16 // Twips.
 	firstLineIndent           int16 // Relative to leftIndent.
-	topRule, bottomRule       ParagraphRule
-	spacing                   paragraphSpacing
-	tabs                      []TabStop
-	tabChanges                []tabChange
-	list                      listProperties
-	fontSize                  uint16 // half-points
-	font                      uint16 // One-based ASCII font index.
-	emphasis                  byte
-	foreground                color.NRGBA
+	paragraphRules
+	spacing    paragraphSpacing
+	tabs       []TabStop
+	tabChanges []tabChange
+	list       listProperties
+	fontSize   uint16 // half-points
+	font       uint16 // One-based ASCII font index.
+	emphasis   byte
+	foreground color.NRGBA
 }
 
 // paraPropsAt returns the properties of the paragraph containing index i.
@@ -661,6 +661,7 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if int(style) < len(d.styles) && d.styles[style].kind == wordParagraphStyle {
 		props.spacing.inherit(d.styles[style].spacing)
 		props.pagination.inherit(d.styles[style].pagination)
+		props.paragraphRules.inherit(d.styles[style].paragraphRules)
 		props.list.inherit(d.styles[style].list)
 		props.tabs = d.styles[style].tabs
 		props.fontSize = d.styles[style].size
@@ -684,7 +685,7 @@ func scanWord6ParaSprms(grl []byte) (paraProps, error) {
 		i++
 		n := 0
 		switch op {
-		case 5, 6, 7, 8, 9, 10, 11, 13, 14, 24, 25, 29, 44, 50, 51:
+		case 5, 6, 7, 8, 9, 10, 11, 13, 14, 24, 25, 29, 37, 44, 50, 51:
 			n = 1
 		case 23:
 			if i >= len(grl) {
@@ -703,10 +704,10 @@ func scanWord6ParaSprms(grl []byte) (paraProps, error) {
 				return p, nil
 			}
 			n = int(grl[i]) + 1
-		case 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 36, 37, 45, 46, 47, 48, 49, 182, 183, 184, 189, 195, 197, 198:
+		case 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 36, 45, 46, 47, 48, 49, 182, 183, 184, 189, 195, 197, 198:
 			n = 2
 		case 30, 31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43:
-			n = 4
+			n = 2 // Word 6 stores both BRC10 and BRC in two bytes.
 		case 187:
 			n = 12
 		case 192:
@@ -760,6 +761,16 @@ func scanWord6ParaSprms(grl []byte) (paraProps, error) {
 			p.inTable = p.inTable || set
 		case 25:
 			p.rowEnd = p.rowEnd || set
+		case 30:
+			p.topRule, p.hasTopRule = flatWordRule10(binary.LittleEndian.Uint16(v)), true
+		case 32:
+			p.bottomRule, p.hasBottomRule = flatWordRule10(binary.LittleEndian.Uint16(v)), true
+		case 38:
+			p.topRule, p.hasTopRule = flatWordRule(binary.LittleEndian.Uint16(v)), true
+		case 40:
+			p.bottomRule, p.hasBottomRule = flatWordRule(binary.LittleEndian.Uint16(v)), true
+		case 31, 33, 34, 39, 41, 42:
+			p.hasOtherBorder = p.hasOtherBorder || binary.LittleEndian.Uint16(v) != 0
 		case 188, 190:
 			p.cellEdges = tableEdges(v)
 		}

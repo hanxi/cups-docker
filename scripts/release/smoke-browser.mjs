@@ -33,6 +33,10 @@ async function withPrintPage(context, name, handleDialog, check, allowUpload = (
   const blocked = []
   const unexpectedDialogs = []
   try {
+    await page.addInitScript(() => {
+      localStorage.removeItem('print_settings_last')
+      localStorage.removeItem('print_mode')
+    })
     await page.route('**/api/**', async route => {
       const request = route.request()
       const path = new URL(request.url()).pathname
@@ -79,13 +83,13 @@ async function submittedFile(request) {
   return uploadedFiles[0]
 }
 
-async function printPreview(page, expectedPages) {
-  const hash = await previewHash(page)
+async function printPreview(page, expectedPages, hashPreview = previewHash) {
   await page.waitForFunction(() => Array.from(document.querySelectorAll('canvas')).some(canvas => {
     if (!canvas.style.width || !canvas.getBoundingClientRect().width) return false
     const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
     return data.some((value, index) => index % 4 === 0 && value < 240 && data[index + 3] > 0)
   }), undefined, { polling: 200 })
+  const hash = await hashPreview(page)
   const [response] = await Promise.all([
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/print' && reply.request().method() === 'POST'),
     page.getByRole('button', { name: 'Start printing', exact: true }).click()
@@ -222,14 +226,19 @@ async function checkLocalPreviewFallback(context) {
 }
 
 // Use ASCII so byte offsets in the PDF cross-reference table match string lengths.
-function repairFixture(font) {
-  const drawing = '0 0 0 RG 12 20 m 180 20 l S\nBT /F1 16 Tf 12 40 Td (Vector repair smoke) Tj ET\n'
+function vectorFixture(font, labels = ['Vector repair smoke']) {
+  const pageRefs = labels.map((_, index) => `${4 + index * 2} 0 R`)
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    `<< /Type /Pages /Kids [${pageRefs.join(' ')}] /Count ${labels.length} >>`,
     `<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>`,
-    `<< /Length ${drawing.length} >>\nstream\n${drawing}endstream`
+    ...labels.flatMap((label, index) => {
+      const drawing = `0 0 0 RG 12 20 m 180 20 l S\nBT /F1 16 Tf 12 40 Td (${label}) Tj ET\n`
+      return [
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+        `<< /Length ${drawing.length} >>\nstream\n${drawing}endstream`
+      ]
+    })
   ]
   let pdf = '%PDF-1.4\n'
   const offsets = objects.map((object, index) => {
@@ -237,7 +246,77 @@ function repairFixture(font) {
     pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
     return `${String(offset).padStart(10, '0')} 00000 n \n`
   })
-  return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`)
+  const size = objects.length + 1
+  return Buffer.from(`${pdf}xref\n0 ${size}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`)
+}
+
+async function checkScaleAndReverse(context) {
+  await withPrintPage(context, 'Web Lite scaling and reverse order', () => {}, async page => {
+    const buffer = vectorFixture('Helvetica', ['Page one', 'Page two', 'Page three', 'Page four'])
+    await page.locator('input[type=file]').setInputFiles({ name: 'pages.pdf', mimeType: 'application/pdf', buffer })
+    const download = page.locator('a[download][href^="blob:"]')
+    const original = await download.getAttribute('href')
+    await page.getByRole('button', { name: /^Advanced options/ }).click()
+    await page.getByRole('combobox', { name: 'Scaling', exact: true }).click()
+    await page.getByRole('option', { name: 'Custom', exact: true }).click()
+    await page.locator('input[type=number][min="10"][max="400"]').fill('65')
+    await page.waitForFunction(previous => {
+      const href = document.querySelector('a[download][href^="blob:"]')?.href
+      return href && href !== previous
+    }, original)
+    const scaled = await download.getAttribute('href')
+    await page.getByText('Even pages (reverse order)', { exact: true }).click()
+    await page.waitForFunction(previous => {
+      const href = document.querySelector('a[download][href^="blob:"]')?.href
+      return href && href !== previous
+    }, scaled)
+    const pdf = await printPreview(page, 2)
+    await inspectPDF(pdf, async doc => {
+      assert.equal(doc.numPages, 2)
+      for (const [index, label] of ['Page four', 'Page two'].entries()) {
+        const source = await doc.getPage(index + 1)
+        const content = await source.getTextContent()
+        const text = content.items.find(item => item.str === label)
+        assert.ok(text, `page ${index + 1} contains ${label}`)
+        assert.ok(Math.abs(text.transform[3] - 10.4) < 0.01, '16 pt text was scaled to 65%')
+      }
+    })
+    console.log('Web Lite submitted the scaled PDF in reverse even-page order, matching the preview.')
+  })
+}
+
+async function checkInvoiceComposition(context) {
+  await withPrintPage(context, 'Web Lite invoice composition', () => {}, async page => {
+    await page.evaluate(() => {
+      const createObjectURL = URL.createObjectURL.bind(URL)
+      URL.createObjectURL = blob => {
+        const url = createObjectURL(blob)
+        if (blob.type === 'application/pdf') window.smokeComposedPreview = url
+        return url
+      }
+    })
+    await page.getByText('Invoice printing', { exact: true }).click()
+    const invoices = ['Invoice A', 'Invoice B'].map(label => ({
+      name: `${label}.pdf`, mimeType: 'application/pdf', buffer: vectorFixture('Helvetica', [label])
+    }))
+    await page.locator('input[type=file][multiple]').setInputFiles(invoices)
+    await page.getByRole('button', { name: 'Merge preview (2 files)', exact: true }).click()
+    const pdf = await printPreview(page, 1, async page => {
+      const digest = await page.evaluate(async () => {
+        const bytes = await (await fetch(window.smokeComposedPreview)).arrayBuffer()
+        return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+      })
+      return Buffer.from(digest).toString('hex')
+    })
+    await inspectPDF(pdf, async doc => {
+      assert.equal(doc.numPages, 1)
+      const content = await (await doc.getPage(1)).getTextContent()
+      for (const label of ['Invoice A', 'Invoice B']) {
+        assert.ok(content.items.some(item => item.str === label), `${label} is searchable in the imposed PDF`)
+      }
+    })
+    console.log('Web Lite imposed two invoices on one sheet and submitted the preview PDF.')
+  })
 }
 
 async function checkRepair(context, image) {
@@ -252,7 +331,7 @@ async function checkRepair(context, image) {
     }
   }
   await withPrintPage(context, name, handleDialog, async page => {
-    const buffer = repairFixture(image ? 'UnembeddedSmokeFont' : 'Helvetica')
+    const buffer = vectorFixture(image ? 'UnembeddedSmokeFont' : 'Helvetica')
     await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/pdf', buffer })
     const original = await previewHash(page)
     const prepare = page.getByRole('button', { name: 'Prepare PDF for printing', exact: true })
@@ -300,6 +379,8 @@ try {
     await checkLocalPreviewFallback(context)
     await checkRepair(context, false)
     await checkRepair(context, true)
+    await checkScaleAndReverse(context)
+    await checkInvoiceComposition(context)
   }
 } finally {
   await browser.close()

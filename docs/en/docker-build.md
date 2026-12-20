@@ -89,6 +89,8 @@ Before pushing images, `docker-publish.yml` runs `scripts/release/smoke-split.sh
 
 The workflow also opens one DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT fixture in the Lite print page using headless Chromium. It checks that the preview renders, the printed page count matches, the submitted PDF bytes match the preview, and the browser makes no file uploads to other API endpoints. PDF.js independently checks that the submitted PDFs contain searchable text. The PDF repair test verifies that repair preserves text and a vector stroke, and that declining the image-only PDF leaves the original preview intact. It then verifies that approval produces an image-only PDF. Layout acceptance still uses independent reference PDFs.
 
+The Lite integration tests also cover scaling a PDF to 65% before printing even pages in reverse order and placing two invoices on one sheet in the browser. Both tests compare the submitted PDF with the preview byte for byte. PDF.js checks the scaled text size, reversed page order and searchable text in the imposed invoices.
+
 The full Web fallback test blocks the browser from loading WASM. It first declines the upload and verifies that the DOC stays in the browser, then approves the upload. The test checks that the server receives the exact original file and that printing uses the exact PDF returned by the Go backend.
 
 If PDF.js cannot load the PDF or render a page, the browser uses Go WASM for that PDF's preview. Full Web asks before uploading the preview PDF if local rendering also fails. The Lite Chromium test blocks the PDF.js worker and verifies local fallback rendering and page navigation.

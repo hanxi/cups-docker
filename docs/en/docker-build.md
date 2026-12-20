@@ -80,6 +80,8 @@ On a feature branch, run the native Go tests, browser printing and upload consen
 
 For handoff, manually run `Build and Release Binaries` and `Build and Push Docker images` on the same candidate branch. The first produces all four amd64 and arm64 Web and CUPS FPKs with checksums. Keep `publish` off in the second to verify the three images across all three architectures.
 
+Before pushing images, `docker-publish.yml` runs `scripts/release/smoke-split.sh` with the amd64 builds. It starts standalone CUPS with bridged Compose and checks that Web and Web Lite serve gzip-compressed WASM. It verifies that Web converts text and submits the PDF, then verifies that Lite rejects the source document and submits the prepared PDF to the same CUPS queue.
+
 The sections below track legacy-format details, including Excel 3D and multi-axis combination charts, some effects and embedded objects in early PowerPoint, and pagination of mixed fonts, columns, and footnotes in legacy Word. OFD files with unembedded specialist fonts can use replacement glyphs. Native/WASM checks verify agreement between runtimes. Layout fidelity is checked separately against independent reference PDFs. Web Lite remains in preview until the browser layout checks pass.
 
 The local rehearsal for candidate commit `b8600ae` built all three amd64 images and exercised the bridged Compose deployment. Web converted a test text file to PDF and submitted it to a virtual PDF queue in standalone CUPS. After switching to Lite, the test confirmed rejection of the source text and submission of a prepared PDF. Both amd64 FPKs passed package structure and SHA-256 checks.

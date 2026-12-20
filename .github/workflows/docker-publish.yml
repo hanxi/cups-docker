@@ -127,10 +127,66 @@ jobs:
             printf '%s' "$tags"
           }
 
-          echo "web_tags=$(tags_for -web)" >> "$GITHUB_OUTPUT"
-          echo "web_lite_tags=$(tags_for -web-lite)" >> "$GITHUB_OUTPUT"
-          echo "cups_tags=$(tags_for -cups)" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
+          {
+            echo "web_tags=$(tags_for -web)"
+            echo "web_lite_tags=$(tags_for -web-lite)"
+            echo "cups_tags=$(tags_for -cups)"
+            echo "version=${TAG_VER}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Load Web image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=cups-web-web
+
+      - name: Load CUPS image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: cups-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:cups
+          cache-from: type=gha,scope=cups-web-cups
+
+      - name: Load Web Lite image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-lite-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web-lite
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=cups-web-web-lite
+
+      - name: Verify Web and Web Lite against standalone CUPS
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
+      - name: Remove local smoke test images
+        if: always()
+        run: |
+          for variant in cups web web-lite; do
+            image="cups-web-smoke:$variant"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done
 
       - name: Build Web (multi-arch)
         uses: docker/build-push-action@v6

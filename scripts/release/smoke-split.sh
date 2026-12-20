@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: RUN_ID=<run-id> TMPDIR=<run-directory> $0 <cups-image> <web-image> <lite-image>" >&2
+  exit 2
+}
+[[ $# == 3 && ${RUN_ID:-} =~ ^[a-z0-9-]+$ && -d ${TMPDIR:-} ]] || usage
+export CUPS_IMAGE=$1 WEB_IMAGE=$2 WEB_LITE_IMAGE=$3
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+work=$(mktemp -d "$TMPDIR/split-smoke.XXXXXX")
+project="codex-tmp-$RUN_ID"
+compose=(docker compose --project-name "$project" --env-file /dev/null -f "$root/docker-compose.split.yml" -f "$work/smoke.yml")
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    "${compose[@]}" logs --tail=60 >&2 || true
+  fi
+  "${compose[@]}" down --volumes --remove-orphans || status=1
+  rm -r -- "$work"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cat > "$work/smoke.yml" <<EOF
+x-run-labels: &run-labels
+  com.openai.codex.managed: "true"
+  com.openai.codex.run: "$RUN_ID"
+services:
+  cups:
+    labels: *run-labels
+  web:
+    labels: *run-labels
+    ports: !override
+      - "127.0.0.1::8080"
+networks:
+  default:
+    labels: *run-labels
+volumes:
+  cups-settings:
+    labels: *run-labels
+  cups-spool:
+    labels: *run-labels
+  cups-drivers:
+    labels: *run-labels
+  web-data:
+    labels: *run-labels
+  web-uploads:
+    labels: *run-labels
+EOF
+
+request=(curl --silent --show-error --fail-with-body --max-time 30)
+auth=()
+connect_web() {
+  local headers session csrf content_type
+  base="http://$("${compose[@]}" port web 8080)"
+  "${request[@]}" --retry 12 --retry-connrefused --retry-delay 1 "$base/api/version" | jq -e '.version | length > 0' >/dev/null
+  headers=$("${request[@]}" --dump-header - --output /dev/null \
+    --header 'Content-Type: application/json' --data '{"username":"admin","password":"admin"}' "$base/api/login")
+  session=$(sed -nE 's/^set-cookie: (session=[^;]+);.*/\1/ip' <<< "$headers")
+  csrf=$(sed -nE 's/^set-cookie: csrf_token=([^;]+);.*/\1/ip' <<< "$headers")
+  [[ -n $session && -n $csrf ]]
+  auth=(--cookie "$session; csrf_token=$csrf" --header "X-CSRF-Token: $csrf")
+  printer=$("${request[@]}" "${auth[@]}" "$base/api/printers" | jq -er '.[] | select(.name == "SmokePDF") | .uri')
+  content_type=$("${request[@]}" --header 'Accept-Encoding: gzip' --write-out '%{content_type}' \
+    "$base/docconvert/docconvert.wasm" --output "$work/docconvert.wasm.gz")
+  [[ $content_type == application/wasm ]]
+  gzip -t "$work/docconvert.wasm.gz"
+}
+
+submit_pdf() {
+  local id
+  id=$("${request[@]}" "${auth[@]}" --form "file=@$work/prepared.pdf;type=application/pdf" \
+    --form-string "printer=$printer" "$base/api/print" | jq -er 'select(.ok and .pages > 0) | .jobId')
+  id=${id##*/}
+  [[ $id =~ ^[0-9]+$ ]]
+  "${compose[@]}" exec -T cups lpstat -W all -o SmokePDF |
+    awk -v job="SmokePDF-$id" '$1 == job {found = 1} END {exit !found}'
+}
+
+"${compose[@]}" up --wait --wait-timeout 120 --pull never
+model=$("${compose[@]}" exec -T cups lpinfo -m |
+  awk 'tolower($1) ~ /cups-pdf/ && !model {model=$1} END {if (!model) exit 1; print model}')
+"${compose[@]}" exec -T cups lpadmin -p SmokePDF -E -v cups-pdf:/ -m "$model"
+source="$root/docconvert/testdata/office/plain-text.txt"
+connect_web
+"${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
+[[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
+submit_pdf
+echo "Web converted a document and submitted the PDF to CUPS."
+
+compose+=(-f "$root/docker-compose.web.lite.yml")
+"${compose[@]}" up --wait --wait-timeout 120 --pull never
+connect_web
+status=$(curl --silent --show-error --max-time 30 --output "$work/rejected.json" --write-out '%{http_code}' \
+  "${auth[@]}" --form "file=@$source" --form-string "printer=$printer" "$base/api/print")
+[[ $status == 415 ]]
+jq -e '.error | contains("prepared PDF")' "$work/rejected.json" >/dev/null
+submit_pdf
+echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS."

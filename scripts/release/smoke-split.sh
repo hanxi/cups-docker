@@ -103,3 +103,7 @@ status=$(curl --silent --show-error --max-time 30 --output "$work/rejected.json"
 jq -e '.error | contains("prepared PDF")' "$work/rejected.json" >/dev/null
 submit_pdf
 echo "Web Lite rejected the source document and submitted the prepared PDF to CUPS."
+
+if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
+  node "$root/scripts/release/smoke-browser.mjs" "$base"
+fi

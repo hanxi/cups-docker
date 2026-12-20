@@ -172,10 +172,20 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=cups-web-web-lite
 
+      - name: Install Chromium for the browser smoke test
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/cups-web-chromium
+        run: |
+          test_dir="$RUNNER_TEMP/cups-web-playwright"
+          npm install --prefix "$test_dir" --no-audit --no-fund --no-save playwright@1.58.2
+          "$test_dir/node_modules/.bin/playwright" install --with-deps chromium --only-shell
+
       - name: Verify Web and Web Lite against standalone CUPS
         env:
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           TMPDIR: ${{ runner.temp }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/cups-web-chromium
+          SMOKE_PLAYWRIGHT: ${{ runner.temp }}/cups-web-playwright/node_modules/playwright
         run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
 
       - name: Remove local smoke test images

@@ -1,8 +1,8 @@
 // Adapted from HoLu-Labs/fuzzy_dirstat/pagination v0.1.1 (MIT). See LICENSE-fuzzy-dirstat.
 
-// Package biff reads Excel 97-2003 workbooks (.xls, the BIFF8 binary format,
-// and the BIFF5 format of Excel 5 and 95) and streams their formatted cell
-// text to the spreadsheet layout adapter.
+// Package biff reads Excel 2.x–2003 workbooks (.xls) and streams their cell
+// text to the spreadsheet layout adapter. BIFF2–4 raw streams preserve cell
+// values but do not apply their version-specific number formats.
 //
 // A workbook is a compound file whose Workbook stream (Book in BIFF5) is a
 // sequence of records: the workbook globals (shared strings, number
@@ -16,7 +16,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"strconv"
 
+	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/cfb"
 	"github.com/HoLu-Labs/fuzzy_dirstat/pagination/extraction"
 )
 
@@ -104,6 +106,209 @@ func Read(ctx context.Context, stream []byte, sink Sink) error {
 		return fmt.Errorf("%w: workbook has no worksheets", extraction.ErrMalformedDocument)
 	}
 	return nil
+}
+
+// ReadOld reads a pre-OLE2 Excel 2.x–4.0 worksheet stream (BIFF2/3/4).
+// These files contain one worksheet and use version-specific cell records.
+// Number formats are not stored in the same form as BIFF5/8 and are not
+// applied here; numeric values are emitted using their cached serial value.
+// Record layouts were cross-checked against office_oxide's MIT/Apache-2.0
+// implementation; this is an independent Go reader for the shared BIFF sink.
+func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
+	if len(stream) < 4 {
+		return false, nil
+	}
+	id := binary.LittleEndian.Uint16(stream)
+	version := map[uint16]uint8{0x0009: 2, 0x0209: 3, 0x0409: 4}[id]
+	if version == 0 || binary.LittleEndian.Uint16(stream[2:]) > 16 {
+		return false, nil
+	}
+	if len(stream) > 64<<20 {
+		return true, fmt.Errorf("%w: old BIFF stream exceeds 64 MiB", extraction.ErrMalformedDocument)
+	}
+	if sink == nil {
+		return true, nil
+	}
+	if err := sink.Sheet("Sheet1"); err != nil {
+		return true, err
+	}
+	codePage := uint16(1252)
+	var pending *[2]int
+	count := 0
+	for off := 0; off < len(stream); {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if len(stream)-off < 4 {
+			return true, fmt.Errorf("%w: truncated old BIFF record header", extraction.ErrMalformedDocument)
+		}
+		rid := binary.LittleEndian.Uint16(stream[off:])
+		size := int(binary.LittleEndian.Uint16(stream[off+2:]))
+		off += 4
+		if size > len(stream)-off {
+			return true, fmt.Errorf("%w: truncated old BIFF record %#x", extraction.ErrMalformedDocument, rid)
+		}
+		d := stream[off : off+size]
+		off += size
+		count++
+		if count > 4_000_000 {
+			return true, fmt.Errorf("%w: old BIFF record limit exceeded", extraction.ErrMalformedDocument)
+		}
+		if rid == 0x000a {
+			break
+		}
+		if rid == 0x002f {
+			return true, fmt.Errorf("%w: password-protected workbook", extraction.ErrEncrypted)
+		}
+		if rid == 0x0042 && len(d) >= 2 {
+			codePage = binary.LittleEndian.Uint16(d)
+			continue
+		}
+		row, col, value, emit := 0, 0, "", false
+		if version == 2 {
+			if len(d) >= 4 {
+				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
+			}
+			switch rid {
+			case 2:
+				if len(d) >= 9 {
+					value = strconv.Itoa(int(binary.LittleEndian.Uint16(d[7:])))
+					emit = true
+				}
+			case 3:
+				if len(d) >= 15 {
+					value = strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(d[7:])), 'f', -1, 64)
+					emit = true
+				}
+			case 4:
+				if len(d) >= 8 {
+					n := int(d[7])
+					if n > len(d)-8 {
+						n = len(d) - 8
+					}
+					value = decodeOldText(d[8:8+n], codePage)
+					emit = true
+				}
+			case 5:
+				if len(d) >= 9 {
+					value = strconv.FormatBool(d[7] != 0)
+					if d[8] != 0 {
+						value = fmt.Sprintf("#ERR%d", d[7])
+					}
+					emit = true
+				}
+			case 6:
+				if len(d) >= 15 {
+					if isCachedString(d[13:15]) {
+						p := [2]int{row, col}
+						pending = &p
+					} else {
+						value = formatOldNumber(d[7:15])
+						emit = true
+					}
+				}
+			case 7:
+				if len(d) >= 1 && pending != nil {
+					n := int(d[0])
+					if n > len(d)-1 {
+						n = len(d) - 1
+					}
+					row, col = pending[0], pending[1]
+					value = decodeOldText(d[1:1+n], codePage)
+					emit = true
+					pending = nil
+				}
+			}
+		} else {
+			if len(d) >= 6 {
+				row, col = int(binary.LittleEndian.Uint16(d)), int(binary.LittleEndian.Uint16(d[2:]))
+			}
+			switch rid {
+			case 0x0203:
+				if len(d) >= 14 {
+					value = formatOldNumber(d[6:14])
+					emit = true
+				}
+			case 0x027e:
+				if len(d) >= 10 {
+					value = formatRK(binary.LittleEndian.Uint32(d[6:]))
+					emit = true
+				}
+			case 0x0204:
+				if len(d) >= 8 {
+					n := int(binary.LittleEndian.Uint16(d[6:]))
+					if n > len(d)-8 {
+						n = len(d) - 8
+					}
+					value = decodeOldText(d[8:8+n], codePage)
+					emit = true
+				}
+			case 0x0205:
+				if len(d) >= 8 {
+					value = strconv.FormatBool(d[6] != 0)
+					if d[7] != 0 {
+						value = fmt.Sprintf("#ERR%d", d[6])
+					}
+					emit = true
+				}
+			case 0x0206, 0x0406:
+				if len(d) >= 14 {
+					if isCachedString(d[12:14]) {
+						p := [2]int{row, col}
+						pending = &p
+					} else {
+						value = formatOldNumber(d[6:14])
+						emit = true
+					}
+				}
+			case 0x0207:
+				if len(d) >= 2 && pending != nil {
+					n := int(binary.LittleEndian.Uint16(d))
+					if n > len(d)-2 {
+						n = len(d) - 2
+					}
+					row, col = pending[0], pending[1]
+					value = decodeOldText(d[2:2+n], codePage)
+					emit = true
+					pending = nil
+				}
+			}
+		}
+		if emit {
+			if row > 16383 || col > 255 {
+				continue
+			}
+			if err := sink.Cell(row, col, value, CellFormat{Numeric: rid == 2 || rid == 3 || rid == 0x0203 || rid == 0x027e}); err != nil {
+				return true, err
+			}
+		}
+	}
+	return true, nil
+}
+
+func isCachedString(r []byte) bool { return len(r) >= 2 && r[0] == 0xff && r[1] == 0xff }
+func formatOldNumber(b []byte) string {
+	return strconv.FormatFloat(math.Float64frombits(binary.LittleEndian.Uint64(b)), 'f', -1, 64)
+}
+func formatRK(v uint32) string {
+	var n float64
+	if v&2 != 0 {
+		n = float64(int32(v) >> 2)
+	} else {
+		bits := uint64(v&0xfffffffc) << 32
+		n = math.Float64frombits(bits)
+	}
+	if v&1 != 0 {
+		n /= 100
+	}
+	return strconv.FormatFloat(n, 'f', -1, 64)
+}
+func decodeOldText(b []byte, cp uint16) string {
+	s, err := cfb.CodePageDecoder(cp).Bytes(b)
+	if err != nil {
+		return string(b)
+	}
+	return string(s)
 }
 
 type boundSheet struct {

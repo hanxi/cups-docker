@@ -1,0 +1,67 @@
+package biff
+
+import (
+	"context"
+	"encoding/binary"
+	"testing"
+)
+
+type oldTestSink struct {
+	sheets []string
+	cells  []string
+}
+
+func (s *oldTestSink) Sheet(n string) error { s.sheets = append(s.sheets, n); return nil }
+func (s *oldTestSink) Cell(r, c int, v string, _ CellFormat) error {
+	s.cells = append(s.cells, v)
+	return nil
+}
+func oldRec(id uint16, data []byte) []byte {
+	b := make([]byte, 4+len(data))
+	binary.LittleEndian.PutUint16(b, id)
+	binary.LittleEndian.PutUint16(b[2:], uint16(len(data)))
+	copy(b[4:], data)
+	return b
+}
+func TestReadOldBIFF2(t *testing.T) {
+	stream := oldRec(0x0009, []byte{2, 0, 0, 0})
+	stream = append(stream, oldRec(0x0002, []byte{0, 0, 0, 0, 0, 0, 0, 42, 0})...)
+	stream = append(stream, oldRec(0x0004, []byte{0, 0, 1, 0, 0, 0, 0, 3, 'o', 'l', 'd'})...)
+	stream = append(stream, oldRec(0x000a, nil)...)
+	s := new(oldTestSink)
+	matched, err := ReadOld(context.Background(), stream, s)
+	if err != nil || !matched {
+		t.Fatalf("ReadOld matched=%v err=%v", matched, err)
+	}
+	if len(s.sheets) != 1 || len(s.cells) != 2 || s.cells[0] != "42" || s.cells[1] != "old" {
+		t.Fatalf("sheets=%v cells=%v", s.sheets, s.cells)
+	}
+}
+func TestReadOldBIFF3FormulaString(t *testing.T) {
+	stream := oldRec(0x0209, []byte{3, 0, 0, 0})
+	formula := make([]byte, 14)
+	formula[0] = 1
+	formula[6] = 0
+	formula[12] = 0xff
+	formula[13] = 0xff
+	stream = append(stream, oldRec(0x0206, formula)...)
+	stream = append(stream, oldRec(0x0207, []byte{2, 0, 'o', 'k'})...)
+	stream = append(stream, oldRec(0x000a, nil)...)
+	s := new(oldTestSink)
+	matched, err := ReadOld(context.Background(), stream, s)
+	if err != nil || !matched || len(s.cells) != 1 || s.cells[0] != "ok" {
+		t.Fatalf("matched=%v err=%v cells=%v", matched, err, s.cells)
+	}
+}
+func TestReadOldDetectsOnlyOldBOF(t *testing.T) {
+	for _, tc := range []struct {
+		id   uint16
+		want bool
+	}{{0x0009, true}, {0x0209, true}, {0x0409, true}, {0x0809, false}} {
+		b := oldRec(tc.id, []byte{1, 0, 0, 0})
+		got, err := ReadOld(context.Background(), b, nil)
+		if err != nil || got != tc.want {
+			t.Fatalf("id=%#x got=%v err=%v", tc.id, got, err)
+		}
+	}
+}

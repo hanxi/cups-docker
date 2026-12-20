@@ -43,6 +43,7 @@ type sink struct {
 	metadata       []worksheet
 	workbookData   []byte
 	biff8          bool
+	oldBIFF        bool
 	codePage       uint16
 	charts         map[int][]pendingChart
 	pictures       map[string][]Picture
@@ -104,30 +105,42 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	container, err := cfb.Open(data)
-	if err != nil {
-		return nil, err
+	workbookData := data
+	oldBIFF, oldErr := biff.ReadOld(ctx, data, nil)
+	// ReadOld is also the format detector. It is run again below with the
+	// rendering sink when it recognizes a raw BIFF2–4 file.
+	if oldErr != nil {
+		return nil, oldErr
 	}
-	stream, ok := officebinary.RootStream(container, "Workbook")
-	if !ok {
-		stream, ok = officebinary.RootStream(container, "Book")
+	var catalog workbookCatalog
+	if oldBIFF {
+		catalog = workbookCatalog{codePage: 1252, sheets: []worksheet{{name: "Sheet1"}}}
+	} else {
+		container, err := cfb.Open(data)
+		if err != nil {
+			return nil, err
+		}
+		stream, ok := officebinary.RootStream(container, "Workbook")
+		if !ok {
+			stream, ok = officebinary.RootStream(container, "Book")
+		}
 		if !ok {
 			return nil, errors.New("legacy Excel workbook stream is missing")
 		}
-	}
-	workbookData, err := stream.Read(64<<20, "Workbook")
-	if err != nil {
-		return nil, err
-	}
-	catalog, err := workbookSheets(workbookData)
-	if err != nil {
-		return nil, err
+		workbookData, err = stream.Read(64<<20, "Workbook")
+		if err != nil {
+			return nil, err
+		}
+		catalog, err = workbookSheets(workbookData)
+		if err != nil {
+			return nil, err
+		}
 	}
 	book := excelize.NewFile()
 	defer book.Close()
 	adapter := &sink{
 		ctx: ctx, book: book, remaining: maxCells, metadata: catalog.sheets, workbookData: workbookData,
-		biff8: catalog.biff8, codePage: catalog.codePage, charts: make(map[int][]pendingChart),
+		biff8: catalog.biff8, oldBIFF: oldBIFF, codePage: catalog.codePage, charts: make(map[int][]pendingChart),
 		pictures: make(map[string][]Picture), pictureGroup: catalog.pictureGroup, pictureCache: make(map[uint32]officeart.Picture),
 		shapes: make(map[string][]Shape), drawingFonts: catalog.drawingFonts, drawingPalette: catalog.drawingPalette,
 		printGrids: make(map[string]bool), printHeadings: make(map[string]bool), printScales: make(map[string]int),
@@ -136,7 +149,13 @@ func Convert(ctx context.Context, data []byte) (*Workbook, error) {
 		columnWidths: make(map[string]ColumnWidths),
 	}
 	if len(catalog.sheets) != 0 {
-		if err := biff.Read(ctx, workbookData, adapter); err != nil {
+		var err error
+		if oldBIFF {
+			_, err = biff.ReadOld(ctx, workbookData, adapter)
+		} else {
+			err = biff.Read(ctx, workbookData, adapter)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -211,6 +230,9 @@ func (s *sink) Sheet(label string) error {
 		}); err != nil {
 			return err
 		}
+	}
+	if s.oldBIFF {
+		return nil // BIFF2–4 have no BIFF5+ page-geometry record sequence.
 	}
 	return s.readSheetGeometry(sheet.offset)
 }

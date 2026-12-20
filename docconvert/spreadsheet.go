@@ -305,6 +305,9 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 	}
 	centerHorizontally := margins.Horizontally != nil && *margins.Horizontally
 	sheet := sheetPagination{l: l, book: book, name: name, label: label, filename: filename, metadata: metadata, rows: rows, drawings: drawings}
+	if metadata.earlyBIFF {
+		sheet.centerAcross = sheet.centerAcrossRanges()
+	}
 	sheet.centerVertically = margins.Vertically != nil && *margins.Vertically
 	sheet.furniture, err = book.GetHeaderFooter(name)
 	if err != nil {
@@ -492,17 +495,28 @@ func sheetDrawings(embedded []worksheetDrawing, area cellRange, gap sheetBand, c
 	return drawings, nil
 }
 
-func sheetMerges(book *excelize.File, name string, area cellRange, strictRows, strictColumns bool, gap sheetBand) (map[int]map[int]cellRange, error) {
+type sheetMerge struct {
+	source, visible cellRange
+	centerAcross    bool
+}
+
+func sheetMerges(book *excelize.File, name string, area cellRange, strictRows bool, gap sheetBand, centerAcross []cellRange) (map[int]map[int]sheetMerge, error) {
 	merges, err := book.GetMergeCells(name, true)
 	if err != nil {
 		return nil, err
 	}
-	rows := make(map[int]map[int]cellRange)
+	ranges := make([]cellRange, 0, len(merges)+len(centerAcross))
 	for _, item := range merges {
 		r, err := readRange(item.GetStartAxis() + ":" + item.GetEndAxis())
 		if err != nil {
 			return nil, err
 		}
+		ranges = append(ranges, r)
+	}
+	ranges = append(ranges, centerAcross...)
+	rows := make(map[int]map[int]sheetMerge)
+	for i, r := range ranges {
+		across := i >= len(merges)
 		if r.bottom < area.top || r.right < area.left || r.top > area.bottom || r.left > area.right {
 			continue
 		}
@@ -510,19 +524,35 @@ func sheetMerges(book *excelize.File, name string, area cellRange, strictRows, s
 			continue
 		}
 		if strictRows && (r.top < area.top || r.bottom > area.bottom) ||
-			strictColumns && (r.left < area.left || r.right > area.right) || gap.first > 0 && r.left <= gap.last && r.right >= gap.first {
+			gap.first > 0 && r.left <= gap.last && r.right >= gap.first {
+			if across {
+				continue
+			}
 			return nil, fmt.Errorf("%w: print boundaries cut across a merged cell", ErrInvalidOfficeDocument)
 		}
-		r = cellRange{max(r.left, area.left), max(r.top, area.top), min(r.right, area.right), min(r.bottom, area.bottom)}
-		for y := r.top; y <= r.bottom; y++ {
-			if rows[y] == nil {
-				rows[y] = make(map[int]cellRange)
+		visible := cellRange{max(r.left, area.left), max(r.top, area.top), min(r.right, area.right), min(r.bottom, area.bottom)}
+		if across {
+			overlap := false
+			for col := visible.left; col <= visible.right; col++ {
+				if _, exists := rows[visible.top][col]; exists {
+					overlap = true
+					break
+				}
 			}
-			for x := r.left; x <= r.right; x++ {
+			if overlap {
+				continue // An explicit merge takes precedence over a cell style.
+			}
+		}
+		merge := sheetMerge{source: r, visible: visible, centerAcross: across}
+		for y := visible.top; y <= visible.bottom; y++ {
+			if rows[y] == nil {
+				rows[y] = make(map[int]sheetMerge)
+			}
+			for x := visible.left; x <= visible.right; x++ {
 				if _, duplicate := rows[y][x]; duplicate {
 					return nil, ErrInvalidOfficeDocument
 				}
-				rows[y][x] = r
+				rows[y][x] = merge
 			}
 		}
 	}

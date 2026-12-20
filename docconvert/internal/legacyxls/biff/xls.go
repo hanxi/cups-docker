@@ -47,6 +47,8 @@ const (
 	AlignRight
 )
 
+const AlignCenterAcross HorizontalAlignment = 6
+
 type cellXF struct {
 	numberFormat uint16
 	hasAlignment bool
@@ -184,6 +186,8 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				style = formats.cellStyle(version, d[4:7])
 			}
 			switch rid {
+			case 0x0001: // BLANK can extend a center-across-selection heading.
+				emit = len(d) >= 7 && HorizontalAlignment(style.alignment&7) == AlignCenterAcross
 			case 2:
 				if len(d) >= 9 {
 					number = float64(binary.LittleEndian.Uint16(d[7:]))
@@ -237,6 +241,8 @@ func ReadOld(ctx context.Context, stream []byte, sink Sink) (bool, error) {
 				style = formats.cellStyle(version, d[4:6])
 			}
 			switch rid {
+			case 0x0201: // BLANK.
+				emit = len(d) >= 6 && HorizontalAlignment(style.alignment&7) == AlignCenterAcross
 			case 0x0203:
 				if len(d) >= 14 {
 					number = math.Float64frombits(binary.LittleEndian.Uint64(d[6:14]))

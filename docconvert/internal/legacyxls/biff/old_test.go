@@ -8,15 +8,38 @@ import (
 )
 
 type oldTestSink struct {
-	sheets []string
-	cells  []string
+	sheets  []string
+	cells   []string
+	formats []CellFormat
 }
 
 func (s *oldTestSink) Sheet(n string) error { s.sheets = append(s.sheets, n); return nil }
-func (s *oldTestSink) Cell(r, c int, v string, _ CellFormat) error {
+func (s *oldTestSink) Cell(r, c int, v string, format CellFormat) error {
 	s.cells = append(s.cells, v)
+	s.formats = append(s.formats, format)
 	return nil
 }
+
+func TestReadOldPreservesOnlyCenterAcrossBlankCells(t *testing.T) {
+	stream := oldRec(0x0409, []byte{0, 0, 0x10, 0})
+	stream = append(stream, oldRec(0x0443, make([]byte, 12))...)
+	xf := make([]byte, 12)
+	xf[4], xf[5] = byte(AlignCenterAcross), 0x10
+	stream = append(stream, oldRec(0x0443, xf)...)
+	stream = append(stream, oldRec(0x0204, []byte{0, 0, 0, 0, 1, 0, 4, 0, 'H', 'e', 'a', 'd'})...)
+	stream = append(stream, oldRec(0x0201, []byte{0, 0, 1, 0, 1, 0})...)
+	stream = append(stream, oldRec(0x0201, []byte{0, 0, 2, 0, 0, 0})...)
+	stream = append(stream, oldRec(0x000a, nil)...)
+	sink := new(oldTestSink)
+	if _, err := ReadOld(t.Context(), stream, sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.cells) != 2 || sink.cells[0] != "Head" || sink.cells[1] != "" ||
+		sink.formats[0].Horizontal != AlignCenterAcross || sink.formats[1].Horizontal != AlignCenterAcross {
+		t.Fatalf("expected the heading and its formatted blank cell, got %q (%+v)", sink.cells, sink.formats)
+	}
+}
+
 func oldRec(id uint16, data []byte) []byte {
 	b := make([]byte, 4+len(data))
 	binary.LittleEndian.PutUint16(b, id)

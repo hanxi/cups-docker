@@ -261,13 +261,16 @@ func (s *sink) Cell(row, column int, value string, format biff.CellFormat) error
 	if err != nil {
 		return err
 	}
-	if s.printScales[s.sheet] > 0 && format.HasAlignment {
+	if format.HasAlignment && (s.printScales[s.sheet] > 0 || s.oldBIFF && format.Horizontal == biff.AlignCenterAcross) {
 		formats := s.cellFormats[s.sheet]
 		if formats == nil {
 			formats = make(map[int]biff.CellFormat)
 			s.cellFormats[s.sheet] = formats
 		}
 		formats[column+1+excelize.MaxColumns*row] = format
+	}
+	if s.oldBIFF && value == "" && format.Horizontal == biff.AlignCenterAcross {
+		return nil // Retain the style without adding a printable blank cell.
 	}
 	return s.book.SetCellStr(s.sheet, cell, value)
 }

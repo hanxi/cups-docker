@@ -206,6 +206,8 @@ func (sheet *sheetPagination) drawXLSXRichCell(cell sheetPlacedCell, left, right
 		l.pdf.SetLineWidth(.25)
 	}()
 	padding := 2 * sheet.scale
+	cutMerge := cell.leftOutside > 0 || cell.rightOutside > 0
+	visibleLeft, visibleRight := left+cell.leftOutside, right-cell.rightOutside
 	for _, line := range cell.richLines {
 		x := left + padding
 		switch cell.alignment {
@@ -215,8 +217,10 @@ func (sheet *sheetPagination) drawXLSXRichCell(cell sheetPlacedCell, left, right
 			x = right - padding - line.width
 		}
 		height := max(sheet.lineHeight, line.size*1.25)
-		if err := l.drawWordRunLine(line, x, y, right-x, height, ""); err != nil {
-			return err
+		if !cutMerge || x < visibleRight && x+line.width > visibleLeft {
+			if err := l.drawWordRunLine(line, x, y, right-x, height, ""); err != nil {
+				return err
+			}
 		}
 		y += height
 	}

@@ -188,7 +188,9 @@ type sheetPagination struct {
 	metadata                   sheetPrintData
 	drawings                   []worksheetDrawing
 	rows                       [][]string
+	centerAcross               []cellRange
 	panes                      []sheetPane
+	columnOffsets              []float64
 	scale, size, lineHeight    float64
 	furniture                  *excelize.HeaderFooterOptions
 	headerOffset, footerOffset float64
@@ -200,16 +202,18 @@ type sheetPagination struct {
 
 type sheetRegion struct {
 	drawings map[int][]worksheetDrawing
-	merges   map[int]map[int]cellRange
+	merges   map[int]map[int]sheetMerge
 }
 
 type sheetPlacedCell struct {
-	r         cellRange
-	lines     []string
-	richLines []wordRunLine
-	clipRight int
-	alignment biff.HorizontalAlignment
-	fontSize  float64
+	r                         cellRange
+	lines                     []string
+	richLines                 []wordRunLine
+	clipRight                 int
+	alignment                 biff.HorizontalAlignment
+	fontSize                  float64
+	leftOutside, rightOutside float64
+	centerAcross              bool
 }
 
 type sheetPaneBlock struct {
@@ -279,14 +283,42 @@ func (sheet *sheetPagination) regions(top, bottom int, strictRows bool) ([]sheet
 		if err != nil {
 			return nil, err
 		}
-		strictColumns := len(sheet.panes) > 1 && (sheet.metadata.printScale == 0 || len(sheet.metadata.columnBreaks) > 0)
-		merges, err := sheetMerges(sheet.book, sheet.name, area, strictRows, strictColumns, pane.gap)
+		merges, err := sheetMerges(sheet.book, sheet.name, area, strictRows, pane.gap, sheet.centerAcross)
 		if err != nil {
 			return nil, err
 		}
 		regions[i] = sheetRegion{drawings, merges}
 	}
 	return regions, nil
+}
+
+func (sheet *sheetPagination) centerAcrossRanges() []cellRange {
+	formats := sheet.metadata.cellFormats
+	var ranges []cellRange
+	for index, format := range formats {
+		if format.Horizontal != biff.AlignCenterAcross {
+			continue
+		}
+		row, col := (index-1)/excelize.MaxColumns+1, (index-1)%excelize.MaxColumns+1
+		if row > len(sheet.rows) {
+			continue
+		}
+		values := sheet.rows[row-1]
+		if col > len(values) || values[col-1] == "" {
+			continue
+		}
+		right := col
+		for right < excelize.MaxColumns && formats[index+right-col+1].Horizontal == biff.AlignCenterAcross {
+			if right < len(values) && values[right] != "" {
+				break
+			}
+			right++
+		}
+		if right > col {
+			ranges = append(ranges, cellRange{col, row, right, row})
+		}
+	}
+	return ranges
 }
 
 func (sheet *sheetPagination) measure(row, blockEnd int, regions []sheetRegion) (sheetRowBlock, error) {
@@ -332,12 +364,15 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 	for y := row; y <= blockEnd; y++ {
 		for col := pane.area.left; col <= pane.area.right; {
 			cell := cellRange{col, y, col, y}
-			if merge, ok := region.merges[y][col]; ok {
-				col = merge.right + 1
-				if y != merge.top {
+			source := cell
+			merge, merged := region.merges[y][col]
+			if merged {
+				cell, source = merge.visible, merge.source
+				col = cell.right + 1
+				if y != cell.top {
 					continue
 				}
-				cell = merge
+				source.top = cell.top // Keep the existing vertical print boundaries.
 			} else {
 				col++
 			}
@@ -353,11 +388,12 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				continue
 			}
 			value := ""
-			if y <= len(sheet.rows) && cell.left <= len(sheet.rows[y-1]) {
-				value = sheet.rows[y-1][cell.left-1]
+			if source.top <= len(sheet.rows) && source.left <= len(sheet.rows[source.top-1]) {
+				value = sheet.rows[source.top-1][source.left-1]
 			}
-			if value == "" && sheet.metadata.missing[cell.left+excelize.MaxColumns*(y-1)] {
-				ref, _ := excelize.CoordinatesToCellName(cell.left, y)
+			index := source.left + excelize.MaxColumns*(source.top-1)
+			if value == "" && sheet.metadata.missing[index] {
+				ref, _ := excelize.CoordinatesToCellName(source.left, source.top)
 				formula, err := sheet.book.GetCellFormula(sheet.name, ref)
 				if err != nil {
 					return err
@@ -365,8 +401,20 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				sheet.l.warnings[OfficeMissingFormulaResult] = true
 				value = "=" + formula
 			}
-			placement := sheetPlacedCell{r: cell}
-			index := cell.left + excelize.MaxColumns*(y-1)
+			placement := sheetPlacedCell{r: cell, centerAcross: merge.centerAcross}
+			cutMerge := source.left != cell.left || source.right != cell.right
+			if cutMerge && value != "" {
+				var err error
+				placement.leftOutside, err = sheet.columnSpanWidth(source.left, cell.left)
+				if err != nil {
+					return err
+				}
+				placement.rightOutside, err = sheet.columnSpanWidth(cell.right+1, source.right+1)
+				if err != nil {
+					return err
+				}
+				width += placement.leftOutside + placement.rightOutside
+			}
 			format, known := sheet.metadata.cellFormats[index]
 			wrapWidth := width - 4*sheet.scale
 			var textHeight float64
@@ -382,6 +430,9 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				}
 			}
 			placement.alignment = format.Horizontal
+			if placement.alignment == biff.AlignCenterAcross {
+				placement.alignment = biff.AlignCenter
+			}
 			size, lineHeight := sheet.size, sheet.lineHeight
 			if format.FontSize > 0 {
 				size = format.FontSize * sheet.scale
@@ -409,15 +460,15 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 				delta := max(0, textHeight+4*sheet.scale-heights[displayRow-row+1])
 				heights[displayRow-row+1] += delta
 			}
-			if len(placement.lines)+len(placement.richLines) > 0 && (sheet.fixedRowGeometry || sheet.metadata.xlsx && !format.Wrap) {
+			if len(placement.lines)+len(placement.richLines) > 0 && (cutMerge || sheet.fixedRowGeometry || sheet.metadata.xlsx && !format.Wrap) {
 				placement.clipRight = cell.right
 				if !format.Wrap && !format.Numeric &&
 					(placement.alignment == biff.AlignGeneral || placement.alignment == biff.AlignLeft) &&
-					cell.left == cell.right && cell.top == cell.bottom {
+					!merged {
 					for next := cell.right + 1; next <= pane.area.right; next++ {
 						if sheet.metadata.formulaCells[next+excelize.MaxColumns*(y-1)] ||
 							(pane.gap.first > 0 && next >= pane.gap.first && next <= pane.gap.last) ||
-							region.merges[y][next] != (cellRange{}) ||
+							region.merges[y][next] != (sheetMerge{}) ||
 							(y <= len(sheet.rows) && next <= len(sheet.rows[y-1]) && sheet.rows[y-1][next-1] != "") {
 							break
 						}
@@ -433,6 +484,23 @@ func (sheet *sheetPagination) measurePane(row, blockEnd int, pane sheetPane, reg
 	}
 	slices.SortStableFunc(paint.drawings, func(a, b worksheetDrawing) int { return cmp.Compare(a.order, b.order) })
 	return nil
+}
+
+func (sheet *sheetPagination) columnSpanWidth(first, end int) (float64, error) {
+	if first == end {
+		return 0, nil
+	}
+	if len(sheet.columnOffsets) == 0 {
+		sheet.columnOffsets = []float64{0}
+	}
+	for col := len(sheet.columnOffsets); col < end; col++ {
+		points, err := sheet.metadata.columnMetrics.points(sheet.book, sheet.name, col)
+		if err != nil {
+			return 0, err
+		}
+		sheet.columnOffsets = append(sheet.columnOffsets, sheet.columnOffsets[col-1]+points)
+	}
+	return (sheet.columnOffsets[end-1] - sheet.columnOffsets[first-1]) * sheet.scale, nil
 }
 
 func (sheet *sheetPagination) plan(area cellRange, title sheetBand, budget *int) ([]sheetPage, error) {
@@ -469,7 +537,7 @@ func (sheet *sheetPagination) plan(area cellRange, title sheetBand, budget *int)
 					blockEnd = max(blockEnd, drawingCells(drawing.anchor).bottom)
 				}
 				for _, merge := range region.merges[y] {
-					blockEnd = max(blockEnd, merge.bottom)
+					blockEnd = max(blockEnd, merge.visible.bottom)
 				}
 			}
 		}
@@ -599,9 +667,19 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 	row, heights := block.row, block.heights
 	for _, cell := range block.panes[paneIndex].cells {
 		x := pane.xs[cell.r.left-pane.area.left]
+		right := pane.xs[cell.r.right-pane.area.left+1]
+		textLeft, textRight := x-cell.leftOutside, right+cell.rightOutside
+		cutMerge := cell.leftOutside > 0 || cell.rightOutside > 0
 		y := sheet.l.y + heights[cell.r.top-row]
 		if sheet.metadata.printGridlines {
-			sheet.l.pdf.RectFromUpperLeft(x, y, pane.xs[cell.r.right-pane.area.left+1]-x, heights[cell.r.bottom-row+1]-heights[cell.r.top-row])
+			height := heights[cell.r.bottom-row+1] - heights[cell.r.top-row]
+			if cell.centerAcross {
+				for col := cell.r.left - pane.area.left; col <= cell.r.right-pane.area.left; col++ {
+					sheet.l.pdf.RectFromUpperLeft(pane.xs[col], y, pane.xs[col+1]-pane.xs[col], height)
+				}
+			} else {
+				sheet.l.pdf.RectFromUpperLeft(x, y, right-x, height)
+			}
 		}
 		padding := 2 * sheet.scale
 		lineHeight := sheet.lineHeight
@@ -623,23 +701,25 @@ func (sheet *sheetPagination) drawBlock(block sheetRowBlock, paneIndex int) erro
 			lineHeight = min(lineHeight, bottom-y)
 		}
 		if len(cell.richLines) > 0 {
-			right := pane.xs[cell.r.right-pane.area.left+1]
-			if err := sheet.drawXLSXRichCell(cell, x, right, y+padding); err != nil {
+			if err := sheet.drawXLSXRichCell(cell, textLeft, textRight, y+padding); err != nil {
 				return err
 			}
 		}
 		for i, line := range cell.lines {
-			left := x + 2*sheet.scale
-			if cell.alignment == biff.AlignCenter || cell.alignment == biff.AlignRight {
+			left := textLeft + 2*sheet.scale
+			if cutMerge || cell.alignment == biff.AlignCenter || cell.alignment == biff.AlignRight {
 				width, err := sheet.l.pdf.MeasureTextWidth(line)
 				if err != nil {
 					return err
 				}
-				right := pane.xs[cell.r.right-pane.area.left+1]
-				if cell.alignment == biff.AlignCenter {
-					left = (x + right - width) / 2
-				} else {
-					left = right - 2*sheet.scale - width
+				switch cell.alignment {
+				case biff.AlignCenter:
+					left = (textLeft + textRight - width) / 2
+				case biff.AlignRight:
+					left = textRight - 2*sheet.scale - width
+				}
+				if cutMerge && (left >= right || left+width <= x) {
+					continue
 				}
 			}
 			if err := sheet.l.line(line, left, y+padding+float64(i)*lineHeight, lineHeight); err != nil {

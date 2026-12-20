@@ -175,7 +175,7 @@ cups-web/
 - **改走 `scanimage` 子进程,不用 hplip 的 `hp-scan`**:hp-scan 依赖容器内 HPLIP daemon,即使补启 `dbus-daemon --system --fork` 仍报 `SANE: Error during device I/O (code=9)`。Debian 标准 SANE 栈(`sane-utils` + `libsane-hpaio`)在同宿主同硬件已验证可用。
 - 与驱动任务不同,扫描**允许并发**——scanimage 无 apt/dpkg 全局锁,同一台扫描仪的独占由 SANE 后端负责。
 - 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程。
-- PDF 走 **PNG → gs 合成**:scanimage 先出临时 PNG,再 `gs -sDEVICE=pdfwrite -dSAFER -dNOPAUSE -dBATCH` 合成 PDF,最后清理临时文件。scanimage 有些后端不支持直接 `--format=pdf`,统一走这一条路径规避驱动差异。
+- PDF 走 **PNG → img2pdf 合成**（issue #114 从 gs 改过来）:scanimage 先出临时 PNG,再 `img2pdf <png> -o <pdf>` 无损嵌入,最后清理临时 PNG。gs 读不了位图（会报 `/syntaxerror in (binary token)`），所以不用 gs。本项目文档转换（Office/OFD→PDF）仍用 LibreOffice/Java,与扫描 PDF 无关。
 - 内存态任务表保留 1 小时,过期只删内存条目,不动 `scan_records` 表与磁盘文件——那属于用户可见资产。
 - 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`;AIO 镜像里 `docker-compose.yml` 设为 `/scans` 并挂 `./.scans` 持久卷)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
 - 命令行注入面:device 名先经 `scanimage -L` 白名单校验,resolution 走 `strconv.Atoi` 环回,mode/format 白名单(Color/Gray/Lineart × png/jpeg/pdf),全部走变参 `exec.CommandContext` 无 shell。

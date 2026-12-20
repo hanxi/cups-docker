@@ -12,7 +12,7 @@ import (
 )
 
 // DecodePowerPointWMF renders the raw Windows metafile stored in a
-// PowerPoint 95 picture slot, including its source pixels and vector paths.
+// binary PowerPoint picture slot, including its source pixels and vector paths.
 func DecodePowerPointWMF(ctx context.Context, data []byte) (Picture, error) {
 	pdf, err := windowsMetafilePDF(ctx, data)
 	return Picture{Vector: pdf}, err

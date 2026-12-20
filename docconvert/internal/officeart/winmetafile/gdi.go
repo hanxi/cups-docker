@@ -74,6 +74,9 @@ type dcState struct {
 	clip      *clip
 	cur       pt
 	clockwise bool
+
+	charExtra  float64
+	spaceExtra float64
 }
 
 // gdi plays drawing records into a picture.
@@ -589,10 +592,21 @@ func (g *gdi) text(at pt, s string, dx []float64, opaqueRect, clipRect *[2]pt) {
 	// stretch: the width the run is drawn to (a font with a width
 	// given: narrowed or widened); width: the run's, for the align
 	stretch := 0.0
-	if f.width > 0 && adv == nil {
-		if nat := textWidth(spec, s, size); nat > 0 {
-			stretch = nat * f.width / (h * 0.5)
+	widthFactor := 1.0
+	if f.width > 0 {
+		widthFactor = f.width / (h * 0.5)
+	}
+	if adv == nil && (g.st.charExtra != 0 || g.st.spaceExtra != 0) {
+		extra, space := g.lenX(g.st.charExtra), g.lenX(g.st.spaceExtra)
+		for _, char := range s {
+			width := textWidth(spec, string(char), size)*widthFactor + extra
+			if char == ' ' {
+				width += space
+			}
+			adv = append(adv, width)
 		}
+	} else if adv == nil && f.width > 0 {
+		stretch = textWidth(spec, s, size) * widthFactor
 	}
 	width := stretch
 	switch {

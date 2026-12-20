@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/hanxi/cups-web/docconvert/internal/officeart"
 	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -165,11 +164,12 @@ func ppt4DocumentSlides(ctx context.Context, stream []byte, file ppt4Stream) ([]
 	if len(menu) >= 48 {
 		userColors = ppt4UserColors(zone(readU32(menu, 4)), file.order)
 	}
-	var picture func(uint16) officeart.Picture
-	if mac {
-		pictureMain := zone(readU32(document, 74))
-		picture = ppt4MacPictureReader(ctx, zone(readU32(pictureMain, 0)), zone)
+	pictureMain := zone(readU32(document, 74))
+	var pictureTable []byte
+	if tableID := readU32(pictureMain, 0); len(pictureMain) == 16 && tableID != 0 {
+		pictureTable = zone(tableID)
 	}
+	picture := ppt4PictureReader(ctx, pictureTable, zone, file.order, version)
 	originX, originY := -math.Min(pageLeft, pageRight), -math.Min(pageTop, pageBottom)
 	var master []Element
 	var masterPalette []byte

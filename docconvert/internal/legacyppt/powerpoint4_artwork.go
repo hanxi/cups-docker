@@ -17,12 +17,12 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 	var elements []Element
 	mac := order == binary.BigEndian
 	polygons := ppt4PolygonStream{data: polygonData}
-	formatSize, formatFlag := 26, byte(4)
+	formatSize, formatFlag, pictureFlag := 26, byte(4), byte(2)
 	if version == 3 {
 		formatSize = 20
 	}
 	if mac {
-		formatFlag = 0x20
+		formatFlag, pictureFlag = 0x20, 0x40
 	}
 	if len(frames)%ppt4FrameSize == 0 && len(frames)/ppt4FrameSize <= 16384 {
 		paint := ppt4GroupPaintOrder(frames, order, version)
@@ -148,7 +148,7 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 				}
 				elements = append(elements, item)
 			}
-			if picture != nil && frame[2]&0x40 != 0 {
+			if frameType == 1 && picture != nil && frame[2]&pictureFlag != 0 {
 				if image := picture(order.Uint16(frame[28:])); !image.Empty() {
 					elements = append(elements, Element{
 						Image: image, Width: width, Height: height,

@@ -166,6 +166,7 @@ func (e *pdfEmitter) text(t *textRun) {
 	ps := pieces(t.Font, t.Text)
 	natural := naturalWidth(t, ps)
 	want := t.Width
+	perGlyph := len(t.Advances) == utf8.RuneCountInString(t.Text) && len(t.Advances) != 0
 	if t.Advances != nil {
 		want = 0
 		for _, a := range t.Advances {
@@ -173,7 +174,7 @@ func (e *pdfEmitter) text(t *textRun) {
 		}
 	}
 	hs := 1.0
-	if want > 0 && natural > 0 {
+	if !perGlyph && want > 0 && natural > 0 {
 		hs = want / natural
 	}
 	if !finite(hs) || hs <= 0 {
@@ -185,10 +186,35 @@ func (e *pdfEmitter) text(t *textRun) {
 	e.raw("%s %s %s %s %s %s cm", num(hs*cs), num(-hs*sn), num(-sn), num(-cs), num(t.Origin.X), num(t.Origin.Y))
 	x := 0.0
 	o := pdfw.TextOptions{CharSpacing: t.Spacing}
+	at := 0
 	for _, pc := range ps {
 		f := e.doc.AddFont(pc.File)
-		e.pg.ShowGlyphs(f, t.Size, x, e.pg.H, f.Glyphs(pc.Text), o)
-		x += pc.Width*t.Size + t.Spacing*float64(utf8.RuneCountInString(pc.Text))
+		glyphs := f.Glyphs(pc.Text)
+		width := pc.Width*t.Size + t.Spacing*float64(len(glyphs))
+		marked := false
+		if perGlyph {
+			width = 0
+			for i := range glyphs {
+				advance := t.Advances[at+i]
+				glyphs[i].Advance = (advance - t.Spacing) * 1000 / t.Size
+				width += advance
+			}
+			at += len(glyphs)
+			// Readers can infer spaces from a large gap in justified text.
+			// Printable ASCII can use PDFDocEncoding directly.
+			marked = strings.IndexFunc(pc.Text, func(r rune) bool { return r < ' ' || r > '~' }) < 0
+			if marked {
+				e.pg.BeginMarked("Span", fmt.Sprintf("<< /ActualText <%x> >>", pc.Text))
+			}
+		}
+		e.pg.ShowGlyphs(f, t.Size, x, e.pg.H, glyphs, o)
+		if marked {
+			e.pg.EndMarked()
+		}
+		x += width
+	}
+	if perGlyph {
+		natural = x
 	}
 	// the lines under and through, in text space
 	th := math.Max(t.Size*0.06, 0.3)

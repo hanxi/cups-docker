@@ -3,6 +3,7 @@ package winmetafile
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
@@ -26,10 +27,27 @@ func TestRenderWMFWithBundledFont(t *testing.T) {
 	copy(font[18:], "Arial")
 	wmf = append(wmf, record(0x02fb, font)...)
 	wmf = append(wmf, record(0x012d, []byte{0, 0})...)
-	wmf = append(wmf, record(0x0521, []byte{3, 0, 'J', 'a', 'n', 0, 16, 0, 8, 0})...)
+	wmf = append(wmf, record(0x0412, []byte{1, 0, 1, 0, 1, 0, 2, 0})...) // Double horizontal viewport extent.
+	wmf = append(wmf, record(0x0108, []byte{1, 0})...)
+	wmf = append(wmf, record(0x020A, []byte{1, 0, 3, 0})...)
+	wmf = append(wmf, record(0x0521, []byte{6, 0, 'J', 'a', 'n', ' ', '9', '3', 16, 0, 8, 0})...)
 	wmf = append(wmf, record(0, nil)...)
 	le.PutUint32(wmf[6:], uint32(len(wmf)/2))
 
+	picture, err := decode(wmf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(picture.ops) != 1 || picture.ops[0].Text == nil {
+		t.Fatal("expected one text operation")
+	}
+	label := picture.ops[0].Text
+	if label.Origin.X != 12 || len(label.Advances) != 6 {
+		t.Fatalf("viewport or character spacing missing: %+v", label)
+	}
+	if gap := label.Advances[3] - textWidth(label.Font, " ", label.Size); math.Abs(gap-6) > 1e-8 {
+		t.Errorf("space received %.3f pt of extra spacing, want 6 pt", gap)
+	}
 	var output bytes.Buffer
 	if err := RenderPDF(wmf, &output); err != nil {
 		t.Fatal(err)
@@ -50,7 +68,7 @@ func TestRenderWMFWithBundledFont(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value.Text != "Jan" {
+	if value.Text != "Jan 93" {
 		t.Fatalf("chart label = %q", value.Text)
 	}
 	if bounds := value.Bounds; bounds.Y0 < 0 || bounds.Y1 > 26 {

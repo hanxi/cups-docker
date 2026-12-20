@@ -139,9 +139,17 @@ func init() {
 		0x0103: func(p *wmfPlayer, r *reader) { p.st.mapMode = int(r.u16()); p.changed() },
 		0x0104: func(p *wmfPlayer, r *reader) { p.st.rop2 = int(r.u16()) },
 		0x0106: func(p *wmfPlayer, r *reader) { p.st.polyFill = int(r.u16()) },
+		0x0108: func(p *wmfPlayer, r *reader) { p.st.charExtra = float64(r.u16()) },
 		0x012E: func(p *wmfPlayer, r *reader) { p.st.align = uint32(r.u16()) },
 		0x0201: func(p *wmfPlayer, r *reader) { p.st.bk = colorRef(r) },
 		0x0209: func(p *wmfPlayer, r *reader) { p.st.text = colorRef(r) },
+		0x020A: func(p *wmfPlayer, r *reader) { // SETTEXTJUSTIFICATION
+			count, extra := float64(r.u16()), float64(r.u16())
+			p.st.spaceExtra = 0
+			if count > 0 {
+				p.st.spaceExtra = extra / count
+			}
+		},
 		0x020B: func(p *wmfPlayer, r *reader) {
 			y, x := r.i16(), r.i16()
 			p.st.winOrg = pt{float64(x), float64(y)}
@@ -161,6 +169,13 @@ func init() {
 			yd, yn, xd, xn := float64(r.i16()), float64(r.i16()), float64(r.i16()), float64(r.i16())
 			p.st.winExt = pt{p.st.winExt.X * xn / nz(xd), p.st.winExt.Y * yn / nz(yd)}
 			p.changed()
+		},
+		0x0412: func(p *wmfPlayer, r *reader) { // SCALEVIEWPORTEXT
+			yd, yn, xd, xn := float64(r.i16()), float64(r.i16()), float64(r.i16()), float64(r.i16())
+			if !r.bad && xd != 0 && yd != 0 && xn != 0 && yn != 0 {
+				p.st.vpExt = pt{p.st.vpExt.X * xn / xd, p.st.vpExt.Y * yn / yd}
+				p.changed()
+			}
 		},
 		0x001E: func(p *wmfPlayer, _ *reader) { p.save() },
 		0x0127: func(p *wmfPlayer, r *reader) { p.restore(int(r.i16())) },

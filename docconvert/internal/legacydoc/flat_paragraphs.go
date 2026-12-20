@@ -181,6 +181,7 @@ func flatWordParaStyles(data []byte, word1 bool) (*[256]paraProps, error) {
 			p.pagination = parent.pagination
 			p.alignment = parent.alignment
 			p.leftIndent, p.rightIndent, p.firstLineIndent = parent.leftIndent, parent.rightIndent, parent.firstLineIndent
+			p.topRule, p.bottomRule = parent.topRule, parent.bottomRule
 			p.fontSize, p.font, p.emphasis = parent.fontSize, parent.font, parent.emphasis
 		}
 		ch := applyFlatWordCharacter(characterGroups[style], word1, wordCharacterProperties{
@@ -260,6 +261,14 @@ func readFlatParaSprms(p paraProps, data []byte) (paraProps, error) {
 			p.spacing.before, p.spacing.hasBefore = le.Uint16(operand), true
 		case 22:
 			p.spacing.after, p.spacing.hasAfter = le.Uint16(operand), true
+		case 30:
+			p.topRule = flatWordRule10(le.Uint16(operand))
+		case 32:
+			p.bottomRule = flatWordRule10(le.Uint16(operand))
+		case 38:
+			p.topRule = flatWordRule(le.Uint16(operand))
+		case 40:
+			p.bottomRule = flatWordRule(le.Uint16(operand))
 		case 51:
 			p.pagination.override(controlWidowsAndOrphans, operand[0] != 0)
 		}

@@ -19,16 +19,21 @@ func (l *layout) measureWordBodyLines(block legacydoc.Block, width float64) ([]w
 	for i, line := range lines {
 		heights[i] = block.LineHeight(line.size, 1.45)
 	}
+	if len(heights) > 0 {
+		heights[0] += block.TopRule.Width + block.TopRule.Gap
+		heights[len(heights)-1] += block.BottomRule.Width + block.BottomRule.Gap
+	}
 	return lines, heights, nil
 }
 
-func (l *layout) drawWordParagraphWithWidowControl(block legacydoc.Block, pageHasBody bool) error {
+func (l *layout) drawWordBodyLines(block legacydoc.Block, pageHasBody bool) error {
 	width := l.width - l.left - l.right
 	lines, heights, err := l.measureWordBodyLines(block, width)
 	if err != nil {
 		return err
 	}
 	initialPage := l.pdf.GetNumberOfPages()
+	firstLine := true
 	for len(lines) != 0 {
 		if err := l.ensurePageSpace(heights[0]); err != nil {
 			return err
@@ -36,7 +41,7 @@ func (l *layout) drawWordParagraphWithWidowControl(block legacydoc.Block, pageHa
 		room := l.height - l.bottom - l.y - l.pageNoteHeight
 		freshRoom := l.height - l.bottom - l.top
 		canMove := pageHasBody && initialPage == l.pdf.GetNumberOfPages()
-		fit := wordParagraphPageLines(heights, room, freshRoom, canMove)
+		fit := wordParagraphPageLines(heights, room, freshRoom, canMove, block.WidowControl)
 		if fit == 0 {
 			if err := l.page(); err != nil {
 				return err
@@ -44,10 +49,20 @@ func (l *layout) drawWordParagraphWithWidowControl(block legacydoc.Block, pageHa
 			continue
 		}
 		for i, line := range lines[:fit] {
-			if err := l.drawWordRunLine(line, l.left, l.y, width, heights[i], block.Alignment); err != nil {
+			if firstLine {
+				l.drawWordRule(block.TopRule, l.left, l.y, width, block.LeftIndent, block.RightIndent, false)
+				l.y += block.TopRule.Width + block.TopRule.Gap
+				firstLine = false
+			}
+			lineHeight := block.LineHeight(line.size, 1.45)
+			if err := l.drawWordRunLine(line, l.left, l.y, width, lineHeight, block.Alignment); err != nil {
 				return err
 			}
-			l.y += heights[i]
+			l.y += lineHeight
+			if i+1 == len(lines) {
+				l.drawWordRule(block.BottomRule, l.left, l.y, width, block.LeftIndent, block.RightIndent, true)
+				l.y += block.BottomRule.Width + block.BottomRule.Gap
+			}
 		}
 		lines, heights = lines[fit:], heights[fit:]
 		if len(lines) != 0 {
@@ -61,13 +76,13 @@ func (l *layout) drawWordParagraphWithWidowControl(block legacydoc.Block, pageHa
 
 // Prefer at least two lines on both sides of a page break when the page can
 // hold them. A three-line paragraph that would split 2/1 moves as a unit.
-func wordParagraphPageLines(heights []float64, room, freshRoom float64, canMove bool) int {
+func wordParagraphPageLines(heights []float64, room, freshRoom float64, canMove, widowControl bool) int {
 	fit := 0
 	for fit < len(heights) && heights[fit] <= room+1e-8 {
 		room -= heights[fit]
 		fit++
 	}
-	if fit == 0 || fit == len(heights) {
+	if !widowControl || fit == 0 || fit == len(heights) {
 		return fit
 	}
 	if fit == 1 && canMove && heights[0]+heights[1] <= freshRoom {

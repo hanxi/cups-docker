@@ -602,6 +602,7 @@ type paraProps struct {
 	alignment                 string
 	leftIndent, rightIndent   int16 // Twips.
 	firstLineIndent           int16 // Relative to leftIndent.
+	topRule, bottomRule       ParagraphRule
 	spacing                   paragraphSpacing
 	tabs                      []TabStop
 	tabChanges                []tabChange

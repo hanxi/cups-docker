@@ -30,6 +30,7 @@ type Block struct {
 	DefaultTab               float64 // Points between automatic tab stops.
 	LeftIndent, FirstIndent  float64 // Points from the left margin.
 	RightIndent              float64 // Points from the right margin.
+	TopRule, BottomRule      ParagraphRule
 	LineSpacing              LineSpacing
 	SingleLineHeightScale    float64 // Zero when the source font metrics are unavailable.
 	PageBreakBefore          bool
@@ -214,6 +215,7 @@ func (d *document) paragraphs(ctx context.Context, start, end int, header, colum
 		block.LeftIndent = float64(props.leftIndent) / 20
 		block.FirstIndent = float64(int(props.leftIndent)+int(props.firstLineIndent)) / 20
 		block.RightIndent = float64(props.rightIndent) / 20
+		block.TopRule, block.BottomRule = props.topRule, props.bottomRule
 		if preserveTabs && strings.ContainsRune(block.Text, '\t') {
 			block.Tabs, block.DefaultTab = props.tabs, defaultTab
 		}

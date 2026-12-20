@@ -229,8 +229,8 @@ func (l *layout) renderLegacyWord(sections []legacydoc.Section, totalPages int) 
 				err = notes.paragraph(p)
 				l.y += p.AfterSpacing
 			} else {
-				if p.WidowControl && len(l.wordPictureBands) == 0 {
-					err = l.drawWordParagraphWithWidowControl(p, beforeGap > l.top)
+				if len(l.wordPictureBands) == 0 && (p.WidowControl || p.TopRule.Width > 0 || p.BottomRule.Width > 0) {
+					err = l.drawWordBodyLines(p, beforeGap > l.top)
 				} else if len(p.FontSizes) != 0 {
 					err = l.drawMixedWordParagraph(p)
 				} else {

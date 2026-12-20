@@ -234,14 +234,20 @@ func (l *layout) wordKeepHeight(blocks []legacydoc.Block, first int, width, page
 				return 0, err
 			}
 			height += row.height
-		case protectWidows && block.WidowControl && firstLineOnly:
+		case block.TopRule.Width > 0 || block.BottomRule.Width > 0 || protectWidows && block.WidowControl && firstLineOnly:
 			_, heights, err := l.measureWordBodyLines(block, width)
 			if err != nil {
 				return 0, err
 			}
-			count := min(2, len(heights))
-			if len(heights) == 3 {
-				count = 3
+			count := len(heights)
+			if firstLineOnly {
+				count = min(1, len(heights))
+				if block.WidowControl && protectWidows {
+					count = min(2, len(heights))
+					if len(heights) == 3 {
+						count = 3
+					}
+				}
 			}
 			for _, lineHeight := range heights[:count] {
 				height += lineHeight

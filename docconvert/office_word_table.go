@@ -20,6 +20,10 @@ type wordItem struct {
 	fontSize        float64
 	runLine         *wordRunLine
 	row             *wordRow
+	rule            legacydoc.ParagraphRule
+	ruleLeftIndent  float64
+	ruleRightIndent float64
+	ruleBelowText   bool
 }
 
 type wordCell struct {
@@ -106,7 +110,20 @@ func (l *layout) measureSpacedWordBlock(blocks []legacydoc.Block, index int, wid
 	if err != nil || len(items) == 0 {
 		return items, height, err
 	}
-	before, after := wordSpaceBefore(blocks, index), blocks[index].AfterSpacing
+	block := blocks[index]
+	if block.TopRule.Width != 0 {
+		top := wordItem{rule: block.TopRule, height: block.TopRule.Width + block.TopRule.Gap,
+			ruleLeftIndent: block.LeftIndent, ruleRightIndent: block.RightIndent}
+		items = append([]wordItem{top}, items...)
+		height += top.height
+	}
+	if block.BottomRule.Width != 0 {
+		bottom := wordItem{rule: block.BottomRule, height: block.BottomRule.Width + block.BottomRule.Gap,
+			ruleLeftIndent: block.LeftIndent, ruleRightIndent: block.RightIndent, ruleBelowText: true}
+		items = append(items, bottom)
+		height += bottom.height
+	}
+	before, after := wordSpaceBefore(blocks, index), block.AfterSpacing
 	items[0].before = before
 	items[len(items)-1].after = after
 	return items, height + before + after, nil
@@ -121,7 +138,9 @@ func (l *layout) drawWordItems(items []wordItem, left, y, width float64) (float6
 		} else if item.alignment == "right" {
 			x += max(0, width-item.width)
 		}
-		if item.row != nil {
+		if item.rule.Width != 0 {
+			l.drawWordRule(item.rule, left, y, width, item.ruleLeftIndent, item.ruleRightIndent, item.ruleBelowText)
+		} else if item.row != nil {
 			if err := l.drawWordRow(*item.row, x, y); err != nil {
 				return 0, err
 			}
@@ -131,7 +150,7 @@ func (l *layout) drawWordItems(items []wordItem, left, y, width float64) (float6
 				return 0, err
 			}
 		} else if item.runLine != nil {
-			if err := l.drawWordRunLine(*item.runLine, x, y, width, item.height, ""); err != nil {
+			if err := l.drawWordRunLine(*item.runLine, left, y, width, item.height, item.alignment); err != nil {
 				return 0, err
 			}
 		} else {

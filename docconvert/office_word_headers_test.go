@@ -4,12 +4,54 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"os"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestEarlyWordCorpusKeepsTitleAndFooterRulesAsVectors(t *testing.T) {
+	source, err := os.ReadFile("testdata/legacy/newsslid.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	var output bytes.Buffer
+	converter := NewOfficeConverter(goregular.TTF, "")
+	if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, "doc", "newsslid.doc"); err != nil {
+		t.Fatal(err)
+	}
+	document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer document.Close()
+	for i, widths := range [][]float64{{6}, {1.5, 2.25}} {
+		page, err := document.Page(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := page.DisplayList(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := make(map[float64]bool)
+		for _, item := range list.Items {
+			if path, ok := item.(*displaylist.Path); ok && path.Stroke != nil &&
+				len(path.Segments) == 2 && path.Bounds.X1-path.Bounds.X0 >= 440 {
+				rules[path.Line.Width] = true
+			}
+		}
+		for _, width := range widths {
+			if !rules[width] {
+				t.Errorf("page %d is missing its %.2f pt vector rule: %v", i+1, width, rules)
+			}
+		}
+	}
+}
 
 func TestLegacyWordFooterPositionsMixedSizeTextAndPageFieldsAtTabStops(t *testing.T) {
 	ctx := t.Context()

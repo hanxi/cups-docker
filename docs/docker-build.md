@@ -119,6 +119,8 @@ PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保
 
 Macintosh PP40 使用大端区域目录和 MacRoman 文字。转换保留幻灯片顺序、页面尺寸、文字位置及解析到的配色、基本矢量形状和 QuickDraw 图片。牛津样例第 12、13 页的正文只有图片，现已输出，并且第 2 页的母版页脚、自动日期和页码均可搜索。PowerPoint 3/4 使用保存的端点、配色和笔宽绘制实线、支持的点划线、复合线及三角箭头。牛津样例第 26 至 29 页恢复了 59 条矢量线，包括第 27 页的点线和第 28 页的单端箭头。母版段落样式继承、组级效果、图案描边和部分 QuickDraw 操作仍需支持。
 
+PowerPoint 3/4 的独立弧形按保存的起始角和扫角输出为贝塞尔曲线。无填充时保留开放弧线，有填充时保留闭合扇形，完整一周保留为椭圆。渐变和双色图案保持矢量，沿曲线的细分轮廓裁切。测试覆盖大端和小端记录。另在牛津样例的临时副本中加入弧形记录，使用 LibreOffice 对照弧线和扇形。 [libmwaw 源码](https://deb.debian.org/debian/pool/main/libm/libmwaw/libmwaw_0.3.23.orig.tar.xz)
+
 QuickDraw 图表中的圆弧、扇区和椭圆以 PDF 矢量路径输出。MacRoman 标签使用 PDF 基础字体替代原字体，并通过 Unicode 映射保留文字搜索。 [Inside Macintosh: QuickDraw](https://dev.os9.ca/techpubs/mac/QuickDraw/QuickDraw-461.html)
 
 旧版 PPT 按 OfficeArt 保存的箭头肩部和箭杆位置绘制右箭头，沿用图形的镜像、填充和描边。QuickDraw 线条支持矩形画笔。 [OfficeArt preset shape types](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/9c0c5c01-9e90-41aa-ba15-477dacb4cc8e)

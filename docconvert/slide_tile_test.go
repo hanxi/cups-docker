@@ -65,6 +65,66 @@ func TestLegacySlideNativePatternClipsToPolygon(t *testing.T) {
 	}
 }
 
+func TestLegacySlideClipsPatternAndGradientToCubicSector(t *testing.T) {
+	ctx := t.Context()
+	l, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.width, l.height = 150, 96
+	if err := l.page(); err != nil {
+		t.Fatal(err)
+	}
+	shape := legacyppt.Element{
+		Width: 48, Height: 48, Transform: slidegeom.Translate(12, 12),
+		Tile: &legacyppt.TileFill{Pattern: true, Mask: &[8]byte{255, 255, 255, 255}, Foreground: 0xff, Back: 0xff00},
+		Paths: []slidegeom.Path{{Segments: []slidegeom.Segment{
+			{Op: slidegeom.MoveTo, Points: [3]slidegeom.Point{{X: .5, Y: .5}}},
+			{Op: slidegeom.LineTo, Points: [3]slidegeom.Point{{X: 1, Y: .5}}},
+			{Op: slidegeom.CubicTo, Points: [3]slidegeom.Point{{X: 1, Y: .224}, {X: .776}, {X: .5}}},
+			{Op: slidegeom.ClosePath},
+		}}},
+	}
+	if err := l.drawLegacySlideElement(shape, nil); err != nil {
+		t.Fatal(err)
+	}
+	shape.Transform = slidegeom.Translate(78, 12)
+	shape.Tile = nil
+	shape.Gradient = &legacyppt.LinearGradient{Stops: []legacyppt.GradientStop{{Position: 0, Color: 0xff0000}, {Position: 1, Color: 0xff0000}}}
+	if err := l.drawLegacySlideElement(shape, nil); err != nil {
+		t.Fatal(err)
+	}
+	var result, rendered bytes.Buffer
+	if err := l.write(&result); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(result.Bytes(), []byte("/Subtype /Image")) || !bytes.Contains(result.Bytes(), []byte("/PatternType 1")) ||
+		!bytes.Contains(result.Bytes(), []byte("/ShadingType 2")) {
+		t.Fatal("expected vector pattern and shading resources")
+	}
+	if _, err := RenderPDFPagePNG(ctx, bytes.NewReader(result.Bytes()), int64(result.Len()), &rendered, 1, 96); err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(&rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	for _, pixel := range []struct {
+		x, y int
+		want color.NRGBA
+	}{
+		{55, 38, color.NRGBA{G: 255, A: 255}},
+		{77, 18, white},
+		{143, 38, color.NRGBA{B: 255, A: 255}},
+		{165, 18, white},
+	} {
+		if got := color.NRGBAModel.Convert(img.At(pixel.x, pixel.y)); got != pixel.want {
+			t.Errorf("pixel (%d, %d) = %v, want %v", pixel.x, pixel.y, got, pixel.want)
+		}
+	}
+}
+
 func TestLegacySlideTilesAndSlideFill(t *testing.T) {
 	red := color.NRGBA{R: 255, A: 255}
 	green := color.NRGBA{G: 255, A: 255}

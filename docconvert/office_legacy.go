@@ -629,32 +629,36 @@ func (l *layout) legacySlideArtwork(box legacyppt.Element, x, y, scale float64) 
 }
 
 func (l *layout) drawLegacyShapeTile(box legacyppt.Element, x, y, scale float64) error {
-	if box.Tile.Mask != nil && box.Kind != legacyppt.Rectangle {
-		points := legacyShapeClipPoints(box, x, y)
-		if len(points) < 3 {
-			return legacyppt.ErrUnsupportedLayout
-		}
-		l.pdf.SaveGraphicsState()
-		defer l.pdf.RestoreGraphicsState()
-		l.pdf.ClipPolygon(points)
+	fill := func() error {
+		return l.drawOfficeTile(box.Image, *box.Tile, x, y, box.Width, box.Height, 1/scale, legacyppt.ErrUnsupportedLayout)
 	}
-	return l.drawOfficeTile(box.Image, *box.Tile, x, y, box.Width, box.Height, 1/scale, legacyppt.ErrUnsupportedLayout)
+	if box.Tile.Mask != nil {
+		return l.drawLegacyClippedFill(box, x, y, fill)
+	}
+	return fill()
 }
 
 func (l *layout) drawLegacyShapeGradient(box legacyppt.Element, x, y float64) error {
-	if box.Kind != legacyppt.Rectangle {
-		points := legacyShapeClipPoints(box, x, y)
-		if len(points) < 3 {
-			return legacyppt.ErrUnsupportedLayout
+	return l.drawLegacyClippedFill(box, x, y, func() error {
+		if box.Rectangular != nil {
+			return l.drawRectangularFill(box.Rectangular, x, y, box.Width, box.Height)
 		}
-		l.pdf.SaveGraphicsState()
-		defer l.pdf.RestoreGraphicsState()
-		l.pdf.ClipPolygon(points)
+		return l.drawLinearFill(box.Gradient, x, y, box.Width, box.Height)
+	})
+}
+
+func (l *layout) drawLegacyClippedFill(box legacyppt.Element, x, y float64, fill func() error) error {
+	if box.Kind == legacyppt.Rectangle {
+		return fill()
 	}
-	if box.Rectangular != nil {
-		return l.drawRectangularFill(box.Rectangular, x, y, box.Width, box.Height)
+	points := legacyShapeClipPoints(box, x, y)
+	if len(points) < 3 {
+		return legacyppt.ErrUnsupportedLayout
 	}
-	return l.drawLinearFill(box.Gradient, x, y, box.Width, box.Height)
+	l.pdf.SaveGraphicsState()
+	defer l.pdf.RestoreGraphicsState()
+	l.pdf.ClipPolygon(points)
+	return fill()
 }
 
 func legacyShapeClipPoints(box legacyppt.Element, x, y float64) []gopdf.Point {
@@ -662,17 +666,45 @@ func legacyShapeClipPoints(box legacyppt.Element, x, y float64) []gopdf.Point {
 		return legacyPrimitivePoints(box.Kind, x, y, box.Width, box.Height)
 	}
 	points := make([]gopdf.Point, 0, len(box.Paths[0].Segments))
+	position := func(p slidegeom.Point) gopdf.Point {
+		return gopdf.Point{X: x + p.X*box.Width, Y: y + p.Y*box.Height}
+	}
 	for _, segment := range box.Paths[0].Segments {
+		p := segment.Points
 		switch segment.Op {
 		case slidegeom.MoveTo, slidegeom.LineTo:
-			p := segment.Points[0]
-			points = append(points, gopdf.Point{X: x + p.X*box.Width, Y: y + p.Y*box.Height})
+			points = append(points, position(p[0]))
+		case slidegeom.CubicTo:
+			if len(points) == 0 {
+				return nil
+			}
+			points = appendLegacyClipCurve(points, points[len(points)-1], position(p[0]), position(p[1]), position(p[2]), 0)
 		case slidegeom.ClosePath:
 		default:
 			return nil
 		}
 	}
 	return points
+}
+
+// ClipPolygon takes line segments. Subdivide in PDF points so the clip
+// follows the cubic even on a large slide, with a fixed recursion limit.
+func appendLegacyClipCurve(points []gopdf.Point, start, first, second, end gopdf.Point, depth int) []gopdf.Point {
+	const tolerance = 0.05
+	dx, dy := (end.X-start.X)/3, (end.Y-start.Y)/3
+	firstError := math.Hypot(first.X-start.X-dx, first.Y-start.Y-dy)
+	secondError := math.Hypot(second.X-end.X+dx, second.Y-end.Y+dy)
+	if depth >= 8 || max(firstError, secondError) <= tolerance {
+		return append(points, end)
+	}
+	mid := func(a, b gopdf.Point) gopdf.Point {
+		return gopdf.Point{X: (a.X + b.X) / 2, Y: (a.Y + b.Y) / 2}
+	}
+	a, b, c := mid(start, first), mid(first, second), mid(second, end)
+	d, e := mid(a, b), mid(b, c)
+	middle := mid(d, e)
+	points = appendLegacyClipCurve(points, start, a, d, middle, depth+1)
+	return appendLegacyClipCurve(points, middle, e, c, end, depth+1)
 }
 
 func (l *layout) drawLegacySlideGeometry(kind uint16, style legacyppt.ShapeStyle, x, y, w, h float64) {

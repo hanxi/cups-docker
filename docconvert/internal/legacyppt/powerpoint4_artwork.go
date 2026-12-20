@@ -51,7 +51,7 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 			if masterPlaceholders != nil && (uint16(frameIndex) == masterPlaceholders[0] || uint16(frameIndex) == masterPlaceholders[1]) {
 				continue
 			}
-			if frameType > 2 {
+			if frameType > 3 {
 				continue
 			}
 			hasText := order.Uint16(frame[2:])&1 != 0
@@ -103,8 +103,12 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 					style.Stroke, style.Stroked, style.StrokeWidth = color, true, 1
 				}
 			}
-			if frameType == 2 {
-				kind, paths, degrees, flipH, ok = 0, polygon, 0, false, len(polygon) != 0
+			if frameType == 2 || frameType == 3 {
+				paths = polygon
+				if frameType == 3 {
+					paths = ppt4Arc(frame, order, fillMode >= 1 && fillMode <= 4)
+				}
+				kind, degrees, flipH, ok = 0, 0, false, len(paths) != 0
 				stroke, visible := ppt4Stroke(frame, order, version, palette)
 				style.Stroke, style.Stroked, style.StrokeWidth, style.StrokeDashes = stroke.Stroke, visible, stroke.StrokeWidth, stroke.StrokeDashes
 			}
@@ -123,7 +127,7 @@ func ppt4FrameAndTextElements(frames, formats, polygonData []byte, blocks []ppt4
 			var gradient *LinearGradient
 			var rectangular *RectangularGradient
 			var tile *TileFill
-			fillable := frameType != 2 || len(paths) != 0 && !paths[0].NoFill
+			fillable := frameType < 2 || len(paths) != 0 && !paths[0].NoFill
 			if !fillable {
 				style.Filled = false
 			} else if fillMode == 3 {

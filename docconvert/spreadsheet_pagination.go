@@ -710,6 +710,9 @@ func (l *layout) drawWorksheetObject(drawing worksheetDrawing, rect chartRect, s
 	if drawing.chart != nil {
 		return l.sheetChart(*drawing.chart, rect)
 	}
+	if drawing.markup != nil {
+		return l.drawWorksheetMarkup(*drawing.markup, rect, scale)
+	}
 	if drawing.shape != nil {
 		return l.drawWorksheetShape(*drawing.shape, rect, scale)
 	}

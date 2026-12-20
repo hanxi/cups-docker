@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Compare native and browser legacy Office output
+      - name: Compare native and browser Office and OFD output
         env:
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local

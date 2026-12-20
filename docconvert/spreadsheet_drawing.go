@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/hanxi/cups-web/docconvert/internal/sheetplot"
+	"github.com/hanxi/cups-web/docconvert/internal/slidegeom"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -31,7 +32,9 @@ type sheetDrawingAnchor struct {
 	Client struct {
 		Print *bool `xml:"fPrintsWithSheet,attr"`
 	} `xml:"clientData"`
-	Frame *struct {
+	Shape   *sheetDrawingShape   `xml:"sp"`
+	Picture *sheetDrawingPicture `xml:"pic"`
+	Frame   *struct {
 		Graphic struct {
 			Data struct {
 				Chart *struct {
@@ -47,6 +50,26 @@ type sheetDrawingAnchor struct {
 	} `xml:"graphicFrame"`
 }
 
+type sheetDrawingShape struct {
+	pptShape
+	Properties sheetDrawingProperties `xml:"nvSpPr>cNvPr"`
+}
+
+type sheetDrawingPicture struct {
+	pptShape
+	Properties sheetDrawingProperties `xml:"nvPicPr>cNvPr"`
+}
+
+type sheetDrawingProperties struct {
+	Hidden bool `xml:"hidden,attr"`
+}
+
+type worksheetMarkupDrawing struct {
+	shape   pptShape
+	files   map[string]*zip.File
+	targets map[string]packageTarget
+}
+
 type drawingMarker struct {
 	Column    int   `xml:"col"`
 	Row       int   `xml:"row"`
@@ -54,77 +77,122 @@ type drawingMarker struct {
 	RowEMU    int64 `xml:"rowOff"`
 }
 
-func readSheetDrawings(ctx context.Context, files map[string]*zip.File, book *excelize.File, sheet, part, drawingID string, standalone bool, budget *int) ([]sheetplot.Chart, error) {
+func readSheetDrawings(ctx context.Context, files map[string]*zip.File, book *excelize.File, sheet, part, drawingID string, metadata *sheetPrintData, budget *int) error {
 	rels, err := packageRelationships(ctx, files, part)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	drawingPart := rels[drawingID].path
 	partFile, err := findArchivePart(files, drawingPart)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := readFile(ctx, partFile, maxText)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var drawing struct {
 		XMLName xml.Name             `xml:"wsDr"`
 		Anchors []sheetDrawingAnchor `xml:",any"`
 	}
 	if err := xml.Unmarshal(raw, &drawing); err != nil {
-		return nil, err
+		return err
 	}
 	if len(drawing.Anchors) > maxSheetDrawings {
-		return nil, ErrOfficeTooLarge
+		return ErrOfficeTooLarge
 	}
 	targets, err := packageRelationships(ctx, files, drawingPart)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var result []sheetplot.Chart
-	for _, anchor := range drawing.Anchors {
+	for order, anchor := range drawing.Anchors {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		if anchor.XMLName.Local == "extLst" {
 			continue
 		}
 		if anchor.Client.Print != nil && !*anchor.Client.Print ||
-			anchor.Frame != nil && anchor.Frame.Properties.ID.Hidden {
+			anchor.Frame != nil && anchor.Frame.Properties.ID.Hidden ||
+			anchor.Shape != nil && anchor.Shape.Properties.Hidden ||
+			anchor.Picture != nil && anchor.Picture.Properties.Hidden {
+			continue
+		}
+		if !metadata.chartSheet && (anchor.Shape != nil || anchor.Picture != nil) {
+			if anchor.Frame != nil || anchor.Shape != nil && anchor.Picture != nil {
+				return fmt.Errorf("%w: multiple objects in worksheet drawing anchor", ErrInvalidOfficeDocument)
+			}
+			position, err := anchor.worksheetAnchor(book, sheet)
+			if err != nil {
+				return err
+			}
+			object := worksheetMarkupDrawing{files: files, targets: targets}
+			if anchor.Shape != nil {
+				object.shape = anchor.Shape.pptShape
+			} else {
+				object.shape = anchor.Picture.pptShape
+				if object.shape.Image.Blip.ID == "" {
+					return fmt.Errorf("%w: worksheet picture without an embedded image", sheetplot.ErrUnsupported)
+				}
+			}
+			metadata.markupDrawings = append(metadata.markupDrawings,
+				worksheetDrawing{anchor: &position, markup: &object, order: order})
 			continue
 		}
 		if anchor.Frame == nil || anchor.Frame.Graphic.Data.Chart == nil {
-			return nil, fmt.Errorf("%w: printed worksheet drawing %s", sheetplot.ErrUnsupported, anchor.XMLName.Local)
+			return fmt.Errorf("%w: printed worksheet drawing %s", sheetplot.ErrUnsupported, anchor.XMLName.Local)
 		}
 		chartPath := targets[relatedID(anchor.Frame.Graphic.Data.Chart.Attrs)].path
 		chartFile, err := findArchivePart(files, chartPath)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if chartFile == nil {
-			return nil, fmt.Errorf("%w: chart relationship is missing", ErrInvalidOfficeDocument)
+			return fmt.Errorf("%w: chart relationship is missing", ErrInvalidOfficeDocument)
 		}
 		data, err := readFile(ctx, chartFile, maxText)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		chart, err := decodeXLSXChart(ctx, book, sheet, data, budget)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", chartPath, err)
+			return fmt.Errorf("%s: %w", chartPath, err)
 		}
-		if standalone {
+		if metadata.chartSheet {
 			chart.Width, chart.Height = float64(anchor.Extent.Width)/emuPerPoint, float64(anchor.Extent.Height)/emuPerPoint
 		} else {
 			position, err := anchor.worksheetAnchor(book, sheet)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			chart.Anchor = &position
 		}
-		result = append(result, chart)
+		chart.DrawOrder = order
+		metadata.charts = append(metadata.charts, chart)
 	}
-	return result, nil
+	return nil
+}
+
+func (l *layout) drawWorksheetMarkup(object worksheetMarkupDrawing, rect chartRect, scale float64) error {
+	var coords pptTransform
+	if object.shape.Transform != nil {
+		coords = *object.shape.Transform
+	}
+	placement := slidegeom.Shape(slidegeom.Rect{X: rect.x, Y: rect.y, W: rect.w, H: rect.h},
+		coords.degrees(), coords.FlipH, coords.FlipV)
+	width, height := rect.w/scale, rect.h/scale
+	placement = placement.Then(slidegeom.Matrix{A: scale, D: scale})
+	var frame *pptTextFrame
+	if len(object.shape.Lines) != 0 {
+		var err error
+		frame, err = l.measurePPTTextFrame(object.shape.Body, object.shape.Lines, width, pptTableThemeContext{}, pptTextAppearance{})
+		if err != nil {
+			return err
+		}
+	}
+	return l.drawSlideShape(placement, width, height, object.shape.strokeWidth(), func(layer *layout, x, y float64) error {
+		return layer.pptArtwork(object.shape, object.targets, object.files, x, y, width, height, true, frame)
+	})
 }
 
 func (a sheetDrawingAnchor) worksheetAnchor(book *excelize.File, sheet string) (sheetplot.ChartAnchor, error) {

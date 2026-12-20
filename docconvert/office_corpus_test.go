@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	pdf "github.com/F31/go-pdf"
+	"github.com/F31/go-pdf/displaylist"
 )
 
-func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
+func TestOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 	font, err := os.ReadFile("../cmd/server/assets/fonts/NotoSansSC.ttf")
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +26,7 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		searchable   string
 		minTextChars int
 		pages        int
+		sheetArtwork bool
 	}{
 		{file: "Word6.doc", searchable: "quick brown fox"},
 		{file: "Word95.doc", searchable: "Paragraph 2"},
@@ -44,22 +47,43 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 		{file: "bullets.ppt", searchable: "text placeholder"},
 		{file: "pictures.ppt"},
 		{file: "PowerPoint4.pp40.ppt", searchable: "COMMUNITY ORGANISATIONS", pages: 87},
+		{file: "SampleDoc.docx", searchable: "I am a test document", pages: 2},
+		{file: "SimpleHeadThreeColFoot.docx", searchable: "FooterMiddle", pages: 2},
+		{file: "TestTableCellAlign.docx", minTextChars: 15, pages: 1},
+		{file: "SampleSS.xlsx", searchable: "Test spreadsheet", pages: 2},
+		{file: "WithChartSheet.xlsx", searchable: "Category", pages: 7},
+		{file: "picture-and-shape-same-size.xlsx", searchable: "exact same size", pages: 1, sheetArtwork: true},
+		{file: "SampleShow.pptx", searchable: "Title of the first slide", pages: 2},
+		{file: "bar-chart.pptx", searchable: "My Bar Chart", pages: 1},
+		{file: "table-with-theme.pptx", searchable: "Abc", pages: 1},
+		{file: "hello.ofd", searchable: "Hello, World!", pages: 1},
+		{file: "multi-doc.ofd", searchable: "文档体 B", pages: 2},
+		{file: "shading.ofd", searchable: "AxialShd", pages: 5},
 	}
 
 	for _, test := range tests {
 		t.Run(test.file, func(t *testing.T) {
 			ctx := t.Context()
-			path := filepath.Join("testdata", "legacy", test.file)
+			format := strings.TrimPrefix(filepath.Ext(test.file), ".")
+			folder := "office"
+			switch format {
+			case "doc", "xls", "ppt":
+				folder = "legacy"
+			}
+			path := filepath.Join("testdata", folder, test.file)
 			source, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			format := strings.TrimPrefix(filepath.Ext(test.file), ".")
 			var output bytes.Buffer
-			if _, err := converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, format, test.file); err != nil {
+			if format == "ofd" {
+				_, err = ConvertOFDWithFallbackFont(ctx, bytes.NewReader(source), int64(len(source)), &output, font)
+			} else {
+				_, err = converter.ConvertNamed(ctx, bytes.NewReader(source), int64(len(source)), &output, format, test.file)
+			}
+			if err != nil {
 				t.Fatalf("convert %s: %v", test.file, err)
 			}
-
 			document, err := pdf.Open(ctx, bytes.NewReader(output.Bytes()), int64(output.Len()))
 			if err != nil {
 				t.Fatalf("open converted PDF: %v", err)
@@ -78,16 +102,45 @@ func TestLegacyOfficeCorpusConvertsSearchableOrVisiblePDF(t *testing.T) {
 				if err != nil {
 					t.Fatalf("open PDF page %d: %v", pageNumber+1, err)
 				}
+				if test.sheetArtwork && pageNumber == 0 {
+					display, err := page.DisplayList(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					shape, pictureAboveShape := false, false
+					for _, item := range display.Items {
+						switch item := item.(type) {
+						case *displaylist.Path:
+							if item.Fill != nil {
+								c := item.Fill.RGBA
+								shape = shape || math.Abs(c[0]-0x72/255.0) < .01 &&
+									math.Abs(c[1]-0x9f/255.0) < .01 && math.Abs(c[2]-0xcf/255.0) < .01
+							}
+						case *displaylist.Image:
+							pictureAboveShape = pictureAboveShape || shape
+						}
+					}
+					if !pictureAboveShape {
+						t.Error("expected the embedded picture painted over the blue vector shape")
+					}
+				}
 				text, err := page.Text(ctx)
 				if err != nil {
 					t.Fatalf("extract PDF page %d text: %v", pageNumber+1, err)
 				}
 				searchable.WriteString(text.Text)
 			}
-			if test.searchable != "" && !strings.Contains(searchable.String(), test.searchable) {
-				t.Errorf("searchable PDF text does not contain %q; got %q", test.searchable, searchable.String())
+			extracted := searchable.String()
+			expected, actual := test.searchable, extracted
+			if folder == "office" {
+				// PDF text extraction may infer spaces from positions, even inside a word.
+				expected = strings.Join(strings.Fields(expected), "")
+				actual = strings.Join(strings.Fields(actual), "")
 			}
-			if got := len(strings.TrimSpace(searchable.String())); got < test.minTextChars {
+			if !strings.Contains(actual, expected) {
+				t.Errorf("searchable PDF text does not contain %q; got %q", test.searchable, extracted)
+			}
+			if got := len(strings.TrimSpace(extracted)); got < test.minTextChars {
 				t.Errorf("expected at least %d searchable text characters, got %d", test.minTextChars, got)
 			}
 

@@ -176,7 +176,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 			metadata.printerPaper = worksheetPrinterPaper(ctx, files, paths[name], metadata.printerSettingsID)
 		}
 		if legacy == nil && metadata.drawingID != "" {
-			metadata.charts, err = readSheetDrawings(ctx, files, book, name, paths[name], metadata.drawingID, metadata.chartSheet, &chartBudget)
+			err = readSheetDrawings(ctx, files, book, name, paths[name], metadata.drawingID, &metadata, &chartBudget)
 			if err != nil {
 				return fmt.Errorf("worksheet %q: %w", name, err)
 			}
@@ -210,7 +210,7 @@ func (c *OfficeConverter) renderXLSX(ctx context.Context, src io.ReaderAt, lengt
 				legacy: legacy.ColumnWidths[name], digitWidth: legacyDigitWidth, defaultPadding: legacyDefaultPadding,
 			}
 		}
-		if metadata.cols == 0 && metadata.rows == 0 && len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes) == 0 {
+		if metadata.cols == 0 && metadata.rows == 0 && len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes)+len(metadata.markupDrawings) == 0 {
 			continue
 		}
 		if err := l.sheet(book, name, label, filename, metadata, &budget); err != nil {
@@ -243,12 +243,13 @@ func (l *layout) sheet(book *excelize.File, name, label, filename string, metada
 	if err := iter.Error(); err != nil {
 		return err
 	}
-	hasOtherDrawings := len(metadata.pictures)+len(metadata.shapes) != 0
-	drawings := make([]worksheetDrawing, 0, len(metadata.charts)+len(metadata.pictures)+len(metadata.shapes))
+	otherDrawings := len(metadata.pictures) + len(metadata.shapes) + len(metadata.markupDrawings)
+	drawings := make([]worksheetDrawing, 0, len(metadata.charts)+otherDrawings)
+	drawings = append(drawings, metadata.markupDrawings...)
 	for i := range metadata.charts {
 		chart := &metadata.charts[i]
 		order := i
-		if hasOtherDrawings {
+		if otherDrawings != 0 {
 			order = chart.DrawOrder
 		}
 		drawings = append(drawings, worksheetDrawing{anchor: chart.Anchor, chart: chart, order: order})
@@ -453,6 +454,7 @@ type worksheetDrawing struct {
 	chart   *sheetplot.Chart
 	picture *legacyxls.Picture
 	shape   *legacyxls.Shape
+	markup  *worksheetMarkupDrawing
 	order   int
 }
 
@@ -470,6 +472,9 @@ func sheetDrawings(embedded []worksheetDrawing, area cellRange, gap sheetBand, c
 			gap.first > 0 && cells.left <= gap.last && cells.right >= gap.first {
 			if drawing.chart != nil {
 				return nil, fmt.Errorf("%w: print area or titles cut across an embedded chart", sheetplot.ErrUnsupported)
+			}
+			if drawing.markup != nil {
+				return nil, fmt.Errorf("%w: print area or titles cut across a worksheet drawing", ErrUnsupportedOffice)
 			}
 			if drawing.shape != nil {
 				return nil, fmt.Errorf("%w: print area or titles cut across an embedded shape", legacyxls.ErrUnsupportedLayout)
@@ -530,6 +535,7 @@ type sheetPrintData struct {
 	charts             []sheetplot.Chart
 	pictures           []legacyxls.Picture
 	shapes             []legacyxls.Shape
+	markupDrawings     []worksheetDrawing
 	printGridlines     bool
 	printHeadings      bool
 	xlsx               bool

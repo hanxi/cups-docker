@@ -1,0 +1,15 @@
+# Office and OFD regression fixtures / Office 与 OFD 回归样例
+
+The nine Office files are unchanged fixtures from [Apache POI at `e34e5aa20f91862c692afa6f5da86c5f1f32083f`](https://github.com/apache/poi/tree/e34e5aa20f91862c692afa6f5da86c5f1f32083f/test-data).
+
+| Files / 文件 | Upstream directory / 上游目录 |
+| --- | --- |
+| `SampleDoc.docx`, `SimpleHeadThreeColFoot.docx`, `TestTableCellAlign.docx` | `test-data/document/` |
+| `SampleSS.xlsx`, `WithChartSheet.xlsx`, `picture-and-shape-same-size.xlsx` | `test-data/spreadsheet/` |
+| `SampleShow.pptx`, `bar-chart.pptx`, `table-with-theme.pptx` | `test-data/slideshow/` |
+
+The three OFD files (`hello.ofd`, `multi-doc.ofd`, and `shading.ofd`) are unchanged [ofd-creator fixtures from `ofd-fixtures` at `981fb916f570c436dad2177f9075c01aef4fb2e7`](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata/ofd-creator).
+
+Both projects distribute these files under Apache License 2.0. See the [license text](../legacy/LICENSE-APACHE-POI.txt) and the [Apache POI notice](../legacy/NOTICE-APACHE-POI.txt).
+
+上表的九份 Office 样例取自所列 Apache POI 提交。三份 OFD 样例取自所列 `ofd-fixtures` 提交的 `testdata/ofd-creator/` 目录。文件均保留原始内容。两个项目均采用 Apache License 2.0，参见[许可证全文](../legacy/LICENSE-APACHE-POI.txt)和 [Apache POI 声明](../legacy/NOTICE-APACHE-POI.txt)。

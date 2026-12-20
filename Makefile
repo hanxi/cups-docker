@@ -53,4 +53,6 @@ test-docconvert:
 	cd docconvert && go test ./...
 
 test-docconvert-parity: docconvert-wasm
-	cd docconvert && go run ./cmd/check-parity testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt
+	cd docconvert && go run ./cmd/check-parity \
+		testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt \
+		testdata/office/*.docx testdata/office/*.xlsx testdata/office/*.pptx testdata/office/*.ofd

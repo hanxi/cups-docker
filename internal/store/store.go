@@ -311,6 +311,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 
+	// 逐页扫描请求的页数,存量记录默认 1;只作历史展示,不改变产物契约。
+	if err := addColumnIfMissing(ctx, s.DB, "scan_records", "pages INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
 	if _, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)`,
 		SettingRetentionDays, "0",
 	); err != nil {

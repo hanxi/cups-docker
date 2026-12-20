@@ -152,8 +152,8 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 | GET | `/api/print-records/{id}/file` | Download the original file |
 | POST | `/api/print-records/{id}/reprint` | Prefill reprint parameters |
 | GET | `/api/scan/devices` | List scanners (`scanimage -L`) |
-| GET | `/api/scan/options?device=<name>` | List device options using `scanimage -A`. The MVP covers mode, resolution, and source. |
-| POST | `/api/scan/jobs` | Submit an asynchronous scan. Returns `202 {jobId, recordId, filename}`. |
+| GET | `/api/scan/options?device=<name>` | List device options using `scanimage -A`. The MVP covers mode, resolution, source, and format. |
+| POST | `/api/scan/jobs` | Submit an asynchronous scan. Returns `202 {jobId, recordId, filename}`. Optional `pages` combines manually fed pages into one PDF. |
 | GET | `/api/scan/jobs/{id}` | Poll scan status and incremental logs |
 | DELETE | `/api/scan/jobs/{id}` | Cancel a running scan |
 | GET | `/api/scan/records` | Scan records. Administrators can filter with `?username=`. |
@@ -174,8 +174,9 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 
 - Use the `scanimage` subprocess. HPLIP's `hp-scan` depends on the container's HPLIP daemon and returned `SANE: Error during device I/O (code=9)` even with `dbus-daemon --system --fork`. The standard Debian SANE stack (`sane-utils` + `libsane-hpaio`) worked on the same host and hardware.
 - Scans can run concurrently. `scanimage` has no global apt/dpkg lock. The SANE backend manages exclusive access to each scanner.
-- The hard timeout is five minutes (`scanJobTimeout`). Derive the context from `context.Background()` so the HTTP server's `WriteTimeout=120s` cannot terminate the subprocess.
-- For PDF output, first write a temporary PNG with `scanimage`, then convert it using `gs -sDEVICE=pdfwrite -dSAFER -dNOPAUSE -dBATCH` and clean up the PNG. This path works with backends that lack `--format=pdf`.
+- The hard timeout is five minutes (`scanJobTimeout`). Derive the context from `context.Background()` so the HTTP server's `WriteTimeout=120s` cannot terminate the subprocess. Page-by-page jobs add one minute per extra page, capped at 30 minutes.
+- PDF output uses capability detection: `runScanPipeline` runs `scanimage -A` and checks whether the backend reports `--format` with `pdf` (e.g. `--format png|jpeg|pdf [png]`). If it does, one `--format=pdf` call writes the (possibly multi-page) PDF directly; otherwise it falls back to a temporary PNG embedded losslessly with `img2pdf` and cleans up the PNG (changed from Ghostscript in issue #114; Ghostscript cannot read bitmaps). No special cases by device name or source: backends that do not report format, and failed probes, keep the existing path.
+- **Optional `pages` (manual page-by-page)**: `1..50`, with `0`/omitted treated as 1; more than one page requires PDF output. The fallback branch makes N independent `scanimage` calls into temporary PNGs, then one `img2pdf` call combines them in argument order (never sorted by filename). The log prompts for each paper change, and a single deferred cleanup removes temporary PNGs on cancel, timeout, or failure. The native-PDF branch **does not loop**: it receives multiple pages over one connection, and splitting it would break the stream. Job views report `pagesDone`/`pagesTotal`, and `scan_records.pages` stores the requested count. `pages` is a generic optional parameter and is **never inferred from `--source` or the device model**.
 - The in-memory job table retains entries for an hour. Expiry removes the memory entry only. User-visible data lives in `scan_records` and the stored file.
 - `SCAN_DIR` controls storage and defaults to `scans/`. The AIO Compose file maps `./.scans` to `/scans`. Downloads and deletions use `os.OpenInRoot(scanDir, ...)` to guard against path traversal.
 - Validate device names against `scanimage -L`, round-trip resolution via `strconv.Atoi`, and allowlist mode and format (Color/Gray/Lineart and png/jpeg/pdf). Pass separate arguments to `exec.CommandContext` without invoking a shell.
@@ -346,6 +347,7 @@ SQLite uses `WAL` and `foreign_keys`. Migrations in `store.go::migrate()` use id
 | `format` | TEXT | png, jpeg, or pdf |
 | `filename` / `stored_path` | TEXT | Relative to `SCAN_DIR` |
 | `size_bytes` | INTEGER | Output file size, or 0 on failure |
+| `pages` | INTEGER | Requested page count, default 1; shown in scan history |
 | `status` | TEXT | `running`, `succeeded`, `failed`, or `cancelled` |
 | `err_msg` | TEXT | Failure reason |
 | `created_at` / `finished_at` | TEXT | RFC3339 UTC |
@@ -470,7 +472,7 @@ Numeric `print_scaling` uses `resolveCustomScaling` to scale PDF content using G
 
 ## 🧹 Maintenance
 
-`maintenance.go` runs hourly. Read `retention_days` and skip if it is `0`, delete expired `print_jobs` and files, then run `VACUUM` and `wal_checkpoint`. Administrators can trigger cleanup via `POST /api/admin/cleanup`.
+`maintenance.go` runs hourly. Read `retention_days` and skip if it is `0`, delete expired `print_jobs` and `scan_records` with their files (scan files are confined with `os.OpenRoot(scanDir)`), then run `VACUUM` and `wal_checkpoint`. Administrators can trigger the same cleanup for both record types via `POST /api/admin/cleanup`.
 
 ## 🧩 Driver management
 

@@ -24,6 +24,10 @@ const (
 	scanJobRetention = time.Hour
 	scanJobTimeout   = 5 * time.Minute
 
+	// 逐页扫描每多一页给一份预算,避免 N 次子进程共用单页的 5min 总超时。
+	scanPageTimeoutAllowance = time.Minute
+	maxScanJobTimeout        = 30 * time.Minute
+
 	scanStatusRunning   = "running"
 	scanStatusSucceeded = "succeeded"
 	scanStatusFailed    = "failed"
@@ -64,6 +68,8 @@ type scanJob struct {
 	status     string
 	errMsg     string
 	sizeBytes  int64
+	pagesDone  int
+	pagesTotal int
 	startedAt  time.Time
 	finishedAt time.Time
 	logBuf     *scanBuffer
@@ -84,6 +90,8 @@ type scanJobView struct {
 	Log        string `json:"log,omitempty"`
 	Error      string `json:"error,omitempty"`
 	SizeBytes  int64  `json:"sizeBytes,omitempty"`
+	PagesDone  int    `json:"pagesDone,omitempty"`
+	PagesTotal int    `json:"pagesTotal,omitempty"`
 	StartedAt  string `json:"startedAt"`
 	FinishedAt string `json:"finishedAt,omitempty"`
 }
@@ -110,6 +118,8 @@ func (j *scanJob) viewLocked() *scanJobView {
 		Log:        j.logBuf.String(),
 		Error:      j.errMsg,
 		SizeBytes:  j.sizeBytes,
+		PagesDone:  j.pagesDone,
+		PagesTotal: j.pagesTotal,
 		StartedAt:  j.startedAt.Format(time.RFC3339),
 	}
 	if !j.finishedAt.IsZero() {
@@ -130,11 +140,16 @@ func pruneScanJobsLocked() {
 
 // registerScanJob 登记新任务并启动后台 goroutine。
 // runFn 内实际调用 scanimage + 后处理,返回产物大小(字节)和错误。
-func registerScanJob(recordID, userID int64, device, mode string, resolution int, source, format, outputPath, filename string,
+func registerScanJob(recordID, userID int64, device, mode string, resolution int, source, format string, pages int, outputPath, filename string,
 	runFn func(ctx context.Context, job *scanJob) (int64, error)) *scanJob {
 	scanJobsMu.Lock()
 	pruneScanJobsLocked()
 
+	// 页数进度只对 PDF 分支有意义;png/jpeg 一次出图不报进度。
+	totalPages := 0
+	if format == "pdf" {
+		totalPages = pages
+	}
 	job := &scanJob{
 		id:         randomToken(),
 		recordID:   recordID,
@@ -147,6 +162,7 @@ func registerScanJob(recordID, userID int64, device, mode string, resolution int
 		outputPath: outputPath,
 		filename:   filename,
 		status:     scanStatusRunning,
+		pagesTotal: totalPages,
 		startedAt:  time.Now(),
 		logBuf:     &scanBuffer{},
 	}
@@ -155,7 +171,7 @@ func registerScanJob(recordID, userID int64, device, mode string, resolution int
 
 	// context.Background() 派生,避免 http.Server WriteTimeout 掐断子进程,
 	// 与 driver_handlers.go 的做法保持一致。
-	ctx, cancel := context.WithTimeout(context.Background(), scanJobTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), scanJobTimeoutForPages(pages))
 	scanJobsMu.Lock()
 	job.cancel = cancel
 	scanJobsMu.Unlock()
@@ -210,6 +226,26 @@ func findScanJob(id string) *scanJobView {
 		return job.viewLocked()
 	}
 	return nil
+}
+
+// updateScanJobProgress 由后台 pipeline 在每页完成后调用,供轮询展示页数进度。
+func updateScanJobProgress(job *scanJob, done, total int) {
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	job.pagesDone = done
+	job.pagesTotal = total
+}
+
+// scanJobTimeoutForPages 单页维持既有 5min,逐页任务按页数放宽并封顶。
+func scanJobTimeoutForPages(pages int) time.Duration {
+	if pages <= 1 {
+		return scanJobTimeout
+	}
+	d := scanJobTimeout + time.Duration(pages-1)*scanPageTimeoutAllowance
+	if d > maxScanJobTimeout {
+		return maxScanJobTimeout
+	}
+	return d
 }
 
 // cancelScanJob 请求取消正在跑的任务;非 running 状态返回 false。

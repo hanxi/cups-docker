@@ -21,6 +21,7 @@ type ScanRecord struct {
 	Filename   string
 	StoredPath string
 	SizeBytes  int64
+	Pages      int
 	Status     string
 	ErrMsg     string
 	CreatedAt  string
@@ -29,14 +30,14 @@ type ScanRecord struct {
 
 const scanRecordColumns = `s.id, s.user_id, u.username, s.device, s.mode, s.resolution,
 	s.source, s.format, s.filename, s.stored_path, s.size_bytes,
-	s.status, s.err_msg, s.created_at, s.finished_at`
+	s.pages, s.status, s.err_msg, s.created_at, s.finished_at`
 
 func scanScanRecord(sc scanner) (ScanRecord, error) {
 	var rec ScanRecord
 	err := sc.Scan(
 		&rec.ID, &rec.UserID, &rec.Username, &rec.Device, &rec.Mode, &rec.Resolution,
 		&rec.Source, &rec.Format, &rec.Filename, &rec.StoredPath, &rec.SizeBytes,
-		&rec.Status, &rec.ErrMsg, &rec.CreatedAt, &rec.FinishedAt,
+		&rec.Pages, &rec.Status, &rec.ErrMsg, &rec.CreatedAt, &rec.FinishedAt,
 	)
 	return rec, err
 }
@@ -51,10 +52,10 @@ type ScanFilter struct {
 func InsertScanRecord(ctx context.Context, tx *sql.Tx, rec *ScanRecord) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO scan_records (
 		user_id, device, mode, resolution, source, format,
-		filename, stored_path, size_bytes, status, err_msg, created_at, finished_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		filename, stored_path, size_bytes, pages, status, err_msg, created_at, finished_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.UserID, rec.Device, rec.Mode, rec.Resolution, rec.Source, rec.Format,
-		rec.Filename, rec.StoredPath, rec.SizeBytes, rec.Status, rec.ErrMsg, rec.CreatedAt, rec.FinishedAt,
+		rec.Filename, rec.StoredPath, rec.SizeBytes, rec.Pages, rec.Status, rec.ErrMsg, rec.CreatedAt, rec.FinishedAt,
 	)
 	if err != nil {
 		return 0, err

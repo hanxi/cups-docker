@@ -18,9 +18,10 @@ func TestLegacyWordKeepsSavedTextColors(t *testing.T) {
 		file string
 		page int
 		want map[string]uint32
+		size float64
 	}{
-		{"Word95.doc", 0, map[string]uint32{"RED": 0xff0000, "BLUE BOLD": 0x0000ff, "text in it.": 0}},
-		{"SampleDoc.doc", 1, map[string]uint32{"It’s also in blue": 0x548dd4}},
+		{"Word95.doc", 0, map[string]uint32{"RED": 0xff0000, "BLUE BOLD": 0x0000ff, "text in it.": 0}, 12},
+		{"SampleDoc.doc", 1, map[string]uint32{"It’s also in blue": 0x548dd4}, 16},
 	}
 	for _, test := range tests {
 		t.Run(test.file, func(t *testing.T) {
@@ -58,8 +59,12 @@ func TestLegacyWordKeepsSavedTextColors(t *testing.T) {
 					text.WriteString(glyph.Text)
 				}
 				rgb := run.Fill.RGBA
-				got[strings.TrimSpace(text.String())] = uint32(math.Round(255*rgb[0]))<<16 |
+				label := strings.TrimSpace(text.String())
+				got[label] = uint32(math.Round(255*rgb[0]))<<16 |
 					uint32(math.Round(255*rgb[1]))<<8 | uint32(math.Round(255*rgb[2]))
+				if _, expected := test.want[label]; expected && math.Abs(run.Size-test.size) > .01 {
+					t.Errorf("%q size = %g pt, want %g pt", label, run.Size, test.size)
+				}
 			}
 			for label, want := range test.want {
 				if color, found := got[label]; !found || color != want {

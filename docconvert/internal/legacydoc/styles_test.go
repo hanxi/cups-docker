@@ -6,6 +6,39 @@ import (
 	"testing"
 )
 
+func TestWord6StyleReadsPaddedNamesAndInheritsPointSize(t *testing.T) {
+	le := binary.LittleEndian
+	table := []byte{4, 0, 2, 0, 8, 0}
+	add := func(parent uint16, name string, para, chpx []byte) {
+		entry := make([]byte, 8)
+		le.PutUint16(entry[2:], parent<<4|wordParagraphStyle)
+		entry[4] = 2
+		entry = append(entry, byte(len(name)))
+		entry = append(entry, name...)
+		entry = append(entry, 0)
+		if len(entry)%2 != 0 {
+			entry = append(entry, 0)
+		}
+		entry = le.AppendUint16(entry, uint16(len(para)+2))
+		entry = le.AppendUint16(entry, 0)
+		entry = append(entry, para...)
+		if len(entry)%2 != 0 {
+			entry = append(entry, 0)
+		}
+		entry = le.AppendUint16(entry, uint16(len(chpx)))
+		entry = append(entry, chpx...)
+		table = le.AppendUint16(table, uint16(len(entry)))
+		table = append(table, entry...)
+	}
+	add(0xfff, "Default", []byte{5, 1}, []byte{93, 2, 0, 99, 24, 85, 1})
+	add(0, "Body", nil, []byte{85, 0x81})
+	styles := readWordStyles(table, true)
+	if len(styles) != 2 || styles[0].size != 24 || styles[0].emphasis != 1 ||
+		styles[1].size != 24 || styles[1].font != 3 || styles[1].alignment != "center" || styles[1].emphasis != 0 {
+		t.Fatalf("unexpected inherited Word 6 styles: %+v", styles)
+	}
+}
+
 func TestWordStyleTabsMergeWithParagraphOverrides(t *testing.T) {
 	le := binary.LittleEndian
 	table := []byte{4, 0, 2, 0, 10, 0}

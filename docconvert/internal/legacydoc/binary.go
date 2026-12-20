@@ -85,6 +85,7 @@ const (
 	fib6CcpMcr      = 0x40
 	fib6CcpAtn      = 0x44
 	fib6CcpEdn      = 0x48
+	fib6Styles      = 0x60
 	fib6FtnRef      = 0x68
 	fib6FtnText     = 0x70
 	fib6PlcfSed     = 0x88
@@ -409,6 +410,14 @@ func (d *document) parseWord6(flags uint16) error {
 			d.defaultFont = 1
 		}
 	}
+	if styles, err := readTable(fib6Styles, "Word 6 STSH"); err == nil {
+		d.styles = readWordStyles(styles, true)
+		if len(styles) >= 16 && binary.LittleEndian.Uint16(styles) >= 14 {
+			if ascii := binary.LittleEndian.Uint16(styles[14:]); ascii < 0x8000 {
+				d.defaultFont = ascii + 1
+			}
+		}
+	}
 	plc, err := readTable(fib6PlcfSed, "Word 6 PlcfSed")
 	if err != nil {
 		return err
@@ -626,20 +635,17 @@ type paraProps struct {
 }
 
 // paraPropsAt returns the properties of the paragraph containing index i.
-// Word 6/95 and files without an FKP use the paragraph marks alone.
 func (d *document) paraPropsAt(i int) (paraProps, error) {
 	if d.flatParagraphStyles != nil {
 		return d.flatParagraphAt(i)
 	}
-	if d.bteFc == nil {
-		return paraProps{}, nil
+	var grpprl []byte
+	var style uint16
+	found := false
+	if fc, ok := d.fcOf(i); ok && d.bteFc != nil {
+		grpprl, style, found = d.papx(uint32(fc))
 	}
-	fc, ok := d.fcOf(i)
-	if !ok {
-		return paraProps{}, nil
-	}
-	grpprl, style, ok := d.papx(uint32(fc))
-	if !ok {
+	if !found && !d.word6 {
 		return paraProps{}, nil
 	}
 	var props paraProps
@@ -660,6 +666,12 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 		props.fontSize = d.styles[style].size
 		props.font = d.styles[style].font
 		props.foreground = d.styles[style].foreground
+		if d.word6 {
+			props.emphasis = d.styles[style].emphasis
+			if props.alignment == "" {
+				props.alignment = d.styles[style].alignment
+			}
+		}
 	}
 	props.tabs = applyTabChanges(props.tabs, props.tabChanges)
 	return props, nil
@@ -726,7 +738,7 @@ func scanWord6ParaSprms(grl []byte) (paraProps, error) {
 			case 2:
 				p.alignment = "right"
 			default:
-				p.alignment = ""
+				p.alignment = "left"
 			}
 		case 7:
 			p.pagination.override(keepParagraphLines, set)

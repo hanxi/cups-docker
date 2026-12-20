@@ -84,6 +84,8 @@ type wordStyle struct {
 	size       uint16 // half-points
 	font       uint16 // One-based ASCII font index.
 	foreground color.NRGBA
+	emphasis   byte
+	alignment  string
 	spacing    paragraphSpacing
 	pagination paragraphPagination
 	tabs       []TabStop
@@ -92,6 +94,10 @@ type wordStyle struct {
 
 // wordStyles resolves the supported inherited properties from the stylesheet.
 func wordStyles(table []byte) []wordStyle {
+	return readWordStyles(table, false)
+}
+
+func readWordStyles(table []byte, word6 bool) []wordStyle {
 	const noParent = 0xfff
 	le := binary.LittleEndian
 	if len(table) < 6 {
@@ -99,12 +105,17 @@ func wordStyles(table []byte) []wordStyle {
 	}
 	headerEnd := 2 + int(le.Uint16(table))
 	count, baseSize := int(le.Uint16(table[2:])), int(le.Uint16(table[4:]))
-	if headerEnd < 6 || headerEnd > len(table) || count >= 0xffe || (baseSize != 10 && baseSize != 18) {
+	validBase := baseSize == 10 || baseSize == 18
+	if word6 {
+		validBase = baseSize == 6 || baseSize == 8 || baseSize == 10
+	}
+	if headerEnd < 6 || headerEnd > len(table) || count >= 0xffe || !validBase {
 		return nil
 	}
 	type styleRecord struct {
 		parent     uint16
 		tabChanges []tabChange
+		oldChpx    []byte
 		wordStyle
 	}
 	styles := make([]styleRecord, count)
@@ -120,7 +131,7 @@ func wordStyles(table []byte) []wordStyle {
 		}
 		entry := data[2 : 2+length]
 		data = data[2+length:]
-		if len(entry) < baseSize+4 {
+		if len(entry) < baseSize+2 {
 			continue
 		}
 		header := le.Uint16(entry[2:])
@@ -128,8 +139,16 @@ func wordStyles(table []byte) []wordStyle {
 		if kind != wordParagraphStyle && kind != wordCharacterStyle {
 			continue
 		}
-		// The UTF-16 name is length-prefixed and NUL-terminated.
+		// Both name formats include a length and trailing NUL. The first UPX
+		// starts at the next word boundary after the name.
 		upx := baseSize + 4 + 2*int(le.Uint16(entry[baseSize:]))
+		if word6 {
+			upx = baseSize + 2 + int(entry[baseSize])
+			upx += upx % 2
+		}
+		if upx > len(entry) {
+			continue
+		}
 		styles[i] = styleRecord{parent: header >> 4, wordStyle: wordStyle{kind: kind}}
 		upxCount := entry[4] & 15
 		if kind == wordParagraphStyle {
@@ -137,7 +156,13 @@ func wordStyles(table []byte) []wordStyle {
 			if len(papx) < 2 {
 				continue
 			}
-			props, _ := scanParaSprms(papx[2:], nil)
+			var props paraProps
+			if word6 {
+				props, _ = scanWord6ParaSprms(papx[2:])
+			} else {
+				props, _ = scanParaSprms(papx[2:], nil)
+			}
+			styles[i].alignment = props.alignment
 			styles[i].spacing = props.spacing
 			styles[i].pagination = props.pagination
 			styles[i].tabChanges = props.tabChanges
@@ -150,6 +175,10 @@ func wordStyles(table []byte) []wordStyle {
 			continue
 		}
 		chpx, _ := wordStyleUPX(entry, upx)
+		if word6 {
+			styles[i].oldChpx = chpx
+			continue
+		}
 		character := scanWordCharacterProperties(chpx, nil, wordCharacterProperties{})
 		styles[i].size, styles[i].font = character.size, character.font
 		styles[i].foreground = character.foreground
@@ -158,6 +187,7 @@ func wordStyles(table []byte) []wordStyle {
 	for i := range styles {
 		result[i].kind = styles[i].kind
 		var inheritedTabs [][]tabChange
+		var inheritedChpx [][]byte
 		// Limit the walk for cyclic or deeply nested styles in malformed files.
 		for parent, depth := i, 0; parent < count && depth < 64; depth++ {
 			style := styles[parent]
@@ -167,6 +197,12 @@ func wordStyles(table []byte) []wordStyle {
 			result[i].spacing.inherit(style.spacing)
 			result[i].pagination.inherit(style.pagination)
 			result[i].list.inherit(style.list)
+			if result[i].alignment == "" {
+				result[i].alignment = style.alignment
+			}
+			if len(style.oldChpx) != 0 {
+				inheritedChpx = append(inheritedChpx, style.oldChpx)
+			}
 			if len(style.tabChanges) != 0 {
 				inheritedTabs = append(inheritedTabs, style.tabChanges)
 			}
@@ -183,6 +219,14 @@ func wordStyles(table []byte) []wordStyle {
 		}
 		for j := len(inheritedTabs) - 1; j >= 0; j-- {
 			result[i].tabs = applyTabChanges(result[i].tabs, inheritedTabs[j])
+		}
+		if word6 {
+			var ch wordCharacterProperties
+			for j := len(inheritedChpx) - 1; j >= 0; j-- {
+				ch = scanWord6CharacterProperties(inheritedChpx[j], ch)
+			}
+			result[i].size, result[i].font = ch.size, ch.font
+			result[i].foreground, result[i].emphasis = ch.foreground, ch.emphasis
 		}
 	}
 	return result

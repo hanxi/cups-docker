@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	flatWordHeaderSize = 0x180
 	flatWord1Signature = 0xa59b
 	flatWord2Signature = 0xa5db
 )
@@ -16,9 +17,8 @@ const (
 // Word for Windows 1/2 stored the FIB and text in a flat file. See
 // https://old-file-viewer.bobpritchett.com/docs/microsoft-word-windows2-format.
 func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section, error) {
-	const headerSize = 0x180
 	le := binary.LittleEndian
-	if len(data) < headerSize {
+	if len(data) < flatWordHeaderSize {
 		return nil, fmt.Errorf("%w: truncated flat Word header", extraction.ErrMalformedDocument)
 	}
 	version, clxSlot := uint16(45), 0x11e
@@ -34,7 +34,7 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	}
 	first, last := le.Uint32(data[fib6FcMin:]), le.Uint32(data[fib6FcMac:])
 	count := le.Uint32(data[fib6CcpText:])
-	if first < headerSize || last < first || uint64(last) > uint64(len(data)) || count > 16<<20 {
+	if first < flatWordHeaderSize || last < first || uint64(last) > uint64(len(data)) || count > 16<<20 {
 		return nil, fmt.Errorf("%w: invalid flat Word text bounds", extraction.ErrMalformedDocument)
 	}
 	doc := document{filename: printableFileBase(filename), stream: data, word6: true,
@@ -42,7 +42,7 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	if flags&flagComplex != 0 {
 		offset := le.Uint32(data[clxSlot:])
 		length := uint32(le.Uint16(data[clxSlot+4:]))
-		if uint64(offset)+uint64(length) > uint64(len(data)) || offset < headerSize {
+		if uint64(offset)+uint64(length) > uint64(len(data)) || offset < flatWordHeaderSize {
 			return nil, fmt.Errorf("%w: invalid flat Word CLX bounds", extraction.ErrMalformedDocument)
 		}
 		pieces, err := flatWordPieces(data[offset : offset+length])
@@ -53,7 +53,7 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 			return nil, fmt.Errorf("%w: flat Word pieces do not cover body text", extraction.ErrMalformedDocument)
 		}
 		for _, piece := range pieces {
-			if piece.fc < headerSize || uint64(piece.fc)+uint64(piece.cpEnd-piece.cpStart) > uint64(len(data)) {
+			if piece.fc < flatWordHeaderSize || uint64(piece.fc)+uint64(piece.cpEnd-piece.cpStart) > uint64(len(data)) {
 				return nil, fmt.Errorf("%w: invalid flat Word piece bounds", extraction.ErrMalformedDocument)
 			}
 		}
@@ -67,13 +67,27 @@ func readFlatWord(ctx context.Context, data []byte, filename string) ([]Section,
 	if err := doc.readRegions(int(count), 0, 0, 0, 0, 0); err != nil {
 		return nil, err
 	}
-	page := defaultSection()
-	var err error
-	page.Blocks, err = doc.paragraphs(ctx, 0, doc.ccpText, false, false)
+	ranges, err := flatWordSections(data, int(count), version == 33)
 	if err != nil {
 		return nil, err
 	}
-	return []Section{page}, nil
+	sections := make([]Section, 0, len(ranges))
+	for i, span := range ranges {
+		end := span.end
+		if i+1 < len(ranges) {
+			if end <= span.start || doc.text[end-1] != '\f' {
+				return nil, fmt.Errorf("%w: missing early Word section mark", extraction.ErrMalformedDocument)
+			}
+			end-- // The next section starts the next page when its break calls for it.
+		}
+		page := span.page
+		page.Blocks, err = doc.paragraphs(ctx, span.start, end, false, len(page.Columns) > 1)
+		if err != nil {
+			return nil, err
+		}
+		sections = append(sections, page)
+	}
+	return sections, nil
 }
 
 func flatWordPieces(clx []byte) ([]piece, error) {

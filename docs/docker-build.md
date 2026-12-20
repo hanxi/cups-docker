@@ -90,6 +90,8 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 候选提交 `5552cb6` 的 Web、Web Lite 和独立 CUPS 镜像均在 BuildKit 的 ARM 模拟环境中完成 arm64 构建。Web 和 Web Lite 在 ARM 模拟环境中启动，成功返回版本和 WASM 资源。Lite 的 arm64 可执行文件为 14,745,762 字节，低于 20 MiB 上限。arm64 Web 和 CUPS FPK 均通过包结构检查及 SHA-256 校验。安装、升级和外设打印仍需两种架构的飞牛真机验收。
 
+候选提交 `eeb745f` 的 Web Lite 生产构建在无头 Chromium 159 中验证了 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD 和 TXT 各一个仓库样本，共 14 页。转换在浏览器内完成，每份 PDF 均能渲染预览并提取文字。使用模拟打印队列捕获请求，确认每次提交的 PDF 与预览 PDF 的 SHA-256 相同，且没有上传原文档。五个样本需确认布局可能变化。独立参考 PDF 的逐页版式对照仍待验收。
+
 ## 版本管理
 
 使用 `bump-version.sh` 打 tag：

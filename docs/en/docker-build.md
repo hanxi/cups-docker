@@ -84,6 +84,8 @@ The local rehearsal for candidate commit `b8600ae` built all three amd64 images 
 
 The Web, Web Lite, and standalone CUPS images for candidate commit `5552cb6` all built for arm64 under ARM emulation in BuildKit. Web and Web Lite started under ARM emulation and served the version endpoint and WASM asset. The arm64 Lite executable measured 14,745,762 bytes, below the 20 MiB limit. Both arm64 FPKs passed package structure and SHA-256 checks. Installation, upgrades, and peripheral printing still require fnOS hardware on both architectures.
 
+The production Web Lite build for candidate commit `eeb745f` ran in headless Chromium 159 against one repository fixture each for DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, and TXT, totaling 14 pages. The browser converted the documents, rendered each PDF preview, and extracted text. Captured requests to a simulated print queue contained PDFs with the same SHA-256 as the previews, and the original documents were not uploaded. Five fixtures required confirmation of possible layout changes. Page-by-page layout comparison with independent reference PDFs remains pending.
+
 ## Release Versions
 
 Create a tag with `bump-version.sh`.

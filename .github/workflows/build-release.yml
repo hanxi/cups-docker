@@ -193,6 +193,39 @@ jobs:
           path: ${{ runner.temp }}/fnos-artifacts/
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
+
+  fnos-candidate:
+    name: Collect fnOS candidate packages
+    if: github.event_name == 'workflow_dispatch'
+    needs: fnos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cups-web-fnos-*
+          path: fnos-candidate
+          merge-multiple: true
+
+      - name: Verify candidate checksums
+        working-directory: fnos-candidate
+        run: |
+          packages=(cups-web-fnos-{cups,web}-{amd64,arm64}.fpk)
+          for package in "${packages[@]}"; do
+            test -s "$package"
+            test -s "$package.sha256"
+            cmp "$package.sha256" <(sha256sum "$package")
+          done
+          cat "${packages[@]/%/.sha256}" > cups-web-fnos-checksums.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fnos-candidate-${{ github.run_attempt }}
+          path: |
+            fnos-candidate/*.fpk
+            fnos-candidate/cups-web-fnos-checksums.txt
+          if-no-files-found: error
+          compression-level: 0
 
   release:
     name: Create Release

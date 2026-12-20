@@ -152,7 +152,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 | GET | `/api/print-records/{id}/file` | Download the original file |
 | POST | `/api/print-records/{id}/reprint` | Prefill reprint parameters |
 | GET | `/api/scan/devices` | List scanners (`scanimage -L`) |
-| GET | `/api/scan/options?device=<name>` | List device options using `scanimage -A`. The MVP covers mode, resolution, and source. |
+| GET | `/api/scan/options?device=<name>` | List device options using `scanimage -A`. The MVP covers mode, resolution, source, and format. |
 | POST | `/api/scan/jobs` | Submit an asynchronous scan. Returns `202 {jobId, recordId, filename}`. |
 | GET | `/api/scan/jobs/{id}` | Poll scan status and incremental logs |
 | DELETE | `/api/scan/jobs/{id}` | Cancel a running scan |
@@ -175,7 +175,7 @@ All routes have the `/api` prefix. Protected routes use `RequireSession` and `Va
 - Use the `scanimage` subprocess. HPLIP's `hp-scan` depends on the container's HPLIP daemon and returned `SANE: Error during device I/O (code=9)` even with `dbus-daemon --system --fork`. The standard Debian SANE stack (`sane-utils` + `libsane-hpaio`) worked on the same host and hardware.
 - Scans can run concurrently. `scanimage` has no global apt/dpkg lock. The SANE backend manages exclusive access to each scanner.
 - The hard timeout is five minutes (`scanJobTimeout`). Derive the context from `context.Background()` so the HTTP server's `WriteTimeout=120s` cannot terminate the subprocess.
-- For PDF output, first write a temporary PNG with `scanimage`, then embed it losslessly with `img2pdf <png> -o <pdf>` and clean up the PNG (changed from Ghostscript in issue #114). Ghostscript cannot read bitmaps (it fails with `/syntaxerror in (binary token)`), so it is not used here. Document conversion (Office/OFD → PDF) still uses LibreOffice/Java and is unrelated to scan PDF.
+- PDF output uses capability detection: `runScanPipeline` runs `scanimage -A` and checks whether the backend reports `--format` with `pdf` (e.g. `--format png|jpeg|pdf [png]`). If it does, one `--format=pdf` call writes the (possibly multi-page) PDF directly; otherwise it falls back to a temporary PNG embedded losslessly with `img2pdf` and cleans up the PNG (changed from Ghostscript in issue #114; Ghostscript cannot read bitmaps). No special cases by device name or source: backends that do not report format, and failed probes, keep the existing path.
 - The in-memory job table retains entries for an hour. Expiry removes the memory entry only. User-visible data lives in `scan_records` and the stored file.
 - `SCAN_DIR` controls storage and defaults to `scans/`. The AIO Compose file maps `./.scans` to `/scans`. Downloads and deletions use `os.OpenInRoot(scanDir, ...)` to guard against path traversal.
 - Validate device names against `scanimage -L`, round-trip resolution via `strconv.Atoi`, and allowlist mode and format (Color/Gray/Lineart and png/jpeg/pdf). Pass separate arguments to `exec.CommandContext` without invoking a shell.

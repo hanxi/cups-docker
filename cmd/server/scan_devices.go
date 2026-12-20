@@ -105,6 +105,7 @@ func parseScanDeviceLine(line string) (ScanDevice, bool) {
 //	--mode Color|Gray|Lineart [Gray]
 //	--resolution 75|100|150|200|300|600dpi [150]
 //	--source ADF|Flatbed [Flatbed]
+//	--format png|jpeg|pdf [png]
 //	--br-x 0..215.9mm (in steps of 0.0211639) [215.9]
 //
 // 部分驱动会给出 range 而不是枚举(--resolution 50..600dpi (in steps of 1))。
@@ -123,6 +124,7 @@ func listScanOptions(ctx context.Context, device string) (map[string]ScanOption,
 // parseScanOptions 解析 `scanimage -A` 的输出,提取 MVP 需要的参数。
 //
 //   - mode / resolution / source: 前端表单直接使用
+//   - format: 后端自报可直接输出的格式(可选),供 PDF 分支做能力探测
 //   - br-x / br-y / tl-x / tl-y: 用于给 escl (eSCL/AirScan) 后端显式指定扫描区域,
 //     否则默认 br-x/br-y 会被 rounded to 0,触发 sane_start: Invalid argument
 //     (issue #112)
@@ -166,7 +168,7 @@ func parseScanOptions(raw string) map[string]ScanOption {
 		}
 
 		switch name {
-		case "mode", "resolution", "source",
+		case "mode", "resolution", "source", "format",
 			"br-x", "br-y", "tl-x", "tl-y", "x", "y":
 			// 短开关和长开关同名时,不覆盖已有条目——SANE 通常同时列出
 			// "-l ..." 和后续的 "--tl-x ..." (若存在),二者语义等价。

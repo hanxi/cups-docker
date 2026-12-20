@@ -271,8 +271,9 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 
 // runScanPipeline 是真正的扫描 pipeline。
 //
-// - png / jpeg: 直接让 scanimage 一次出图。
-// - pdf:       先让 scanimage 出临时 PNG,再用 img2pdf 无损嵌入合成 PDF,最后删 PNG。
+//   - png / jpeg: 直接让 scanimage 一次出图。
+//   - pdf:       后端在 -A 里自报支持 --format=pdf 时一次调用直出(可含多页),
+//     否则回退「临时 PNG → img2pdf 无损嵌入合成」,最后删 PNG。
 //
 // 所有子进程都走 exec.CommandContext(变参),没有 shell,无注入面。
 func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string) (int64, error) {
@@ -282,6 +283,18 @@ func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode strin
 			return 0, err
 		}
 	case "pdf":
+		// 能力探测驱动,不按设备名/来源做特例:后端不报 format 就沿用既有路径。
+		opts, _, optsErr := listScanOptions(ctx, device)
+		if optsErr != nil {
+			fmt.Fprintf(logBuf, "warn: 能力探测失败,回退 img2pdf: %v\n", optsErr)
+		}
+		if optsErr == nil && scanSupportsNativeFormat(opts, "pdf") {
+			fmt.Fprintf(logBuf, "note: 后端支持 --format=pdf,一次调用直出\n")
+			if err := runScanimage(ctx, logBuf, device, mode, dpi, source, "pdf", outputPath); err != nil {
+				return 0, err
+			}
+			break
+		}
 		tmpPNG := outputPath + ".tmp.png"
 		if err := runScanimage(ctx, logBuf, device, mode, dpi, source, "png", tmpPNG); err != nil {
 			_ = os.Remove(tmpPNG)
@@ -302,6 +315,21 @@ func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode strin
 		return 0, fmt.Errorf("stat 输出文件失败: %w", err)
 	}
 	return fi.Size(), nil
+}
+
+// scanSupportsNativeFormat 由 scanimage -A 报告的 format 能力决定能否直接让后端出该格式。
+// 后端不报告(或报的不是枚举)时返回 false,不对设备做任何假设。
+func scanSupportsNativeFormat(opts map[string]ScanOption, format string) bool {
+	opt, ok := opts["format"]
+	if !ok || opt.Type != "list" {
+		return false
+	}
+	for _, v := range opt.Values {
+		if strings.EqualFold(strings.TrimSpace(v), format) {
+			return true
+		}
+	}
+	return false
 }
 
 func runScanimage(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string) error {

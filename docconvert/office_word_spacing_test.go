@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -14,6 +15,42 @@ import (
 	"github.com/hanxi/cups-web/docconvert/internal/legacydoc"
 	"golang.org/x/image/font/gofont/goregular"
 )
+
+func TestWord6SectionBodyKeepsHangingIndent(t *testing.T) {
+	ctx := t.Context()
+	source, err := os.ReadFile("testdata/legacy/Word6_sections2.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sections, err := legacydoc.Read(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range sections {
+		for _, block := range section.Blocks {
+			if !strings.HasPrefix(strings.Join(strings.Fields(block.Text), " "), "1 This statement of insolvency practice") {
+				continue
+			}
+			if block.LeftIndent != 36 || block.FirstIndent != 0 || block.RightIndent != 0 {
+				t.Fatalf("left, first and right indents are %.2f, %.2f, %.2f pt", block.LeftIndent, block.FirstIndent, block.RightIndent)
+			}
+			layout, err := NewOfficeConverter(goregular.TTF, "").newLayout(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, _, err := layout.measureWordBodyLines(block, section.Width-section.Left-section.Right)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lines) < 2 || len(lines[0].fragments) == 0 || len(lines[1].fragments) == 0 ||
+				lines[0].fragments[0].text == "" || lines[1].fragments[0].text != "" || lines[1].fragments[0].advance != 36 {
+				t.Fatal("first line must start at the margin and the continuation must be indented by 36 pt")
+			}
+			return
+		}
+	}
+	t.Fatal("missing introductory paragraph")
+}
 
 func TestConvertLegacyWordUsesDirectLineSpacing(t *testing.T) {
 	t.Run("combined paragraph spacing", func(t *testing.T) {

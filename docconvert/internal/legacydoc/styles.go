@@ -45,6 +45,25 @@ func (s *paragraphSpacing) inherit(parent paragraphSpacing) {
 	}
 }
 
+type paragraphIndents struct {
+	leftIndent, rightIndent       int16 // Twips.
+	firstLineIndent               int16 // Relative to leftIndent.
+	hasLeftIndent, hasRightIndent bool
+	hasFirstLineIndent            bool
+}
+
+func (p *paragraphIndents) inherit(parent paragraphIndents) {
+	if !p.hasLeftIndent {
+		p.leftIndent, p.hasLeftIndent = parent.leftIndent, parent.hasLeftIndent
+	}
+	if !p.hasRightIndent {
+		p.rightIndent, p.hasRightIndent = parent.rightIndent, parent.hasRightIndent
+	}
+	if !p.hasFirstLineIndent {
+		p.firstLineIndent, p.hasFirstLineIndent = parent.firstLineIndent, parent.hasFirstLineIndent
+	}
+}
+
 const (
 	wordParagraphStyle = 1
 	wordCharacterStyle = 2
@@ -89,6 +108,7 @@ type wordStyle struct {
 	spacing    paragraphSpacing
 	pagination paragraphPagination
 	paragraphRules
+	paragraphIndents
 	tabs []TabStop
 	list listProperties
 }
@@ -167,6 +187,7 @@ func readWordStyles(table []byte, word6 bool) []wordStyle {
 			styles[i].spacing = props.spacing
 			styles[i].pagination = props.pagination
 			styles[i].paragraphRules = props.paragraphRules
+			styles[i].paragraphIndents = props.paragraphIndents
 			styles[i].tabChanges = props.tabChanges
 			styles[i].list = props.list
 			upx = next
@@ -199,6 +220,7 @@ func readWordStyles(table []byte, word6 bool) []wordStyle {
 			result[i].spacing.inherit(style.spacing)
 			result[i].pagination.inherit(style.pagination)
 			result[i].paragraphRules.inherit(style.paragraphRules)
+			result[i].paragraphIndents.inherit(style.paragraphIndents)
 			result[i].list.inherit(style.list)
 			if result[i].alignment == "" {
 				result[i].alignment = style.alignment

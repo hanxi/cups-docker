@@ -30,8 +30,13 @@ func TestWord6StyleReadsPaddedNamesAndInheritsPointSize(t *testing.T) {
 		table = le.AppendUint16(table, uint16(len(entry)))
 		table = append(table, entry...)
 	}
-	add(0xfff, "Default", []byte{38, 0x09, 0x08, 40, 0x09, 0x08, 5, 1}, []byte{93, 2, 0, 99, 24, 85, 1})
-	add(0, "Body", []byte{40, 0, 0}, []byte{85, 0x81})
+	add(0xfff, "Default", []byte{
+		16, 0x68, 0x01, // right 360 twips
+		17, 0xd0, 0x02, // left 720 twips
+		19, 0x30, 0xfd, // first line -720 twips relative to left
+		38, 0x09, 0x08, 40, 0x09, 0x08, 5, 1,
+	}, []byte{93, 2, 0, 99, 24, 85, 1})
+	add(0, "Body", []byte{16, 0, 0, 40, 0, 0}, []byte{85, 0x81})
 	styles := readWordStyles(table, true)
 	if len(styles) != 2 || styles[0].size != 24 || styles[0].emphasis != 1 ||
 		styles[1].size != 24 || styles[1].font != 3 || styles[1].alignment != "center" || styles[1].emphasis != 0 {
@@ -41,6 +46,10 @@ func TestWord6StyleReadsPaddedNamesAndInheritsPointSize(t *testing.T) {
 	if styles[0].topRule != rule || styles[0].bottomRule != rule ||
 		styles[1].topRule != rule || styles[1].bottomRule != (ParagraphRule{}) || !styles[1].hasBottomRule {
 		t.Fatalf("unexpected inherited and cleared rules: %+v, %+v", styles[0].paragraphRules, styles[1].paragraphRules)
+	}
+	if styles[0].rightIndent != 360 || styles[1].rightIndent != 0 || !styles[1].hasRightIndent ||
+		styles[1].leftIndent != 720 || styles[1].firstLineIndent != -720 {
+		t.Fatalf("unexpected inherited and cleared indents: %+v, %+v", styles[0].paragraphIndents, styles[1].paragraphIndents)
 	}
 }
 

@@ -110,6 +110,8 @@ A follow-up fixed the red text in `SampleSS.xls` and `.xlsx`. Plain XLS cells re
 
 Word 6/95 compound documents now read two-byte paragraph border operands. Adjacent paragraphs with matching upper and lower borders and indents share the outer rules when they have no side or inter-paragraph borders. Page 1 of `Word6_sections2.doc` restores the two vector rules around the title area. Its body text remains searchable, and it still has two pages. Line wrapping and paragraph spacing still need review. [Word 6 border operands](https://docs.libreoffice.org/sw/html/ww8scan_8cxx_source.html) · [Word paragraph borders](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/484822ee-a9d9-4af4-8423-29fda67a6a58)
 
+Word 6/95 inherits left, right, and first-line indents independently and applies explicit zero values. The first body paragraph in `Word6_sections2.doc` uses the saved hanging indent. Its first line starts at the margin and continuation lines start 36 pt farther right.
+
 The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
 
 Legacy PPT selects a replacement face that preserves the saved bold and italic styles when there is no matching font family. On page 1 of `SampleShow.ppt`, `This bit is in italic green` uses embedded DejaVu Sans Oblique and stays green and searchable.

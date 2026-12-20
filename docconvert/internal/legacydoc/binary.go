@@ -621,8 +621,7 @@ type paraProps struct {
 	pagination                paragraphPagination
 	cellEdges                 []int
 	alignment                 string
-	leftIndent, rightIndent   int16 // Twips.
-	firstLineIndent           int16 // Relative to leftIndent.
+	paragraphIndents
 	paragraphRules
 	spacing    paragraphSpacing
 	tabs       []TabStop
@@ -662,6 +661,7 @@ func (d *document) paraPropsAt(i int) (paraProps, error) {
 		props.spacing.inherit(d.styles[style].spacing)
 		props.pagination.inherit(d.styles[style].pagination)
 		props.paragraphRules.inherit(d.styles[style].paragraphRules)
+		props.paragraphIndents.inherit(d.styles[style].paragraphIndents)
 		props.list.inherit(d.styles[style].list)
 		props.tabs = d.styles[style].tabs
 		props.fontSize = d.styles[style].size
@@ -747,10 +747,12 @@ func scanWord6ParaSprms(grl []byte) (paraProps, error) {
 			p.pagination.override(keepWithFollowingParagraph, set)
 		case 9:
 			p.pagination.override(startParagraphOnNewPage, set)
-		case 16, 17:
-			p.list.left, p.list.hasLeft = int16(binary.LittleEndian.Uint16(v)), true
+		case 16:
+			p.rightIndent, p.hasRightIndent = int16(binary.LittleEndian.Uint16(v)), true
+		case 17:
+			p.leftIndent, p.hasLeftIndent = int16(binary.LittleEndian.Uint16(v)), true
 		case 19:
-			p.list.first, p.list.hasFirst = int16(binary.LittleEndian.Uint16(v)), true
+			p.firstLineIndent, p.hasFirstLineIndent = int16(binary.LittleEndian.Uint16(v)), true
 		case 20:
 			p.spacing.line = LineSpacing{Amount: int16(binary.LittleEndian.Uint16(v)), Set: true}
 		case 21:

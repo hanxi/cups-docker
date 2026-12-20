@@ -32,7 +32,15 @@ func ScalePDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, percent int
 	if document.SignatureExist {
 		return errors.New("scaling the PDF would invalidate its signature")
 	}
-	factor := float64(percent) / 100
+	if err := preparePrintPageContent(ctx, document, float64(percent)/100); err != nil {
+		return fmt.Errorf("scale PDF: %w", err)
+	}
+	return api.WriteContext(ctx, document, contextWriter{ctx, dst})
+}
+
+// preparePrintPageContent transforms page artwork and incorporates only the
+// annotations meant for print. A factor of one keeps the original scale.
+func preparePrintPageContent(ctx context.Context, document *model.Context, factor float64) error {
 	removedAnnotations := false
 	for index := 1; index <= document.PageCount; index++ {
 		if err := ctx.Err(); err != nil {
@@ -41,6 +49,9 @@ func ScalePDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, percent int
 		page, _, inherited, err := document.PageDict(ctx, index, false)
 		if err != nil {
 			return err
+		}
+		if factor == 1 && page["Annots"] == nil {
+			continue
 		}
 		box := inherited.CropBox
 		if box == nil {
@@ -56,7 +67,7 @@ func ScalePDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, percent int
 				resources[name] = object
 			}
 			if err := appendPrintableAnnotations(ctx, document, page, resources, &appearances); err != nil {
-				return fmt.Errorf("scale PDF page %d: %w", index, err)
+				return fmt.Errorf("page %d: %w", index, err)
 			}
 			if appearances.Len() != 0 {
 				page.Update("Resources", resources)
@@ -65,7 +76,7 @@ func ScalePDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, percent int
 			removedAnnotations = true
 		}
 		if err := centerPDFContent(document, page, page["Contents"], box, factor, appearances.String()); err != nil {
-			return fmt.Errorf("scale PDF page %d: %w", index, err)
+			return fmt.Errorf("page %d: %w", index, err)
 		}
 	}
 	if removedAnnotations {
@@ -75,7 +86,7 @@ func ScalePDF(ctx context.Context, src io.ReadSeeker, dst io.Writer, percent int
 		}
 		delete(catalog, "AcroForm")
 	}
-	return api.WriteContext(ctx, document, contextWriter{ctx, dst})
+	return nil
 }
 
 func centerPDFContent(document *model.Context, page types.Dict, contents types.Object, box *types.Rectangle, factor float64, appearances string) error {

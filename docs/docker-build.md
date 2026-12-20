@@ -110,7 +110,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 `docconvert` 以同一套 Go 代码构建原生服务端库和浏览器 WASM，覆盖 DOC/DOCX、XLS/XLSX、PPT/PPTX 与 OFD。无需配置转换引擎环境变量。浏览器优先生成预览和打印共用的 PDF；API 与定时任务由 Go 服务端处理。浏览器转换失败后，完整版会先询问再上传原文档；Web Lite 只接收准备好的 PDF。
 
-PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时，完整版征得用户同意后才将原始文件上传服务端。图像版 PDF 必须单独确认。CUPS 独立镜像为部分打印过滤器保留 Ghostscript；Web 转换和 PDF 处理不调用 Ghostscript。
+PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时，完整版征得用户同意后才将原始文件上传服务端。图像版 PDF 必须单独确认，并使用 PDF 所提供的可打印批注外观。仅供屏幕查看的批注会从图像版中排除。CUPS 独立镜像为部分打印过滤器保留 Ghostscript；Web 转换和 PDF 处理不调用 Ghostscript。
 
 运行 `make docconvert-wasm` 生成浏览器资源。发布前对 DOC/DOCX、XLS/XLSX、PPT/PPTX、OFD 和 TXT 样本验证原生 Go 与 WASM 的页面尺寸、可搜索文字和渲染一致性。当前实现范围和验收工具见下文。
 

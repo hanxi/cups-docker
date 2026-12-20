@@ -1,6 +1,7 @@
 package docconvert
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -115,7 +116,17 @@ func RasterizePDF(ctx context.Context, src io.ReaderAt, length int64, dst io.Wri
 	if doc.NumPages() < 1 || doc.NumPages() > maxPages {
 		return 0, fmt.Errorf("image PDF requires 1 to %d pages", maxPages)
 	}
-	renderer, err := render.NewRenderer(render.Options{})
+	printDoc, err := prepareRasterPrintDocument(ctx, doc, src, length)
+	if err != nil {
+		return 0, fmt.Errorf("prepare image PDF for print: %w", err)
+	}
+	if printDoc != doc {
+		defer printDoc.Close()
+		doc = printDoc
+	}
+	profile := render.ProfilePreview
+	profile.Annotations = render.AnnotationNone
+	renderer, err := render.NewRenderer(render.Options{Profile: profile})
 	if err != nil {
 		return 0, err
 	}
@@ -148,4 +159,49 @@ func RasterizePDF(ctx context.Context, src io.ReaderAt, length int64, dst io.Wri
 	}
 	_, err = output.WriteTo(contextWriter{ctx, dst})
 	return doc.NumPages(), err
+}
+
+func prepareRasterPrintDocument(ctx context.Context, source *pdf.Document, src io.ReaderAt, length int64) (*pdf.Document, error) {
+	conf := model.NewStatelessConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	document, err := api.ReadContext(ctx, io.NewSectionReader(src, 0, length), conf)
+	if err != nil {
+		// The renderer can recover some PDFs that the PDF rewriter cannot read.
+		// Keep this path available when there are no annotations to prepare.
+		for i := 0; i < source.NumPages(); i++ {
+			page, pageErr := source.Page(i)
+			if pageErr != nil {
+				return nil, pageErr
+			}
+			annotations, annotationErr := page.Annotations(ctx)
+			if annotationErr != nil {
+				return nil, annotationErr
+			}
+			if len(annotations) != 0 {
+				return nil, err
+			}
+		}
+		return source, nil
+	}
+	if err := document.EnsurePageCount(); err != nil {
+		return nil, err
+	}
+	for i := 1; i <= document.PageCount; i++ {
+		page, _, _, err := document.PageDict(ctx, i, false)
+		if err != nil {
+			return nil, err
+		}
+		if page["Annots"] == nil {
+			continue
+		}
+		if err := preparePrintPageContent(ctx, document, 1); err != nil {
+			return nil, err
+		}
+		var printCopy bytes.Buffer
+		if err := api.WriteContext(ctx, document, contextWriter{ctx, &printCopy}); err != nil {
+			return nil, err
+		}
+		return pdf.Open(ctx, bytes.NewReader(printCopy.Bytes()), int64(printCopy.Len()))
+	}
+	return source, nil
 }

@@ -104,7 +104,7 @@ Create a tag with `bump-version.sh`.
 
 `docconvert` builds the same Go library for native server use and browser WASM. It handles DOC/DOCX, XLS/XLSX, PPT/PPTX, and OFD without engine environment variables. The browser prepares one PDF for preview and printing; APIs and scheduled jobs use the Go server. When browser conversion fails, the full edition asks before uploading the original. Web Lite accepts prepared PDFs only.
 
-PDF repair and scaling preserve vectors and searchable text when possible. If safe repair fails, the full edition asks before uploading the original file. Creating an image-only PDF requires separate confirmation. The separate CUPS image retains Ghostscript for print filters that require it; Web conversion and PDF processing do not invoke Ghostscript.
+PDF repair and scaling preserve vectors and searchable text when possible. If safe repair fails, the full edition asks before uploading the original file. Creating an image-only PDF requires separate confirmation. The image-only copy includes the printable annotation appearances supplied by the PDF and excludes annotations meant for screen viewing only. The separate CUPS image retains Ghostscript for print filters that require it. Web conversion and PDF processing do not invoke Ghostscript.
 
 Run `make docconvert-wasm` to generate browser assets. Before release, compare native Go and WASM output for DOC/DOCX, XLS/XLSX, PPT/PPTX, OFD, and TXT samples, including page dimensions, searchable text, and rendered output. Current coverage notes and parity commands follow.
 

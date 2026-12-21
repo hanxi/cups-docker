@@ -3,17 +3,18 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const [baseURL, variant] = process.argv.slice(2)
-assert.ok(baseURL && ['web', 'lite'].includes(variant) && process.env.SMOKE_PLAYWRIGHT,
-  'Pass the Web URL, variant (web or lite), and SMOKE_PLAYWRIGHT module path')
+const [baseURL, variant, fixturesDir] = process.argv.slice(2)
+assert.ok(baseURL && ['web', 'lite'].includes(variant) && fixturesDir && process.env.SMOKE_PLAYWRIGHT,
+  'Pass the Web URL, variant, and fixture directory, and set SMOKE_PLAYWRIGHT')
 const { chromium } = createRequire(import.meta.url)(process.env.SMOKE_PLAYWRIGHT)
 const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const pdfjsEntry = pathToFileURL(frontendRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'))
 const { getDocument, OPS } = await import(pdfjsEntry.href)
 const standardFontDataUrl = fileURLToPath(new URL('../../standard_fonts/', pdfjsEntry))
-const corpus = new URL('../../docconvert/testdata/', import.meta.url)
+const corpus = pathToFileURL(fixturesDir + sep)
 const fixtures = [
   ['legacy/SampleDoc.doc', 2],
   ['office/SampleDoc.docx', 2],

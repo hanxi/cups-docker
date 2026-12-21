@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+output=${1:?Usage: bash scripts/build/docconvert-wasm.sh OUTPUT_DIR}
+module_dir=$(go list -f '{{.Dir}}' github.com/hanxi/docconvert)
+docx_module_dir=$(go list -f '{{.Dir}}' github.com/hanxi/docx2pdf-go)
+symbol_font_dir=$(go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)
+mkdir -p "$output"
+
+GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' \
+  -o "$output/docconvert.wasm" github.com/hanxi/docconvert/cmd/wasm
+cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$symbol_font_dir/DejaVuSans.ttf" "$output/"
+cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt "$output/"
+cp "$docx_module_dir/LICENSE" "$output/LICENSE-docx2pdf-go.txt"
+
+licenses=(
+  LICENSE-Adobe-CMap.txt LICENSE-ARPL-UKai.txt LICENSE-DejaVu.txt
+  LICENSE-Go-fonts.txt LICENSE-Liberation-Go.txt LICENSE-Liberation-OFL.txt
+  LICENSE-gofpdf.txt LICENSE-gpdf.txt LICENSE-fuzzy-dirstat LICENSE-inquire.txt
+  LICENSE-PDF-Workbench LICENSE-pptx-ts.txt
+  assets/NotoSansGothic-OFL.txt assets/Domitian-OFL.txt
+  assets/Heros-GFL.txt assets/CJKFallback-OFL.txt
+)
+cp "${licenses[@]/#/$module_dir/}" "$output/"

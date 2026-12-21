@@ -3,7 +3,9 @@
 .uploads
 .drivers
 .git/
-docconvert/.git
+docconvert/
+go.work
+go.work.sum
 bin/
 frontend/node_modules/
 frontend/dist/

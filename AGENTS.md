@@ -6,7 +6,7 @@
 
 - 后端使用 Go 1.26。入口与路由在 `cmd/server/main.go`，SQLite 数据层在 `internal/store/`，IPP 连接与选项在 `internal/ipp/`。
 - 前端在 `frontend/`，使用 Vue 3、Vite、Nuxt UI 和 hash 路由。开发服务运行 `bun run dev`，后端设 `LISTEN_ADDR=:8090` 以匹配 Vite 代理。
-- 首次拉取后运行 `git submodule update --init --recursive`。`docconvert/` 是独立 Go 模块，后端通过 `go.mod` 的 `replace` 和浏览器 WASM 共用其源码。升级时同时更新子模块指针与根 `go.mod` 的版本，先发布子模块提交。
+- 根 `go.mod` 固定 `github.com/hanxi/docconvert` 的版本，后端和 WASM 用同一个模块依赖图。`docconvert` 固定 `github.com/hanxi/docx2pdf-go` 的版本。跨仓联调用本地 `go.work`，按依赖顺序推送后再更新调用方版本。见[开发约定](docs/conventions.md)。
 - 后端嵌入 `frontend/dist`。完整构建用 `make all`，单独构建后端前先生成前端。提交前运行相关测试并用 `gofmt` 格式化改动的 Go 文件。文档转换变化用 `make test-docconvert-parity` 验证原生与浏览器输出。
 - 同步更新中英文 README、`docs/` 与 `docs/en/`，以及网站界面文案。网站用 `npm ci --prefix website` 和 `npm run build --prefix website` 验证。
 - 提交信息用中文，禁止添加 `Co-Authored-By` 或 AI 署名。更多命令见[开发约定](docs/conventions.md)。

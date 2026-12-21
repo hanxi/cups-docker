@@ -28,19 +28,20 @@ WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund --prefer-offline
 COPY frontend ./
-FROM --platform=$BUILDPLATFORM golang:1.26 AS wasm-builder
+FROM --platform=$BUILDPLATFORM golang:1.26 AS go-modules
 ARG GOPROXY
-WORKDIR /src/docconvert
-COPY docconvert ./
-RUN mkdir -p /out \
-    && GOPROXY="$GOPROXY" GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o /out/docconvert.wasm ./cmd/wasm \
-    && cp "$(go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)/DejaVuSans.ttf" /out/ \
-    && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/
+ENV GOPROXY=$GOPROXY GOWORK=off
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+FROM go-modules AS wasm-builder
+COPY scripts/build/docconvert-wasm.sh ./scripts/build/
+COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./cmd/server/assets/fonts/
+RUN bash scripts/build/docconvert-wasm.sh /out
 
 FROM frontend-source AS frontend-document-assets
 COPY --from=wasm-builder /out ./public/docconvert/
-COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./public/docconvert/
-COPY docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-ARPL-UKai.txt docconvert/LICENSE-DejaVu.txt docconvert/LICENSE-Go-fonts.txt docconvert/LICENSE-Liberation-Go.txt docconvert/LICENSE-Liberation-OFL.txt docconvert/LICENSE-gofpdf.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-inquire.txt docconvert/LICENSE-PDF-Workbench docconvert/LICENSE-pptx-ts.txt docconvert/assets/NotoSansGothic-OFL.txt docconvert/assets/Domitian-OFL.txt docconvert/assets/Heros-GFL.txt docconvert/assets/CJKFallback-OFL.txt ./public/docconvert/
 
 FROM frontend-document-assets AS frontend-build
 ARG VITE_EXPERIMENTAL_GO_OFFICE=true
@@ -56,8 +57,7 @@ RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
 # ═══════════════════════════════════════════════════════════════
-FROM --platform=$BUILDPLATFORM golang:1.26 AS server-build-source
-WORKDIR /src
+FROM go-modules AS server-build-source
 
 # 构建期注入版本号（Issue #26）：
 #   - CI (docker-publish.yml) 会通过 `--build-arg VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}` 传入
@@ -71,11 +71,6 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 
-# copy go modules and source
-COPY go.mod go.sum ./
-COPY docconvert/go.mod docconvert/go.sum ./docconvert/
-ARG GOPROXY
-RUN go env -w GOPROXY="$GOPROXY" && go mod download
 COPY . .
 
 FROM server-build-source AS builder

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -151,6 +153,19 @@ func TestDocumentConversionsDoNotUseCompatibilityTools(t *testing.T) {
 
 func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 	requireNativeDocumentPreparation(t)
+	goTool := "go"
+	if runtime.GOOS == "windows" {
+		goTool += ".exe"
+	}
+	cmd := exec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", goTool), "list", "-f", "{{.Dir}}", "github.com/hanxi/docconvert")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("locate docconvert fixtures: %v: %s", err, stderr.String())
+	}
+	fixtureDir := filepath.Join(strings.TrimSpace(string(output)), "testdata")
+
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	t.Setenv("PATH", t.TempDir())
 	s, user := scheduledTestStore(t)
@@ -172,7 +187,7 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 	} {
 		name := filepath.Base(fixture.path)
 		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("..", "..", "docconvert", "testdata", fixture.path))
+			data, err := os.ReadFile(filepath.Join(fixtureDir, fixture.path))
 			if err != nil {
 				t.Fatal(err)
 			}

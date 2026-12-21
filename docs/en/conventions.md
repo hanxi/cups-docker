@@ -2,14 +2,23 @@
 
 ## Local Development
 
-Install Go 1.26 and Bun, then initialize the submodule and build from the repository root.
+Install Go 1.26 and Bun, then build from the repository root.
 
 ```bash
-git submodule update --init --recursive
 make all
 ```
 
 `make all` builds WASM and the frontend before compiling `bin/cups-web`. For local development, run `LISTEN_ADDR=:8090 go run ./cmd/server` from the repository root and `bun run dev` from `frontend/` in another terminal. Vite proxies `/api` to port 8090.
+
+### Develop the Document Conversion Libraries Together
+
+Keep `cups-web`, `docconvert`, and `docx2pdf-go` in the same parent directory and initialize a workspace there for local development.
+
+```bash
+go work init ./cups-web ./docconvert ./docx2pdf-go
+```
+
+Run `make test-docconvert-parity` from the CUPS Web root to check native and WASM output. Use `GOWORK=off` to verify the versions pinned for release. Push coordinated changes in dependency order, starting with `docx2pdf-go`, then `docconvert`, then `cups-web`. In each consuming module, use `go get <module>@<commit-or-tag>` and `go mod tidy` to update versions and checksums.
 
 ## Common Development Tasks
 

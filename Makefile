@@ -39,25 +39,22 @@ docker-build-cups:
 	docker build --target cups-runtime -t cups-web:cups .
 
 docconvert-wasm:
-	mkdir -p frontend/public/docconvert
-	cd docconvert && GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o ../frontend/public/docconvert/docconvert.wasm ./cmd/wasm
-	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" frontend/public/docconvert/
-	cp "$$(cd docconvert && go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)/DejaVuSans.ttf" frontend/public/docconvert/
-	cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt frontend/public/docconvert/
-	cp docconvert/LICENSE-Adobe-CMap.txt docconvert/LICENSE-ARPL-UKai.txt docconvert/LICENSE-DejaVu.txt docconvert/LICENSE-Go-fonts.txt docconvert/LICENSE-Liberation-Go.txt docconvert/LICENSE-Liberation-OFL.txt docconvert/LICENSE-gofpdf.txt docconvert/LICENSE-gpdf.txt docconvert/LICENSE-fuzzy-dirstat docconvert/LICENSE-inquire.txt docconvert/LICENSE-PDF-Workbench docconvert/LICENSE-pptx-ts.txt docconvert/assets/NotoSansGothic-OFL.txt docconvert/assets/Domitian-OFL.txt docconvert/assets/Heros-GFL.txt docconvert/assets/CJKFallback-OFL.txt frontend/public/docconvert/
+	bash scripts/build/docconvert-wasm.sh $(FRONTEND_DIR)/public/docconvert
 
 docker-build-web-lite:
 	docker build --target web-lite-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web-lite .
 
 test-docconvert:
-	cd docconvert && go test ./...
+	go test github.com/hanxi/docconvert/...
 
-DOCCONVERT_PARITY := go run ./cmd/check-parity -worker ../frontend/public/docconvert-worker.js -assets ../frontend/public/docconvert
+DOCCONVERT_PARITY := go run github.com/hanxi/docconvert/cmd/check-parity -worker $(FRONTEND_DIR)/public/docconvert-worker.js -assets $(FRONTEND_DIR)/public/docconvert
 
 test-docconvert-parity: docconvert-wasm
-	cd docconvert && $(DOCCONVERT_PARITY) \
-		testdata/legacy/*.doc testdata/legacy/*.xls testdata/legacy/*.ppt \
-		testdata/office/*.docx testdata/office/*.xlsx testdata/office/*.pptx testdata/office/*.ofd testdata/office/plain-text.txt
-	cd docconvert && $(DOCCONVERT_PARITY) -watermark-text '内部资料' ../test/page.pdf
-	cd docconvert && $(DOCCONVERT_PARITY) -pdf-prepare repair ../test/page.pdf
-	cd docconvert && $(DOCCONVERT_PARITY) -pdf-prepare image ../test/page.pdf
+	fixtures="$$(go list -f '{{.Dir}}' github.com/hanxi/docconvert)/testdata" && \
+		$(DOCCONVERT_PARITY) \
+		"$$fixtures"/legacy/*.doc "$$fixtures"/legacy/*.xls "$$fixtures"/legacy/*.ppt \
+		"$$fixtures"/office/*.docx "$$fixtures"/office/*.xlsx "$$fixtures"/office/*.pptx \
+		"$$fixtures"/office/*.ofd "$$fixtures"/office/plain-text.txt
+	$(DOCCONVERT_PARITY) -watermark-text '内部资料' test/page.pdf
+	$(DOCCONVERT_PARITY) -pdf-prepare repair test/page.pdf
+	$(DOCCONVERT_PARITY) -pdf-prepare image test/page.pdf

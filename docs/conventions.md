@@ -2,14 +2,23 @@
 
 ## 本地开发
 
-安装 Go 1.26 和 Bun，在仓库根目录初始化子模块并构建。
+安装 Go 1.26 和 Bun，在仓库根目录构建。
 
 ```bash
-git submodule update --init --recursive
 make all
 ```
 
 `make all` 先构建 WASM 和前端，再生成 `bin/cups-web`。联调时在根目录运行 `LISTEN_ADDR=:8090 go run ./cmd/server`，另开终端在 `frontend/` 运行 `bun run dev`。Vite 将 `/api` 代理到 8090 端口。
+
+### 联调文档转换库
+
+把 `cups-web`、`docconvert` 和 `docx2pdf-go` 放在同一个父目录。首次联调时，在该父目录创建工作区。
+
+```bash
+go work init ./cups-web ./docconvert ./docx2pdf-go
+```
+
+从 `cups-web` 根目录运行 `make test-docconvert-parity` 验证原生和 WASM 输出。用 `GOWORK=off` 验证发布时固定的模块版本。跨仓更新按 `docx2pdf-go`、`docconvert`、`cups-web` 的顺序推送，每一步在调用方用 `go get <模块>@<提交或标签>` 和 `go mod tidy` 更新版本与校验和。
 
 ## 常见开发任务
 

@@ -2,8 +2,6 @@ module cups-web
 
 go 1.26.1
 
-replace github.com/hanxi/docconvert => ./docconvert
-
 require (
 	github.com/OpenPrinting/goipp v1.2.0
 	github.com/coreos/go-oidc/v3 v3.21.0
@@ -11,7 +9,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gorilla/mux v1.8.0
 	github.com/gorilla/securecookie v1.1.1
-	github.com/hanxi/docconvert v0.1.1-0.20261220222234-5cc313a86cd5
+	github.com/hanxi/docconvert v0.1.1-0.20261221070136-ca590afc6bc5
 	github.com/phpdave11/gofpdf v1.4.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0
@@ -35,7 +33,6 @@ require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/benoitkugler/textlayout v0.3.2 // indirect
 	github.com/benoitkugler/textprocessing v0.0.6 // indirect
-	github.com/bobyeoh/docx2pdf-go v0.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -52,6 +49,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gpdf-dev/gpdf v1.0.20 // indirect
 	github.com/h2non/filetype v1.1.3 // indirect
+	github.com/hanxi/docx2pdf-go v0.0.0-20261221065929-173243c414a4 // indirect
 	github.com/hhrutter/tiff v1.0.8 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/kovidgoyal/go-parallel v1.1.1 // indirect

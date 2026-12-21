@@ -16,6 +16,7 @@ case "$transport" in
 esac
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+fixtures="$(cd "$root" && go list -f '{{.Dir}}' github.com/hanxi/docconvert)/testdata"
 work=$(mktemp -d "$TMPDIR/split-smoke.XXXXXX")
 project="codex-tmp-$RUN_ID-$transport"
 compose=(docker compose --project-name "$project" --env-file /dev/null -f "$root/$deployment" -f "$work/smoke.yml")
@@ -196,7 +197,7 @@ SMOKE_CUPS_CONTAINER=$("${compose[@]}" ps -q cups)
 model=$("${compose[@]}" exec -T cups lpinfo -m |
   awk 'tolower($1) ~ /cups-pdf/ && !model {model=$1} END {if (!model) exit 1; print model}')
 "${compose[@]}" exec -T cups lpadmin -p SmokePDF -E -v cups-pdf:/ -m "$model"
-source="$root/docconvert/testdata/office/plain-text.txt"
+source="$fixtures/office/plain-text.txt"
 connect_web
 "${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
@@ -208,7 +209,7 @@ if [[ $transport == socket ]]; then
 fi
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
-  node "$root/scripts/release/smoke-browser.mjs" "$base" web
+  node "$root/scripts/release/smoke-browser.mjs" "$base" web "$fixtures"
 fi
 
 compose+=(-f "$root/docker-compose.web.lite.yml")
@@ -223,5 +224,5 @@ submit_pdf
 echo "Web Lite rejected the source document and CUPS received the exact prepared PDF over $transport."
 
 if [[ -n ${SMOKE_PLAYWRIGHT:-} ]]; then
-  node "$root/scripts/release/smoke-browser.mjs" "$base" lite
+  node "$root/scripts/release/smoke-browser.mjs" "$base" lite "$fixtures"
 fi

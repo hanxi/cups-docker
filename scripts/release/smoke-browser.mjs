@@ -457,7 +457,8 @@ async function checkRepair(context, image) {
   })
 }
 
-const browser = await chromium.launch()
+const endpoint = process.env.SMOKE_PLAYWRIGHT_ENDPOINT
+const browser = endpoint ? await chromium.connect(endpoint) : await chromium.launch()
 try {
   const context = await browser.newContext({ baseURL, locale: 'en-US', viewport: { width: 1440, height: 1000 } })
   context.setDefaultTimeout(60_000)

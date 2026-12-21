@@ -176,21 +176,35 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=cups-web-web-lite
 
-      - name: Install Chromium for the browser smoke test
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/cups-web-chromium
-        run: |
-          test_dir="$RUNNER_TEMP/cups-web-playwright"
-          npm install --prefix "$test_dir" --no-audit --no-fund --no-save playwright@1.58.2
-          "$test_dir/node_modules/.bin/playwright" install --with-deps chromium --only-shell
-
       - name: Verify Web and Web Lite against standalone CUPS
         env:
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           TMPDIR: ${{ runner.temp }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/cups-web-chromium
-          SMOKE_PLAYWRIGHT: ${{ runner.temp }}/cups-web-playwright/node_modules/playwright
-        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+          PLAYWRIGHT_VERSION: '1.58.2'
+        run: |
+          test_dir="$RUNNER_TEMP/cups-web-playwright"
+          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          browser="codex-tmp-$RUN_ID-chromium"
+          trap 'docker rm -f "$browser" >/dev/null' EXIT
+          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
+            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
+            --mount "type=bind,src=$test_dir,dst=/smoke-tools,readonly" \
+            "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
+            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
+          endpoint=
+          for ((i = 0; i < 30; i++)); do
+            endpoint=$(docker logs "$browser" | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
+            if [[ -n "$endpoint" ]]; then break; fi
+            if [[ $(docker inspect -f '{{.State.Running}}' "$browser") != true ]]; then break; fi
+            sleep 1
+          done
+          if [[ -z "$endpoint" ]]; then
+            docker logs "$browser"
+            exit 1
+          fi
+          export SMOKE_PLAYWRIGHT="$test_dir/node_modules/playwright"
+          export SMOKE_PLAYWRIGHT_ENDPOINT="$endpoint"
+          bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
 
       - name: Verify printing through the shared CUPS Unix socket
         env:

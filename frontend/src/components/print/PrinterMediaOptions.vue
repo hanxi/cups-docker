@@ -11,7 +11,7 @@
       <UFormField :label="t('ui.media_type')">
         <USelect :model-value="selectedValue('mediaType', paperType)" :items="items('mediaType', paperTypeItems)" value-key="value" label-key="label" class="w-full" :disabled="loading" @update:model-value="select('mediaType', $event)" />
       </UFormField>
-      <UFormField v-if="choices('quality').length || driverOptions.quality" :label="t('ui.print_quality')">
+      <UFormField v-if="choices('quality').length || driverOptions.quality" :label="t('ui.resolution_dpi')">
         <USelect :model-value="selectedValue('quality', '')" :items="items('quality', [{ label: t('ui.printer_default'), value: '' }])" value-key="value" label-key="label" class="w-full" :disabled="loading" @update:model-value="select('quality', $event)" />
       </UFormField>
     </div>

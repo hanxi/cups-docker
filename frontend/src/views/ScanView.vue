@@ -75,16 +75,8 @@
           <template #hint>{{ t('ui.single_page_scanning_adf_and_duplex_are_not_supported_yet') }}</template>
         </UFormField>
 
-        <UFormField v-if="form.format === 'pdf'" :label="t('ui.scan_pages')">
+        <UFormField v-if="form.format === 'pdf' && !sourceIsAdf" :label="t('ui.scan_mode')">
           <UCheckbox v-model="form.manualPages" :label="t('ui.scan_manual_pages')" />
-          <UInput
-            v-if="form.manualPages"
-            v-model="form.pages"
-            type="number"
-            :min="1"
-            :max="50"
-            class="mt-2 w-32"
-          />
           <template #hint>{{ t('ui.scan_manual_pages_help') }}</template>
         </UFormField>
 
@@ -141,6 +133,33 @@
         </div>
         <div v-if="currentJob.error" class="text-sm text-error">{{ translateError(currentJob.error) }}</div>
         <pre v-if="currentJob.log" class="text-xs bg-elevated/60 border border-default rounded p-2 max-h-48 overflow-auto whitespace-pre-wrap">{{ currentJob.log }}</pre>
+
+        <!-- 平板逐页确认:等待换纸 -->
+        <div v-if="currentJob.status === 'awaiting_page'" class="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3">
+          <div class="text-sm">
+            {{ t('ui.scan_await_hint', { p0: currentJob.pageCount || currentJob.pagesDone || 1 }) }}
+          </div>
+          <img
+            :src="`/api/scan/jobs/${currentJob.id}/pages/${currentJob.pageCount || 1}/preview?t=${previewTick}`"
+            :alt="t('ui.scan_next_page')"
+            class="max-h-56 w-auto rounded border border-default object-contain"
+          />
+          <div class="flex flex-wrap gap-2">
+            <UButton size="sm" color="primary" icon="i-lucide-arrow-right" :loading="confirming" @click="sendContinue('next')">
+              {{ t('ui.scan_next_page') }}
+            </UButton>
+            <UButton size="sm" variant="subtle" icon="i-lucide-rotate-ccw" :loading="confirming" @click="sendContinue('rescan')">
+              {{ t('ui.scan_rescan_page') }}
+            </UButton>
+            <UButton size="sm" color="success" icon="i-lucide-check" :loading="confirming" @click="sendContinue('finish')">
+              {{ t('ui.scan_finish_pages') }}
+            </UButton>
+          </div>
+        </div>
+
+        <div v-if="currentJob.status === 'finalizing'" class="text-sm text-primary flex items-center gap-2">
+          <UIcon name="i-lucide-loader-circle" class="w-4 h-4 animate-spin" /> {{ t('ui.scan_finalizing') }}
+        </div>
       </div>
     </UCard>
 
@@ -225,7 +244,12 @@ const records = ref([])
 const loadingRecords = ref(false)
 const currentJob = ref(null)
 const starting = ref(false)
+const confirming = ref(false)
+const previewTick = ref(0)
 let pollTimer = null
+
+// 刷新恢复:把当前未结束的 jobId 存本地,刷新后自动续接轮询。
+const ACTIVE_SCAN_JOB_KEY = 'scan_active_job_id'
 
 const form = ref({
   device: '',
@@ -234,15 +258,7 @@ const form = ref({
   source: '',
   format: 'png',
   manualPages: false,
-  pages: '2',
   filename: ''
-})
-
-// 只在手动逐页模式提交 pages；不按来源或机型推断。
-const pagesRequested = computed(() => {
-  if (form.value.format !== 'pdf' || !form.value.manualPages) return 0
-  const n = Number(form.value.pages)
-  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 0
 })
 
 const modeItems = computed(() => ([
@@ -294,6 +310,12 @@ const currentProbe = computed(() => {
   return deviceProbes.value[dev] || null
 })
 
+// 送稿器来源自动连扫,不需要逐页确认选项(与后端 isAdfSource 同语义)。
+const sourceIsAdf = computed(() => {
+  const s = String(form.value.source || '').toLowerCase()
+  return s.includes('adf') || s.includes('feeder')
+})
+
 function formatSize(bytes) {
   if (!bytes) return ''
   const units = ['B', 'KB', 'MB', 'GB']
@@ -312,6 +334,8 @@ function formatTime(iso) {
 function jobStatusLabel(s) {
   return {
     running: t('ui.scanning_2'),
+    awaiting_page: t('ui.scan_await_label'),
+    finalizing: t('ui.scan_finalizing'),
     succeeded: t('ui.completed'),
     failed: t('ui.failed'),
     cancelled: t('ui.cancelled')
@@ -320,6 +344,8 @@ function jobStatusLabel(s) {
 function jobBadgeColor(s) {
   return {
     running: 'primary',
+    awaiting_page: 'warning',
+    finalizing: 'primary',
     succeeded: 'success',
     failed: 'error',
     cancelled: 'warning'
@@ -328,6 +354,8 @@ function jobBadgeColor(s) {
 function jobStatusIcon(s) {
   return {
     running: 'i-lucide-loader-circle',
+    awaiting_page: 'i-lucide-file-clock',
+    finalizing: 'i-lucide-loader-circle',
     succeeded: 'i-lucide-check-circle',
     failed: 'i-lucide-x-circle',
     cancelled: 'i-lucide-slash'
@@ -335,6 +363,7 @@ function jobStatusIcon(s) {
 }
 function jobStatusColor(s) {
   return {
+    awaiting_page: 'text-warning',
     succeeded: 'text-success',
     failed: 'text-error',
     cancelled: 'text-warning'
@@ -475,10 +504,6 @@ async function startScan() {
     }
     resolution = String(n)
   }
-  if (form.value.format === 'pdf' && form.value.manualPages && !pagesRequested.value) {
-    toast.add({ title: t('ui.scan_pages_invalid'), color: 'warning' })
-    return
-  }
   starting.value = true
   try {
     const resp = await apiFetch('/api/scan/jobs', {
@@ -489,11 +514,15 @@ async function startScan() {
         resolution,
         source: form.value.source,
         format: form.value.format,
-        pages: pagesRequested.value,
+        manual: form.value.format === 'pdf' && form.value.manualPages && !sourceIsAdf.value,
         filename: form.value.filename
       })
     }, () => emit('logout'))
-    if (!resp.ok) throw new Error(await readError(resp))
+    if (!resp.ok) {
+      const msg = await readError(resp)
+      if (resp.status === 409) throw new Error(t('ui.scan_device_busy'))
+      throw new Error(msg)
+    }
     const data = await resp.json()
     // 立即建立本地占位视图,轮询会补齐真正的 status / log。
     currentJob.value = {
@@ -508,8 +537,12 @@ async function startScan() {
       error: '',
       sizeBytes: 0,
       pagesDone: 0,
-      pagesTotal: pagesRequested.value
+      pagesTotal: 0,
+      manualPages: !!data.manual,
+      token: data.token || '',
+      pageCount: 0
     }
+    localStorage.setItem(ACTIVE_SCAN_JOB_KEY, data.jobId)
     pollJob(data.jobId)
     toast.add({ title: t('ui.scan_started'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
@@ -525,14 +558,21 @@ function pollJob(jobId) {
     try {
       const resp = await apiFetch(`/api/scan/jobs/${jobId}`, {}, () => emit('logout'))
       if (resp.ok) {
-        currentJob.value = await resp.json()
-        if (currentJob.value.status !== 'running') {
+        const view = await resp.json()
+        currentJob.value = view
+        if (view.status === 'awaiting_page' && view.pageCount !== prevPageCount) previewTick.value++
+        prevPageCount = view.pageCount
+        // 只有终态才停轮询;awaiting_page / finalizing 都要继续。
+        const active = ['running', 'awaiting_page', 'finalizing'].includes(view.status)
+        if (!active) {
           clearTimer()
+          localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
           await loadRecords()
           return
         }
       } else if (resp.status === 404) {
         clearTimer()
+        localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
         return
       }
     } catch (e) {
@@ -541,6 +581,28 @@ function pollJob(jobId) {
     pollTimer = setTimeout(tick, 1500)
   }
   pollTimer = setTimeout(tick, 500)
+}
+
+let prevPageCount = 0
+
+// 发逐页确认指令(next/rescan/finish)。
+async function sendContinue(action) {
+  if (!currentJob.value || confirming.value) return
+  confirming.value = true
+  try {
+    const resp = await apiFetch(`/api/scan/jobs/${currentJob.value.id}/continue`, {
+      method: 'POST',
+      body: JSON.stringify({ action, token: currentJob.value.token })
+    }, () => emit('logout'))
+    if (!resp.ok) throw new Error(await readError(resp))
+    const view = await resp.json()
+    currentJob.value = view
+    if (action === 'rescan') previewTick.value++
+  } catch (e) {
+    toast.add({ title: t('ui.scan_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+  } finally {
+    confirming.value = false
+  }
 }
 
 function clearTimer() {
@@ -591,6 +653,29 @@ watch(() => form.value.device, (dev) => {
 
 onMounted(async () => {
   await Promise.all([loadDevices(), loadRecords()])
+  // 刷新恢复:续接上次未结束的扫描任务(逐页确认等待期会持续较久)。
+  const saved = localStorage.getItem(ACTIVE_SCAN_JOB_KEY)
+  if (saved) {
+    try {
+      const resp = await apiFetch(`/api/scan/jobs/${saved}`, {}, () => emit('logout'))
+      if (resp.ok) {
+        const view = await resp.json()
+        const active = ['running', 'awaiting_page', 'finalizing'].includes(view.status)
+        if (active) {
+          currentJob.value = view
+          prevPageCount = view.pageCount || 0
+          pollJob(saved)
+          toast.add({ title: t('ui.scan_resumed'), color: 'info' })
+        } else {
+          localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
+        }
+      } else {
+        localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
+      }
+    } catch (e) {
+      // 网络异常,不动 localStorage,下次进来再试
+    }
+  }
 })
 onBeforeUnmount(() => {
   clearTimer()

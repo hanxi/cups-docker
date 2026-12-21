@@ -63,11 +63,12 @@ func InsertScanRecord(ctx context.Context, tx *sql.Tx, rec *ScanRecord) (int64, 
 	return res.LastInsertId()
 }
 
-// UpdateScanStatus 用于扫描完成/失败时更新 status / err_msg / size_bytes / finished_at。
-func UpdateScanStatus(ctx context.Context, tx *sql.Tx, id int64, status, errMsg string, sizeBytes int64, finishedAt string) error {
+// UpdateScanStatus 用于扫描完成/失败时更新 status / err_msg / size_bytes / finished_at / pages。
+// pages 在逐页确认成功时写入实际扫描页数,普通任务写请求页数。
+func UpdateScanStatus(ctx context.Context, tx *sql.Tx, id int64, pages int, status, errMsg string, sizeBytes int64, finishedAt string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE scan_records
-		SET status = ?, err_msg = ?, size_bytes = ?, finished_at = ?
-		WHERE id = ?`, status, errMsg, sizeBytes, finishedAt, id)
+		SET status = ?, err_msg = ?, size_bytes = ?, finished_at = ?, pages = ?
+		WHERE id = ?`, status, errMsg, sizeBytes, finishedAt, pages, id)
 	return err
 }
 

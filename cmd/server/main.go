@@ -200,6 +200,8 @@ func main() {
 	// jobId 是 randomToken() 生成的不透明大写 base32 串,与 driver-job id 同样只放字母数字。
 	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(scanGetJobHandler, "scan")).Methods("GET")
 	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(scanCancelJobHandler, "scan")).Methods("DELETE")
+	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}/continue", deploymentFeature(scanContinueJobHandler, "scan")).Methods("POST")
+	protected.HandleFunc("/scan/jobs/{id:[A-Za-z0-9]+}/pages/{n:[0-9]+}/preview", deploymentFeature(scanPagePreviewHandler, "scan")).Methods("GET")
 	protected.HandleFunc("/scan/records", deploymentFeature(scanListRecordsHandler, "scan")).Methods("GET")
 	protected.HandleFunc("/scan/records/{id:[0-9]+}/file", deploymentFeature(scanDownloadHandler, "scan")).Methods("GET")
 	protected.HandleFunc("/scan/records/{id:[0-9]+}", deploymentFeature(scanDeleteRecordHandler, "scan")).Methods("DELETE")
@@ -283,6 +285,7 @@ func main() {
 	// 扫描设备发现缓存的启动预热(issue #111 复测反馈):避免第一位打开扫描页
 	// 的用户等 ~17s。缓存被 SCAN_DEVICES_CACHE_TTL<=0 关闭时自动跳过。
 	startScanPrewarm()
+	startScanAwaitSweeper()
 
 	fmt.Println("listening on", listener.Addr())
 	log.Fatal(srv.Serve(listener))

@@ -153,9 +153,11 @@ cups-web/
 | POST | `/api/print-records/{id}/reprint` | 重打参数预填 |
 | GET | `/api/scan/devices` | 列出扫描仪(`scanimage -L`) |
 | GET | `/api/scan/options?device=<name>` | 列出设备参数(`scanimage -A`,MVP 关心 mode/resolution/source/format) |
-| POST | `/api/scan/jobs` | 提交扫描任务(异步)→ `202 {jobId, recordId, filename}`;可选 `pages`(逐页换纸合成多页 PDF) |
-| GET | `/api/scan/jobs/{id}` | 轮询扫描任务状态 + 增量日志 |
+| POST | `/api/scan/jobs` | 提交扫描任务(异步)→ `202 {jobId, recordId, filename, token, manual}`;`manual:true` 走平板逐页确认,`pages` 仅 API 兼容(1..50) |
+| GET | `/api/scan/jobs/{id}` | 轮询扫描任务状态 + 增量日志;逐页任务含 `manualPages/token/leaseUntil/pageCount` |
 | DELETE | `/api/scan/jobs/{id}` | 取消运行中的扫描任务 |
+| POST | `/api/scan/jobs/{id}/continue` | 逐页确认指令 `{action: next\|rescan\|finish, token}`;token 每次换新防重复,仅 `awaiting_page` 态可用 |
+| GET | `/api/scan/jobs/{id}/pages/{n}/preview` | 逐页确认的本页 PNG 缩略图;仅 owner/admin 可读 |
 | GET | `/api/scan/records` | 扫描记录(admin 可用 `?username=` 过滤) |
 | GET | `/api/scan/records/{id}/file` | 下载扫描文件 |
 | DELETE | `/api/scan/records/{id}` | 删除扫描记录 + 文件 |
@@ -173,10 +175,11 @@ cups-web/
 #### 扫描异步任务要点(issue #111)
 
 - **改走 `scanimage` 子进程,不用 hplip 的 `hp-scan`**:hp-scan 依赖容器内 HPLIP daemon,即使补启 `dbus-daemon --system --fork` 仍报 `SANE: Error during device I/O (code=9)`。Debian 标准 SANE 栈(`sane-utils` + `libsane-hpaio`)在同宿主同硬件已验证可用。
-- 与驱动任务不同,扫描**允许并发**——scanimage 无 apt/dpkg 全局锁,同一台扫描仪的独占由 SANE 后端负责。
+- 与驱动任务不同,扫描**不同设备可并发,同一设备互斥**——`tryAcquireScanDevice` 占位,同一设备已有活动任务时新任务返回 409「该设备正在扫描」,结束/取消/租约超时后释放;`pruneScanJobsLocked` 兜底清理死锁。
 - 硬超时 5 分钟(`scanJobTimeout`),context 派生自 `context.Background()`,绕开 http.Server `WriteTimeout=120s` 掐子进程;逐页任务每多一页加 1 分钟预算,封顶 30 分钟。
 - PDF 走**能力探测分流**:`runScanPipeline` 先跑 `scanimage -A` 看后端是否自报 `--format` 含 `pdf`(枚举行如 `--format png|jpeg|pdf [png]`),支持就一次 `--format=pdf` 直出(可含多页),否则回退「临时 PNG → img2pdf 无损嵌入」并清理 PNG(issue #114 从 gs 改过来,gs 读不了位图)。不按设备名/来源做特例,后端不报 format 就沿用既有路径;能力探测失败也回退。
-- **可选 `pages`(逐页换纸)**:`1..50`,`0`/缺省按 1 处理,多页只允许 PDF 输出。回退分支循环 N 次独立 `scanimage` 出临时 PNG,再用 `img2pdf` 一次合成,输入参数顺序就是页序(不按文件名排序),日志逐页提示换纸,临时 PNG 统一 defer 清理(取消/超时/中途失败都覆盖)。能力探测直出分支**不走循环**,那是一条连接收多页的路径,拆开会断流。任务视图报 `pagesDone`/`pagesTotal`,`scan_records.pages` 存请求页数。`pages` 是通用可选参数,**不按 `--source`/机型判定**。
+- **采集方式由来源 + 显式 `manual` 标志决定**:ADF 来源(`source` 含 `adf`/`feeder`)多页走能力探测直出(一次调用收 N 页,不拆循环);平板多页传 `manual:true` 走逐页确认;平板单页普通扫描。`pages` 只是 API 兼容参数(`1..50`),网页已不填、不按机型判定。
+- **平板逐页确认(manual)**:`POST /api/scan/jobs` 带 `manual:true` → 扫第 1 页进 `awaiting_page`(稳定态,不持有扫描仪)→ `POST .../continue` 发 `next`/`rescan`/`finish`(带 token,每次换新防重复)→ `finish` 进 `finalizing` 异步 img2pdf 合成一个多页 PDF。临时页落 `scanDir/.tmp-<jobId>/`,参数顺序即页序,成功/取消/失败/租约到期统一清理。任务视图含 `manualPages/token/leaseUntil/pageCount`,`awaiting_page` 有 15 分钟租约(后台每分钟扫过期),网页刷新靠 localStorage 存 jobId 续接。完成时把实际页数写回 `scan_records.pages`,历史显示「N 页」。能力探测直出分支不走逐页循环(一次连接收多页,拆开会断流)。
 - 内存态任务表保留 1 小时,过期只删内存条目,不动 `scan_records` 表与磁盘文件——那属于用户可见资产。
 - 落盘目录由 `SCAN_DIR` 决定(默认 `scans/`;AIO 镜像里 `docker-compose.yml` 设为 `/scans` 并挂 `./.scans` 持久卷)。**所有下载/删除都用 `os.OpenInRoot(scanDir, ...)` 收敛**,阻挡 `../` 逃逸。
 - 命令行注入面:device 名先经 `scanimage -L` 白名单校验,resolution 走 `strconv.Atoi` 环回,mode/format 白名单(Color/Gray/Lineart × png/jpeg/pdf),全部走变参 `exec.CommandContext` 无 shell。

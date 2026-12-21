@@ -42,6 +42,18 @@
         </div>
       </div>
 
+      <label v-if="/\.docx$/i.test(selectedFile?.name || '') && !converted" class="block text-xs text-muted">
+        {{ t('ui.docx_local_fonts') }}
+        <input
+          type="file"
+          accept=".ttf"
+          multiple
+          :disabled="converting"
+          class="mt-1 block w-full"
+          @change="$emit('docx-fonts', Array.from($event.target.files))"
+        />
+      </label>
+
       <a
         v-if="!selectedFile && !displayName"
         href="https://github.com/hanxi/pdf-workbench"
@@ -133,7 +145,7 @@ const props = defineProps({
   pdfRepaired: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'repair-pdf', 'print', 'download'])
+const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'docx-fonts', 'clear', 'convert', 'repair-pdf', 'print', 'download'])
 
 const liteFileAccept = computed(() => {
   if (!props.webLite) return undefined

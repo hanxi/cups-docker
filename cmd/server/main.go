@@ -208,6 +208,8 @@ func main() {
 	protected.HandleFunc("/print-presets/{id:[0-9]+}", printPresetUpdateHandler).Methods("PUT")
 	protected.HandleFunc("/print-presets/{id:[0-9]+}", printPresetDeleteHandler).Methods("DELETE")
 	protected.HandleFunc("/print-default", printDefaultHandler).Methods("GET")
+	protected.HandleFunc("/document-fonts", documentFontsHandler).Methods("GET")
+	protected.HandleFunc("/document-fonts/{name}", documentFontsHandler).Methods("GET")
 
 	// API 密钥自服务（issue #113）：登录用户管理自己名下的密钥。创建 / 删除
 	// 已在 handler 内禁止 API Key 通道调用（避免密钥自繁殖）。

@@ -10,8 +10,18 @@ export function browserOfficeFormat(file, includeLegacy = false) {
   return formats.exec(file.name)?.[1].toLowerCase() || ''
 }
 
-export async function convertOfficeLocally(file, format, signal) {
-  const result = await processDocument(file, { task: 'office', format, filename: file.name }, signal)
+export async function convertOfficeLocally(file, format, signal, fontFiles = []) {
+  const docxFonts = []
+  if (format === 'docx') {
+    if (fontFiles.reduce((size, font) => size + font.size, 0) > 16 * 1024 * 1024) {
+      throw new Error('Local DOCX fonts exceed 16 MiB')
+    }
+    for (const font of fontFiles) {
+      signal.throwIfAborted()
+      docxFonts.push(await font.arrayBuffer())
+    }
+  }
+  const result = await processDocument(file, { task: 'office', format, filename: file.name }, signal, docxFonts)
   return { pdf: new Blob([result.data], { type: 'application/pdf' }), layoutChanged: result.layoutChanged === true }
 }
 
@@ -82,11 +92,11 @@ export async function composeDocumentsLocally(files, mode, paper, includeLegacy,
   return { pdf: new Blob([result.data], { type: 'application/pdf' }), layoutChanged: result.layoutChanged === true }
 }
 
-async function processDocument(file, options, signal) {
+async function processDocument(file, options, signal, docxFonts = []) {
   signal.throwIfAborted()
   if (file.size > 64 * 1024 * 1024) throw new Error('File exceeds the browser processing size limit')
   const bytes = await file.arrayBuffer()
-  return runDocumentWorker({ ...options, bytes }, [bytes], signal)
+  return runDocumentWorker({ ...options, bytes, docxFonts }, [bytes, ...docxFonts], signal)
 }
 
 async function runDocumentWorker(message, transfer, signal) {

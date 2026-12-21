@@ -98,6 +98,7 @@
           @file-selected="processFile"
           @files-selected="processMultipleImages"
           @files-batch-selected="processBatchFiles"
+          @docx-fonts="docxLocalFonts = $event"
           @clear="clearFile"
           @convert="convertToPdf"
           @repair-pdf="repairPDF"
@@ -443,6 +444,7 @@ const initializing = ref(true)
 
 // ─── 文件 ─────────────────────────────────────────────────
 const selectedFile = ref(null)
+const docxLocalFonts = ref([])
 const previewUrl = ref('')
 const previewType = ref('')
 const textPreview = ref('')
@@ -1076,6 +1078,7 @@ function clearPreviewUrl() {
 let localConversion
 
 function clearFile() {
+  docxLocalFonts.value = []
   clearWatermarkedPDF()
   clearScaledPDF()
   clearReversedPDF()
@@ -1104,6 +1107,7 @@ function clearFile() {
 }
 
 function processFile(f) {
+  docxLocalFonts.value = []
   const sourceDocument = isSourceDocument(f)
   const pdf = !sourceDocument && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
   if (webLite && !pdf && !isTextFile(f) && !isPhotoFile(f) && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
@@ -1627,7 +1631,7 @@ async function prepareBrowserDocument(file) {
   localConversion = controller
   try {
     if (!officeFormat) return await convertOFDLocally(file, controller.signal)
-    const result = await convertOfficeLocally(file, officeFormat, controller.signal)
+    const result = await convertOfficeLocally(file, officeFormat, controller.signal, docxLocalFonts.value)
     if (controller.signal.aborted) return
     if (result.layoutChanged && !window.confirm(t('ui.office_local_layout_changed'))) return
     return result.pdf

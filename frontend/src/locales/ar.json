@@ -547,6 +547,7 @@
     "converted_to_pdf_and_ready_to_print": "حُوّل إلى PDF وجاهز للطباعة",
     "awaiting_conversion": "بانتظار التحويل",
     "merge": "دمج",
+    "docx_local_fonts": "خطوط DOCX اختيارية لهذا المستند (TTF، تبقى في هذا المتصفح)",
     "convert_to_pdf": "التحويل إلى PDF",
     "pdf_repaired": "تم الإصلاح",
     "repair_pdf": "إصلاح PDF",

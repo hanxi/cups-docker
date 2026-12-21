@@ -12,6 +12,7 @@ GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' \
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$symbol_font_dir/DejaVuSans.ttf" "$output/"
 cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt "$output/"
 cp "$docx_module_dir/LICENSE" "$output/LICENSE-docx2pdf-go.txt"
+cp -R "$module_dir/assets/docx-fonts" "$output/"
 
 licenses=(
   LICENSE-Adobe-CMap.txt LICENSE-ARPL-UKai.txt LICENSE-DejaVu.txt

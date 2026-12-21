@@ -209,6 +209,7 @@ async function checkFixture(context, file, expectedPages) {
       const contents = await Promise.all(pages.map(source => source.getTextContent()))
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
       if (file === 'office/SampleDoc.docx') {
+        assert.ok(documentAssets.has('/docconvert/docx-fonts/Carlito/Regular.ttf'), 'DOCX loads its bundled Calibri substitute')
         const apostrophes = contents[1].items.filter(item => item.str === '’')
         assert.equal(apostrophes.length, 2, 'page 2 contains both searchable curly apostrophes')
         for (const item of apostrophes) {

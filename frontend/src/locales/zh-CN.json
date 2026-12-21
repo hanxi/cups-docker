@@ -547,6 +547,7 @@
     "converted_to_pdf_and_ready_to_print": "已转换为 PDF，可以打印",
     "awaiting_conversion": "等待转换",
     "merge": "合并",
+    "docx_local_fonts": "为本文件选用本地 DOCX 字体（可选，TTF，仅在浏览器使用）",
     "convert_to_pdf": "转 PDF",
     "pdf_repaired": "已修复",
     "repair_pdf": "修复 PDF",

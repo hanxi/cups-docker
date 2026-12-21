@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/hanxi/docconvert"
 )
@@ -87,6 +88,39 @@ func convertOfficeWithGo(ctx context.Context, inputPath, outputPath, format, fil
 		return err
 	}
 	converter := docconvert.NewOfficeConverter(notoSansSCFont, "")
+	if format == "docx" {
+		if root, err := os.OpenRoot(fontDir); err == nil {
+			defer root.Close()
+			if fonts, err := documentFontCatalog(root); err == nil {
+				cache := make(map[string][]byte)
+				remaining := docconvert.MaxDOCXFontBytes
+				converter.WithDOCXFonts(func(family, style string) []byte {
+					for _, variant := range []string{style, "Regular"} {
+						for _, entry := range fonts {
+							if !slices.Contains(entry.Families, family) || docconvert.DOCXFontStyle(entry.Style) != variant {
+								continue
+							}
+							if data, ok := cache[entry.Name]; ok {
+								return data
+							}
+							if entry.Size <= int64(remaining) {
+								data := readDocumentFont(root, entry.Name)
+								if len(data) > 0 && len(data) <= remaining {
+									remaining -= len(data)
+									cache[entry.Name] = data
+									return data
+								}
+							}
+						}
+						if variant == "Regular" {
+							break
+						}
+					}
+					return nil
+				})
+			}
+		}
+	}
 	warnings, convertErr := converter.ConvertNamed(ctx, input, info.Size(), output, format, filename)
 	if err := errors.Join(convertErr, output.Close()); err != nil {
 		return err

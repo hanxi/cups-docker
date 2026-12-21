@@ -19,6 +19,7 @@ services:
   web:
     image: ${WEB_IMAGE:-hanxi/cups-web:latest-web}
     environment:
+      DOCX_SHARE_UPLOADED_FONTS: ${DOCX_SHARE_UPLOADED_FONTS:-false}
       CUPS_HOST: cups:631
       TZ: ${TZ:-Asia/Shanghai}
     ports:

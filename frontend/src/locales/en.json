@@ -547,6 +547,7 @@
     "converted_to_pdf_and_ready_to_print": "Converted to PDF and ready to print",
     "awaiting_conversion": "Awaiting conversion",
     "merge": "Merge",
+    "docx_local_fonts": "Optional DOCX fonts for this document (TTF, stays in this browser)",
     "convert_to_pdf": "Convert to PDF",
     "pdf_repaired": "Repaired",
     "repair_pdf": "Repair PDF",

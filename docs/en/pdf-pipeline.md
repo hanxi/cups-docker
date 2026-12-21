@@ -6,6 +6,10 @@
 
 `docconvert` is shared by native Go and browser WASM builds. It handles DOC/DOCX, XLS/XLSX, PPT/PPTX, and OFD. The browser prepares one PDF for preview and printing; APIs and scheduled jobs use native Go. Web Lite accepts only browser-prepared PDFs.
 
+The browser loads Carlito for the Calibri family and Caladea for Cambria as needed. DOC, XLS, PPT, XLSX and PPTX use the packaged substitutes. Only DOCX uses user-selected fonts and the server font catalog. Separate font lists prevent name collisions in mixed print jobs. The shared converter preserves supported numbering, charts, master content and searchable text. A layout warning calls for checking page breaks, fonts, pictures and charts, especially in wide worksheets and older documents with missing fonts.
+
+When the selected font lacks bold CJK glyphs, the browser loads Noto Sans SC Bold on demand. If the asset is unavailable, the browser retains regular text and displays a layout warning.
+
 ## PDF repair and scaling
 
 The Go PDF pipeline preserves vectors, searchable text, page size, and crop boxes when possible. Missing-font handling follows the font substitution authorization. If safe repair fails, the full edition asks before uploading the original PDF to the Go server. Creating an image-only PDF requires separate confirmation. It loses vector content and searchable text, so it is only an explicit fallback.

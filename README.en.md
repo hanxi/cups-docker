@@ -572,7 +572,7 @@ The following mounts support USB printer discovery and hot-plugging.
 | --- | --- | --- |
 | PDF | `.pdf` | Prints directly |
 | Images | `.jpg` `.jpeg` `.png` `.gif` `.heic` | Converts to PDF and can combine multiple images |
-| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | Converts with the pure Go library |
+| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | Converted in Go. When warned of font substitution or layout changes, preview page breaks, tables and image placement. |
 | OFD | `.ofd` | Converts with ofdrw |
 | Text | `.txt` `.md` `.html` | Renders to PDF on the server |
 

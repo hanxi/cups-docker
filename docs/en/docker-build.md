@@ -145,7 +145,7 @@ Word 6/95 inherits left, right, and first-line indents independently and applies
 
 The extra frames in `SampleShow.ppt` have also been fixed. Legacy PPT shapes inherit fill and line visibility from the master shape identified by `hspMaster`, with explicit slide settings taking precedence. Rectangular text placeholders without paint properties stay transparent. [OfficeArt shape and master flag](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
 
-Legacy PPT selects a replacement face that preserves the saved bold and italic styles when there is no matching font family. On page 1 of `SampleShow.ppt`, `This bit is in italic green` uses embedded DejaVu Sans Oblique and stays green and searchable.
+Legacy PPT selects a replacement face that preserves the saved bold and italic styles when there is no matching font family. On page 1 of `SampleShow.ppt`, `This bit is in italic green` uses embedded Carlito Italic for Calibri and stays green and searchable.
 
 PPT and PPTX use a proportional glyph for curly apostrophes between Latin letters when the default font gives them a full-width advance. The original Unicode character remains searchable. On page 2 of `SampleShow.ppt` and `SampleShow.pptx`, `They’re` and `aren’t` are searchable as complete words.
 
@@ -210,6 +210,10 @@ go run github.com/hanxi/docconvert/cmd/check-parity -worker frontend/public/docc
 go run github.com/hanxi/docconvert/cmd/check-parity -worker frontend/public/docconvert-worker.js -assets frontend/public/docconvert -reference-dir /path/to/approved-pdfs -require-reference-match /path/to/corpus/*
 ```
 
+In the integration workspace, `make test-docconvert-parity` reads fixtures from `testdata/legacy/` and `testdata/office/` in the selected `docconvert` module. Its 82 Office fixtures produce 422 pages across the original 43 legacy files, three additional Chinese legacy files and 36 modern files. All six formats have Chinese examples. The module’s `docs/en/office-audit.md` records the independent comparisons. Release builds use the versions pinned by the root `go.mod`. See [development conventions](conventions.md) for cross-repository testing.
+
+To check server printing, run `make all` to generate the frontend assets embedded in the server, then run `make test-office-print`. For each fixture in all six Office formats, it renders and compares every page of the PDF returned by `/api/convert` with the PDF submitted by a scheduled job to a local mock IPP printer. The test does not send jobs to a physical printer.
+
 `-render-dir` creates a directory per document with page images such as `page-0001-reference.png` and `page-0001-go.png`. The report lists each directory, and pages with no counterpart are saved as well. By default the tool reports differences without writing PNGs.
 
 Use `-require-reference-match` for regression checks against approved PDFs that should match. A change in page count, page size, normalized text, or 72 DPI pixels makes the command exit with a nonzero status. Page boxes use the rounding tolerance below. Combine this flag with `-render-dir` to retain images for review. When comparing independent layout engines, use the report and page images to review layout.
@@ -228,7 +232,9 @@ The bundled Noto Sans SC is the static Regular instance of the original variable
 
 Office glyph fallback also uses a supplemental CJK font for characters missing from Noto Sans SC. The font is a Regular-weight subset of Noto Sans CJK JP 2.004 covering the 13,920 characters absent from the default Noto Sans SC. The full Go converter and WASM embed the compressed font. The Web Lite server executable ships without the conversion library. [Upstream font](https://github.com/notofonts/noto-cjk/blob/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/Variable/TTF/NotoSansCJKjp-VF.ttf) · [Font license](https://github.com/hanxi/docconvert/blob/v0.1.0/assets/CJKFallback-OFL.txt)
 
-Native Go and WASM share DejaVu Sans faces for bold and italic Western text in DOCX. Bold text is written once in the PDF, including text in tables and headers, so it remains searchable. Chinese text and symbols continue to use their respective fallback fonts.
+When the selected face lacks a bold CJK glyph, Office conversion can use Noto Sans SC at weight 700. Both weights share the original variable font and the same character mappings. The browser fetches the compressed 6.1 MiB asset only when needed and shares it across documents in a mixed job. If the asset is unavailable, the browser keeps regular text and warns that the layout may have changed.
+
+Native Go and WASM share DejaVu Sans for bold and italic Western fallback text in DOCX. The PDF keeps one searchable copy of bold CJK text, including tables, headers and headings split across pages.
 
 Binary DOC files from Word 6/95 use saved point sizes, bold and italic settings, and palette text colors. Liberation Serif substitutes for Times New Roman. Newer binary DOC files also preserve saved 24-bit text colors. In `Word95.doc`, the red text, bold blue text, and following black text remain searchable. `Word6_sections2.doc` remains two pages and uses the saved 14-point bold heading on its first page. [MS-DOC character properties](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/7022285b-9621-42e9-ad4d-4e02c115ef18)
 
@@ -300,6 +306,8 @@ Legacy PPT preserves inherited font names and per-run bold and italic settings. 
 Legacy PPT honors the saved no-wrap setting. When nominal line boxes overflow a centered label, the converter positions the text by its glyph outlines if they fit within the saved shape, preserving font size and line spacing. [MSOANCHOR](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/fabbbc36-61b4-45da-9cb6-5aa695f411c9)
 
 Single-column body text in legacy DOC supports widow and orphan control. When page space allows, the first and last lines of a split paragraph each stay on the same page as an adjacent line. The converter honors explicit settings in styles and direct paragraph formatting.
+
+For `Word6_sections2.doc`, integration tests used LibreOffice 7.3.2 and 26.8.3.1. Text following the numbering and on continuation lines starts at a 36 pt indent. The line advance for 12 pt Liberation Serif is about 13.80 pt. Overflowing trailing spaces leave the last word in place. The 3,110 non-whitespace body characters wrap identically in both references across 33 lines on page one and 23 lines on page two. Go retains the saved footer path while the reference programs refresh that field.
 
 Legacy DOC headers, footers, and tables inside them use the document’s default tab interval and support left, center, right, and decimal-point tabs from paragraph styles or direct formatting. Tab leaders still require compatibility testing. When the input has a supplied filename, plain `FILENAME` fields use its base name. Date fields and filename fields that request a full path use their saved results.
 

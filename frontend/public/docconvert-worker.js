@@ -54,7 +54,20 @@ async function loadOfficeFont() {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-async function loadDOCXFonts(regular, documents, localFiles = []) {
+// Only the renderer knows whether a bold run actually needs a CJK fallback.
+// WASM requests this once per job, including across mixed documents.
+self.cupsWebLoadCJKBold = async function (done) {
+  let bytes = null
+  try {
+    const response = await fetch(documentAsset('docx-fonts/NotoSansSC/Bold.ttf.gz'))
+    if (response.ok) bytes = new Uint8Array(await response.arrayBuffer())
+  } catch {
+    // The regular face remains available when this optional asset is offline.
+  }
+  done(bytes)
+}
+
+async function mountDOCXFonts(regular) {
   const response = await fetch(documentAsset('DejaVuSans.ttf'))
   if (!response.ok) throw new Error('Office fallback font is unavailable')
   const fallback = new Uint8Array(await response.arrayBuffer())
@@ -66,48 +79,71 @@ async function loadDOCXFonts(regular, documents, localFiles = []) {
   mountFont(fallback, "/cups-web-fallback.ttf")
   mountFont(bold, "/cups-web-bold.ttf")
   mountFont(italic, "/cups-web-italic.ttf")
+}
+
+async function loadDocumentFonts(regular, files, localFiles = []) {
+  const plans = new Map([
+    ['doc', self.cupsWebDOCFontPlan],
+    ['docx', self.cupsWebDOCXFontPlan],
+    ['ppt', self.cupsWebPPTFontPlan],
+    ['pptx', self.cupsWebPPTXFontPlan],
+    ['xls', self.cupsWebXLSFontPlan],
+    ['xlsx', self.cupsWebXLSXFontPlan],
+  ])
+  const documents = files.filter(({ format }) => typeof plans.get(format) === 'function')
+  if (!documents.length) return
+  const hasDOCX = documents.some(({ format }) => format === 'docx')
+  if (hasDOCX) await mountDOCXFonts(regular)
   const families = new Set()
   const substitutes = new Set()
-  for (const document of documents) {
-    const plan = self.cupsWebDOCXFontPlan(new Uint8Array(document))
+  for (const { format, bytes } of documents) {
+    const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+    const plan = plans.get(format)(input)
     if (plan.error) throw new Error(plan.error)
-    plan.families.forEach(name => families.add(name))
+    if (format === 'docx') plan.families.forEach(name => families.add(name))
     plan.substitutes.forEach(name => {
       substitutes.add(name)
-      families.add(name.toLowerCase())
+      if (format === 'docx') families.add(name.toLowerCase())
     })
   }
 
-  const fonts = localFiles.map(bytes => new Uint8Array(bytes))
+  const fonts = (hasDOCX ? localFiles : []).map(bytes => new Uint8Array(bytes))
+  const bundled = []
   let available = 24 * 1024 * 1024 - fonts.reduce((total, font) => total + font.byteLength, 0)
-  async function appendFont(url, expectedSize = available) {
+  async function appendFont(target, url, expectedSize = available) {
     if (expectedSize > available || available <= 0) return
     const response = await fetch(url)
     if (!response.ok) return
     const data = new Uint8Array(await response.arrayBuffer())
     if (data.length > available || data.length < 4 || new DataView(data.buffer).getUint32(0) !== 0x00010000) return
-    fonts.push(data)
+    target.push(data)
     available -= data.length
   }
 
   let catalog
-  try {
-    const response = await fetch('./api/document-fonts', { credentials: 'same-origin' })
-    if (response.ok) catalog = await response.json()
-  } catch {
-    // Local and bundled fonts also work when the shared catalog is unavailable.
+  if (families.size) {
+    try {
+      const response = await fetch('./api/document-fonts', { credentials: 'same-origin' })
+      if (response.ok) catalog = await response.json()
+    } catch {
+      // Local and bundled fonts also work when the shared catalog is unavailable.
+    }
+  }
+  // Reserve space for the same bundled faces as the native converter.
+  // A DOCX catalog entry must not change the layout of other documents.
+  for (const family of substitutes) {
+    for (const style of ['Regular', 'Bold', 'Italic', 'BoldItalic']) {
+      await appendFont(bundled, documentAsset('docx-fonts/' + family + '/' + style + '.ttf'))
+    }
   }
   for (const entry of Array.isArray(catalog) ? catalog : []) {
     if (Array.isArray(entry.families) && entry.families.some(name => families.has(name))) {
-      await appendFont('./api/document-fonts/' + encodeURIComponent(entry.name), entry.size)
+      await appendFont(fonts, './api/document-fonts/' + encodeURIComponent(entry.name), entry.size)
     }
   }
-  for (const family of substitutes) {
-    for (const style of ['Regular', 'Bold', 'Italic', 'BoldItalic']) {
-      await appendFont(documentAsset('docx-fonts/' + family + '/' + style + '.ttf'))
-    }
-  }
-  const result = self.cupsWebRegisterDOCXFonts(fonts)
+  const result = typeof self.cupsWebRegisterOfficeFonts === 'function'
+    ? self.cupsWebRegisterOfficeFonts(fonts, bundled)
+    : self.cupsWebRegisterDOCXFonts([...fonts, ...bundled])
   if (result?.error) throw new Error(result.error)
 }
 
@@ -127,14 +163,13 @@ self.onmessage = async ({ data }) => {
     if (data.task === 'compose') {
       const needsFont = data.files.some(({ format }) => /^(ofd|docx?|xlsx?|pptx?)$/.test(format))
       const font = needsFont ? await loadOfficeFont() : new Uint8Array()
-      const docxFiles = data.files.filter(({ format }) => format === 'docx')
-      if (docxFiles.length) await loadDOCXFonts(font, docxFiles.map(file => file.bytes), data.docxFonts)
+      await loadDocumentFonts(font, data.files, data.docxFonts)
       const files = data.files.map(({ format, bytes, filename }) => ({ format, bytes: new Uint8Array(bytes), filename }))
-      result = self.cupsWebComposeDocuments(files, data.mode, data.paper, font)
+      result = await self.cupsWebComposeDocuments(files, data.mode, data.paper, font)
     } else if (data.task === 'office') {
       const font = await loadOfficeFont()
-      if (data.format === 'docx') await loadDOCXFonts(font, [input], data.docxFonts)
-      result = self.cupsWebConvertOffice(input, data.format, font, data.filename || '')
+      await loadDocumentFonts(font, [{ format: data.format, bytes: input }], data.docxFonts)
+      result = await self.cupsWebConvertOffice(input, data.format, font, data.filename || '')
     } else if (data.task === 'preparePDF') {
       result = data.mode === 'repair-fonts'
         ? self.cupsWebPreparePDF(input, data.mode, await loadOfficeFont())

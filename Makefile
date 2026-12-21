@@ -14,7 +14,7 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity
+.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
 all: frontend build
 
 frontend: docconvert-wasm
@@ -46,6 +46,9 @@ docker-build-web-lite:
 
 test-docconvert:
 	go test github.com/hanxi/docconvert/...
+
+test-office-print:
+	CUPS_WEB_TEST_OFFICE_CORPUS=1 go test -count=1 -v -run '^TestNativeDocumentsThroughConvertAPIAndScheduledPrinting$$' ./cmd/server
 
 DOCCONVERT_PARITY := go run github.com/hanxi/docconvert/cmd/check-parity -worker $(FRONTEND_DIR)/public/docconvert-worker.js -assets $(FRONTEND_DIR)/public/docconvert
 

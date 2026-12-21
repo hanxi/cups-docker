@@ -14,12 +14,14 @@ function documentAssetRevision() {
   const hash = createHash('sha256')
   const docxFonts = ['Carlito', 'Caladea'].flatMap(family =>
     ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(style => `docconvert/docx-fonts/${family}/${style}.ttf`))
+  const boldCJK = 'docconvert/docx-fonts/NotoSansSC/Bold.ttf.gz'
   for (const asset of ['docconvert-worker.js', 'docconvert/wasm_exec.js', 'docconvert/docconvert.wasm',
-    'docconvert/NotoSansSC.ttf', 'docconvert/DejaVuSans.ttf', ...docxFonts]) {
+    'docconvert/NotoSansSC.ttf', 'docconvert/DejaVuSans.ttf', ...docxFonts, boldCJK]) {
     try {
       const bytes = readFileSync(new URL(`./public/${asset}`, import.meta.url))
       hash.update(`${asset}:${bytes.length}:`).update(bytes)
     } catch (error) {
+      if (asset === boldCJK && error.code === 'ENOENT') continue
       // Vite can also start without the generated assets for UI development.
       if (error.code === 'ENOENT') return ''
       throw error

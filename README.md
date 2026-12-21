@@ -579,7 +579,7 @@ Docker 默认卷映射：
 | --- | --- | --- |
 | PDF | `.pdf` | 直接打印 |
 | 图片 | `.jpg` `.jpeg` `.png` `.gif` `.heic` | 转换为 PDF（支持多张合并） |
-| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | 使用纯 Go 转换库 |
+| Office | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` | 使用纯 Go 转换。遇到字体替换或版式变化提示时，请预览分页、表格和图文位置。 |
 | OFD | `.ofd` | 通过 ofdrw 转换 |
 | 文本 | `.txt` `.md` `.html` | 服务端渲染为 PDF |
 

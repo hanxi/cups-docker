@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"cups-web/internal/auth"
 	"cups-web/internal/store"
 	goipp "github.com/OpenPrinting/goipp"
+	"github.com/hanxi/docconvert"
 	rscpdf "rsc.io/pdf"
 )
 
@@ -151,6 +154,68 @@ func TestDocumentConversionsDoNotUseCompatibilityTools(t *testing.T) {
 	}
 }
 
+type documentPrintFixture struct {
+	path  string
+	pages int // Fixed smoke-test expectation, or zero to compare API and IPP.
+}
+
+// The fixture module is versioned independently. Discover the installed
+// files so new print samples participate without copying them into the app.
+func officePrintFixtures(t *testing.T, dir string) []documentPrintFixture {
+	t.Helper()
+	var fixtures []documentPrintFixture
+	for _, ext := range []string{"doc", "xls", "ppt", "docx", "xlsx", "pptx"} {
+		folder := "legacy"
+		if strings.HasSuffix(ext, "x") {
+			folder = "office"
+		}
+		matches, err := filepath.Glob(filepath.Join(dir, folder, "*."+ext))
+		if err != nil || len(matches) == 0 {
+			t.Fatalf("locating %s fixtures: %v (found %d)", ext, err, len(matches))
+		}
+		for _, path := range matches {
+			fixtures = append(fixtures, documentPrintFixture{path: filepath.Join(folder, filepath.Base(path))})
+		}
+	}
+	return fixtures
+}
+
+// API and IPP PDFs can differ in metadata. Compare each printed image,
+// including image-only pages, and retain only a digest per page.
+func (fixture documentPrintFixture) checkPDF(t *testing.T, data []byte) [][sha256.Size]byte {
+	t.Helper()
+	pdf, err := rscpdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Errorf("invalid PDF: %v", err)
+		return nil
+	}
+	pages := pdf.NumPage()
+	if pages < 1 {
+		t.Error("converted PDF has no pages")
+		return nil
+	}
+	if fixture.pages > 0 {
+		if pages != fixture.pages {
+			t.Errorf("pages = %d, want %d", pages, fixture.pages)
+		}
+		if len(pdf.Page(1).Content().Text) == 0 {
+			t.Error("first page is missing searchable text")
+		}
+		return nil
+	}
+	var hashes [][sha256.Size]byte
+	err = docconvert.RenderPDFPNGPages(t.Context(), bytes.NewReader(data), int64(len(data)), pages, 72, func(_ int, png []byte) error {
+		hashes = append(hashes, sha256.Sum256(png))
+		return nil
+	})
+	if err != nil {
+		t.Errorf("rendering print pages: %v", err)
+	} else if len(hashes) != pages {
+		t.Errorf("rendered %d of %d print pages", len(hashes), pages)
+	}
+	return hashes
+}
+
 func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 	requireNativeDocumentPreparation(t)
 	goTool := "go"
@@ -173,10 +238,7 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 	appStore = s
 	t.Cleanup(func() { appStore = previousStore })
 
-	for _, fixture := range []struct {
-		path  string
-		pages int
-	}{
+	fixtures := []documentPrintFixture{
 		{"legacy/SampleDoc.doc", 2},
 		{"legacy/SampleSS.xls", 2},
 		{"legacy/SampleShow.ppt", 2},
@@ -184,43 +246,38 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 		{"office/SampleSS.xlsx", 2},
 		{"office/SampleShow.pptx", 2},
 		{"office/hello.ofd", 1},
-	} {
+	}
+	if os.Getenv("CUPS_WEB_TEST_OFFICE_CORPUS") == "1" {
+		fixtures = officePrintFixtures(t, fixtureDir)
+	}
+	for _, fixture := range fixtures {
 		name := filepath.Base(fixture.path)
 		t.Run(name, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(fixtureDir, fixture.path))
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkPDF := func(data []byte) {
-				t.Helper()
-				pdf, err := rscpdf.NewReader(bytes.NewReader(data), int64(len(data)))
-				if err != nil {
-					t.Errorf("invalid PDF: %v", err)
-					return
-				}
-				if pdf.NumPage() != fixture.pages {
-					t.Errorf("pages = %d, want %d", pdf.NumPage(), fixture.pages)
-				}
-				if len(pdf.Page(1).Content().Text) == 0 {
-					t.Error("first page is missing searchable text")
-				}
-			}
 			req := photoUploadRequest(t, "/api/convert", "file", data, 1, map[string]string{"allow_font_fallback": "true"})
 			if err := req.ParseMultipartForm(1 << 20); err != nil {
 				t.Fatal(err)
 			}
+			defer req.MultipartForm.RemoveAll()
 			req.MultipartForm.File["file"][0].Filename = name
 			res := httptest.NewRecorder()
 			convertHandler(res, req)
 			if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "application/pdf" {
 				t.Fatalf("convert status = %d, type = %q: %s", res.Code, res.Header().Get("Content-Type"), res.Body)
 			}
-			checkPDF(res.Body.Bytes())
+			preview := fixture.checkPDF(t, res.Body.Bytes())
+			if len(preview) > 0 {
+				t.Logf("%d print pages", len(preview))
+			}
 
 			uploads := t.TempDir()
 			if err := os.WriteFile(filepath.Join(uploads, name), data, 0600); err != nil {
 				t.Fatal(err)
 			}
+			var submissions atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request goipp.Message
 				if err := request.Decode(r.Body); err != nil {
@@ -244,7 +301,17 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				checkPDF(pdf)
+				submissions.Add(1)
+				submitted := fixture.checkPDF(t, pdf)
+				if len(submitted) != len(preview) {
+					t.Errorf("IPP PDF has %d pages, API PDF has %d", len(submitted), len(preview))
+				} else {
+					for i, hash := range submitted {
+						if hash != preview[i] {
+							t.Errorf("IPP page %d differs from the API PDF", i+1)
+						}
+					}
+				}
 				response := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, request.RequestID)
 				response.Job.Add(goipp.MakeAttribute("job-id", goipp.TagInteger, goipp.Integer(17)))
 				w.Header().Set("Content-Type", goipp.ContentType)
@@ -259,6 +326,9 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 			}
 			if status, err := executeScheduled(s, uploads, task); err != nil || status != "printed" {
 				t.Fatalf("scheduled print status = %q, err = %v", status, err)
+			}
+			if count := submissions.Load(); count != 1 {
+				t.Errorf("IPP submissions = %d, want one", count)
 			}
 		})
 	}

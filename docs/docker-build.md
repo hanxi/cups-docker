@@ -151,7 +151,7 @@ Word 6/95 的左缩进、右缩进和首行缩进各自继承样式，并保留�
 
 `SampleShow.ppt` 的占位框也已修复。旧 PPT 会从 `hspMaster` 指向的母版形状继承是否填充和描边，幻灯片上的显式设置优先。没有绘制属性的矩形文本占位框保持透明。 [OfficeArt 形状与母版标志](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/8a7e7be3-0582-4461-9400-29d7eda8497d)
 
-旧 PPT 没有匹配的字体族时，会按文档保存的粗体与斜体标志选择对应的替代字体。`SampleShow.ppt` 首页的 `This bit is in italic green` 使用内嵌的 DejaVu Sans Oblique，保留绿色和可搜索文字。
+旧 PPT 没有匹配的字体族时，会按文档保存的粗体与斜体标志选择对应的替代字体。`SampleShow.ppt` 首页的 `This bit is in italic green` 按文件的 Calibri 斜体设置使用内嵌的 Carlito Italic，保留绿色和可搜索文字。
 
 PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯引号改用比例字形，保留原 Unicode 字符。`SampleShow.ppt` 和 `SampleShow.pptx` 第 2 页的 `They’re` 和 `aren’t` 均可连续搜索。
 
@@ -216,6 +216,10 @@ go run github.com/hanxi/docconvert/cmd/check-parity -worker frontend/public/docc
 go run github.com/hanxi/docconvert/cmd/check-parity -worker frontend/public/docconvert-worker.js -assets frontend/public/docconvert -reference-dir /path/to/approved-pdfs -require-reference-match /path/to/corpus/*
 ```
 
+在联调工作区运行 `make test-docconvert-parity`，命令从当前 `docconvert` 模块的 `testdata/legacy/` 和 `testdata/office/` 读取样本。Office 样本共 82 份、422 页，含原有 43 份旧版、补充的 3 份旧版中文和 36 份现代 Office 文件。六种格式都有中文样本。逐份记录和独立参考差异见该模块的 `docs/office-audit.md`。发布构建使用根目录 `go.mod` 固定的模块版本，跨仓联调步骤见[开发约定](conventions.md)。
+
+要核对服务端打印，先用 `make all` 生成后端嵌入的前端资源，再运行 `make test-office-print`。它会遍历同一批六种格式的 Office 文件，把 `/api/convert` 返回的 PDF 与定时任务交给本地模拟 IPP 打印机的 PDF 逐页渲染并比对。此检查不向实体打印机发任务。
+
 `-render-dir` 会为每份文档创建独立目录，保存逐页参考图 `page-0001-reference.png` 和 Go 输出图 `page-0001-go.png`。报告列出目录路径，页数不同时也会保存未配对的页。默认只报告差异，指定该选项才会写出 PNG。
 
 `-require-reference-match` 适用于要求与已验收参考完全匹配的回归。页数不同，或任一对应页的尺寸、规范化文字、72 DPI 像素不同，命令会返回非零状态。页框应用下文的舍入容差。可同时指定 `-render-dir` 保留差异页供复查。比较独立排版引擎的输出时，可以先用报告和逐页图验收版式。
@@ -234,7 +238,9 @@ Go/WASM 发布回归也会用实际浏览器 worker 对照 PDF 普通修复与�
 
 对于 Noto Sans SC 缺少的字符，Office 转换的字形回退还可使用 CJK 补充字体。该字体按 Noto Sans CJK JP 2.004 的 Regular 字重生成，仅保留默认 Noto Sans SC 中缺少的 13,920 个字符。压缩字体嵌入完整版 Go 转换器与 WASM，Web Lite 的服务端可执行文件不包含转换库。[上游字体](https://github.com/notofonts/noto-cjk/blob/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/Variable/TTF/NotoSansCJKjp-VF.ttf) · [字体许可](https://github.com/hanxi/docconvert/blob/v0.1.0/assets/CJKFallback-OFL.txt)
 
-DOCX 的西文粗体和斜体使用 Go 后端与 WASM 共用的 DejaVu Sans 字体。粗体使用单份 PDF 文字，表格和页眉里的粗体正文仍可搜索。中文和符号继续使用对应的回退字体。
+Office 中文粗体缺少原字形时，转换器按需加载 Noto Sans SC 的 700 字重。它与常规字重由同一份可变字体生成，保留相同的字符映射。浏览器只在需要时下载约 6.1 MiB 的压缩文件。混合打印的各文档共用一次下载。资源不可用时保留常规字重，并提示检查版式。
+
+DOCX 西文粗体和斜体回退时使用 Go 后端与 WASM 共用的 DejaVu Sans。中文粗体在 PDF 中保留单份可搜索文字，包括表格、页眉和跨页标题。
 
 Word 6/95 的二进制 DOC 使用保存的字号、粗体、斜体和调色板文字颜色，Times New Roman 使用 Liberation Serif。较新的二进制 DOC 也保留保存的 24 位文字颜色。已确认 `Word95.doc` 中的红字、蓝色粗体及其后的黑字均可搜索，`Word6_sections2.doc` 的首页标题使用保存的 14 磅粗体，文档保持两页。[MS-DOC 字符属性](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/7022285b-9621-42e9-ad4d-4e02c115ef18)
 
@@ -306,6 +312,8 @@ PowerPoint 3/4 的两种实心箭头预设按保存的图形框、旋转和镜�
 旧版 PPT 读取版面保存的禁止自动换行设置。对于居中对齐且标称行框溢出的标签，如果字形轮廓能放进原图形，转换会按字形定位整段文字并保留字号和行间距。 [MSOANCHOR](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/fabbbc36-61b4-45da-9cb6-5aa695f411c9)
 
 旧版 DOC 的单栏正文支持段落孤行控制。页面空间允许时，跨页段落的首行和末行各与相邻一行保持同页。转换器沿用文档样式和段落上的显式开关。
+
+本次联调用 LibreOffice 7.3.2 和 26.8.3.1 对照 `Word6_sections2.doc`。编号后和续行的正文都缩进 36 磅。12 磅 Liberation Serif 每行约 13.80 磅，行末空格溢出不会带走前一个单词。排除页脚后，两页正文共 3,110 个非空白字符，首页 33 行和次页 23 行的折行与两版参考一致。页脚使用文档保存的路径，参考程序会改写该字段。
 
 旧版 DOC 页眉、页脚及其中的表格支持默认制表距离，以及从段落样式继承或直接设置的左对齐、居中、右对齐和点号小数对齐制表位。制表引导符仍需补充样本验收。提供上传文件名时，普通 `FILENAME` 域使用其基名。日期及请求完整路径的文件名域使用文档中的缓存结果。
 

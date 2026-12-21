@@ -164,6 +164,7 @@ type scanJobRequest struct {
 	Format     string `json:"format"`
 	Filename   string `json:"filename"` // 可选,用户自定义文件名(不含扩展)
 	Pages      int    `json:"pages"`    // 可选,逐页换纸合成多页 PDF 的页数(0/缺省=1)
+	Manual     bool   `json:"manual"`   // 显式逐页确认标志:平板 PDF 逐页扫、合成一个多页
 }
 
 func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +225,13 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 设备互斥:落库前先占位,被占用直接 409,不留脏记录。
+	jobID, acquired := tryAcquireScanDevice(device)
+	if !acquired {
+		writeJSONError(w, http.StatusConflict, "该设备正在扫描,请稍后再试")
+		return
+	}
+
 	// 组装最终文件名:<base>-<yyyyMMdd-HHmmss>.<ext>
 	base := sanitizeFilename(strings.TrimSpace(req.Filename))
 	base = strings.TrimSuffix(base, filepath.Ext(base))
@@ -262,22 +270,32 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		releaseScanDeviceByID(device, jobID)
 		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("落库失败: %v", err))
 		return
 	}
 
 	outputPath := filepath.Join(scanDir, filename)
 
+	// 逐页确认路径:显式 manual 标志(或 API 兼容的 pages>1)+ PDF + 来源非 ADF。
+	// 网页勾选「逐页确认」传 manual=true,与页数无关;ADF 多页仍走一次调用收 N 页。
+	manualPages := format == "pdf" && (req.Manual || pages > 1) && !isAdfSource(source)
+
 	runFn := func(runCtx context.Context, job *scanJob) (int64, error) {
+		if manualPages {
+			return runManualScanPipeline(runCtx, job, device, mode, dpi, source, pages, outputPath)
+		}
 		return runScanPipelineWithPages(runCtx, job.logBuf, device, mode, dpi, source, format, outputPath, pages,
 			func(done, total int) { updateScanJobProgress(job, done, total) })
 	}
-	job := registerScanJob(recordID, sess.UserID, device, mode, dpi, source, format, pages, outputPath, filename, runFn)
+	job := registerScanJob(jobID, recordID, sess.UserID, device, mode, dpi, source, format, pages, outputPath, filename, manualPages, runFn)
 
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{
 		"jobId":    job.id,
 		"recordId": recordID,
 		"filename": filename,
+		"token":    job.token,
+		"manual":   manualPages,
 	})
 }
 
@@ -388,6 +406,133 @@ func scanSupportsNativeFormat(opts map[string]ScanOption, format string) bool {
 		}
 	}
 	return false
+}
+
+// isAdfSource 判断设备上报的 source 是否为送稿器。只认标准语义,不硬编码机型/IP。
+// 含 adf 或 feeder 视为送稿器;平板/空/其它一律当平板(走逐页确认)。
+func isAdfSource(source string) bool {
+	s := strings.ToLower(strings.TrimSpace(source))
+	return strings.Contains(s, "adf") || strings.Contains(s, "feeder")
+}
+
+// ── 平板逐页确认流水线(B 方案) ───────────────────────────────────────────
+
+// runManualScanPipeline 逐页扫描,每页落盘后停在 awaiting 等用户确认。
+// 流程:扫第1页 → awaiting → (next 扫下一页 | rescan 覆盖本页 | finish 合成)。
+// 临时页放 job.pageDir,finish 合成后统一清理;取消/超时由调用方 context 与 sweeper 兜底。
+func runManualScanPipeline(ctx context.Context, job *scanJob, device, mode string, dpi int, source string,
+	pages int, outputPath string) (int64, error) {
+	pageDir := fmt.Sprintf("%s.tmp-%s", outputPath, job.id)
+	job.pageDir = pageDir
+	if err := os.MkdirAll(pageDir, 0o755); err != nil {
+		return 0, fmt.Errorf("创建临时页目录失败: %w", err)
+	}
+	defer os.RemoveAll(pageDir) // 覆盖成功/失败/取消所有路径
+
+	pagePath := func(n int) string { return filepath.Join(pageDir, fmt.Sprintf("page-%03d.png", n)) }
+
+	// 扫一页并登记进度。rescan 会覆盖同序号文件,不追加。
+	scanOne := func(n int) error {
+		fmt.Fprintf(job.logBuf, "note: 正在扫描第 %d 页\n", n)
+		if err := runScanimage(ctx, job.logBuf, device, mode, dpi, source, "png", pagePath(n)); err != nil {
+			return err
+		}
+		scanJobsMu.Lock()
+		job.pageCount = n
+		job.pagesDone = n
+		scanJobsMu.Unlock()
+		return nil
+	}
+
+	// 进入等待确认态:刷新 token、设置租约。
+	enterAwaiting := func() {
+		scanJobsMu.Lock()
+		job.status = scanStatusAwaiting
+		job.token = randomToken()
+		job.leaseUntil = time.Now().Add(scanAwaitLease)
+		scanJobsMu.Unlock()
+		fmt.Fprintf(job.logBuf, "note: 第 %d 页已保存,请换好纸后点「下一页」,或点「完成」结束\n", job.pageCount)
+	}
+
+	// 等待用户指令。token 校验已由 continue handler 完成(并在发指令时换新)。
+	// 返回 action;ctx 取消/租约到期返回空串。
+	waitCmd := func() string {
+		select {
+		case <-ctx.Done():
+			return ""
+		case cmd := <-job.confirmCh:
+			cmd.respCh <- pageCmdResult{ok: true}
+			return cmd.action
+		}
+	}
+
+	n := 1
+	if err := scanOne(n); err != nil {
+		return 0, err
+	}
+	enterAwaiting()
+
+	for {
+		action := waitCmd()
+		if action == "" { // ctx 取消或超时
+			return 0, ctx.Err()
+		}
+
+		switch action {
+		case "next":
+			scanJobsMu.Lock()
+			job.status = scanStatusRunning
+			job.leaseUntil = time.Time{}
+			scanJobsMu.Unlock()
+			n++
+			if n > maxScanPages {
+				return 0, fmt.Errorf("逐页扫描最多 %d 页", maxScanPages)
+			}
+			if err := scanOne(n); err != nil {
+				return 0, err
+			}
+			enterAwaiting()
+
+		case "rescan":
+			scanJobsMu.Lock()
+			job.status = scanStatusRunning
+			job.leaseUntil = time.Time{}
+			scanJobsMu.Unlock()
+			if err := scanOne(n); err != nil { // 覆盖 pagePath(n)
+				return 0, err
+			}
+			enterAwaiting()
+
+		case "finish":
+			scanJobsMu.Lock()
+			job.status = scanStatusFinalizing
+			job.leaseUntil = time.Time{}
+			scanJobsMu.Unlock()
+			fmt.Fprintf(job.logBuf, "note: 正在合成 %d 页 PDF\n", n)
+
+			// 校验:页数非空、1..n 连续(文件都在)。
+			paths := make([]string, 0, n)
+			for i := 1; i <= n; i++ {
+				p := pagePath(i)
+				if _, err := os.Stat(p); err != nil {
+					return 0, fmt.Errorf("第 %d 页临时文件缺失: %w", i, err)
+				}
+				paths = append(paths, p)
+			}
+			if err := runImg2pdfPNGs2PDF(ctx, job.logBuf, paths, outputPath); err != nil {
+				return 0, err
+			}
+			updateScanJobProgress(job, n, n)
+			fi, err := os.Stat(outputPath)
+			if err != nil {
+				return 0, fmt.Errorf("stat 输出文件失败: %w", err)
+			}
+			return fi.Size(), nil
+
+		default:
+			return 0, fmt.Errorf("未知的逐页指令: %s", action)
+		}
+	}
 }
 
 func runScanimage(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string) error {
@@ -558,6 +703,130 @@ func scanGetJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, job)
+}
+
+// ------------------------------------------------------------------
+// POST /api/scan/jobs/{id}/continue  —— 平板逐页确认指令(next/rescan/finish)
+// ------------------------------------------------------------------
+
+type continueRequest struct {
+	Action string `json:"action"`
+	Token  string `json:"token"`
+}
+
+func scanContinueJobHandler(w http.ResponseWriter, r *http.Request) {
+	sess, err := auth.GetSession(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	id := mux.Vars(r)["id"]
+	var req continueRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	if req.Action != "next" && req.Action != "rescan" && req.Action != "finish" {
+		writeJSONError(w, http.StatusBadRequest, "action 只支持 next / rescan / finish")
+		return
+	}
+
+	// 在锁内校验 owner/状态/token,并换新 token 作废旧 token。
+	scanJobsMu.Lock()
+	job, ok := scanJobs[id]
+	if !ok {
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "任务不存在或已过期")
+		return
+	}
+	if sess.Role != store.RoleAdmin && job.userID != sess.UserID {
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusForbidden, "无权操作该任务")
+		return
+	}
+	if !job.manualPages || job.status != scanStatusAwaiting {
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusConflict, "任务当前不接受逐页指令")
+		return
+	}
+	if req.Token == "" || req.Token != job.token {
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusConflict, "指令已过期,请刷新后重试")
+		return
+	}
+	oldToken := job.token
+	job.token = randomToken() // 立即作废旧 token,防重复提交
+	view := *job.viewLocked()
+	scanJobsMu.Unlock()
+
+	// 发指令给流水线并等回执。awaiting 态流水线一定在 select 上等,confirmCh 缓冲 1 不会阻塞。
+	respCh := make(chan pageCmdResult, 1)
+	cmd := pageCmd{action: req.Action, token: oldToken, respCh: respCh}
+	select {
+	case job.confirmCh <- cmd:
+	case <-time.After(5 * time.Second):
+		// 流水线没在等(异常),回滚 token 让状态可恢复。
+		scanJobsMu.Lock()
+		if job.token != oldToken {
+			job.token = oldToken
+		}
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusConflict, "任务暂不可操作,请重试")
+		return
+	}
+
+	select {
+	case res := <-respCh:
+		if !res.ok {
+			writeJSONError(w, http.StatusConflict, res.message)
+			return
+		}
+		writeJSON(w, view)
+	case <-time.After(5 * time.Second):
+		writeJSONError(w, http.StatusGatewayTimeout, "处理超时,请查询任务状态")
+	}
+}
+
+// ------------------------------------------------------------------
+// GET /api/scan/jobs/{id}/pages/{n}/preview  —— 逐页确认的本页缩略图
+// ------------------------------------------------------------------
+
+func scanPagePreviewHandler(w http.ResponseWriter, r *http.Request) {
+	sess, err := auth.GetSession(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	id := mux.Vars(r)["id"]
+	n, err := strconv.Atoi(mux.Vars(r)["n"])
+	if err != nil || n < 1 || n > maxScanPages {
+		writeJSONError(w, http.StatusBadRequest, "页码非法")
+		return
+	}
+	scanJobsMu.Lock()
+	job, ok := scanJobs[id]
+	scanJobsMu.Unlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "任务不存在或已过期")
+		return
+	}
+	if sess.Role != store.RoleAdmin && job.userID != sess.UserID {
+		writeJSONError(w, http.StatusForbidden, "无权访问该任务")
+		return
+	}
+	if job.pageDir == "" {
+		writeJSONError(w, http.StatusNotFound, "该任务没有逐页预览")
+		return
+	}
+	f, err := os.Open(filepath.Join(job.pageDir, fmt.Sprintf("page-%03d.png", n)))
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "该页尚未扫描")
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.Copy(w, f)
 }
 
 // ------------------------------------------------------------------

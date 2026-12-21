@@ -29,9 +29,15 @@ const (
 	maxScanJobTimeout        = 30 * time.Minute
 
 	scanStatusRunning   = "running"
+	scanStatusAwaiting  = "awaiting_page" // 平板逐页:一页已落盘,等用户确认换纸
+	scanStatusFinalizing = "finalizing"   // 平板逐页:用户点完成,异步合成中
 	scanStatusSucceeded = "succeeded"
 	scanStatusFailed    = "failed"
 	scanStatusCancelled = "cancelled"
+
+	// 平板逐页等待确认的租约:超时自动取消并清理临时页。
+	scanAwaitLease     = 15 * time.Minute
+	scanAwaitSweepEvery = time.Minute
 )
 
 // scanBuffer 加锁封装,后台 goroutine 写入 stderr、handler 并发读取实时日志。
@@ -70,10 +76,31 @@ type scanJob struct {
 	sizeBytes  int64
 	pagesDone  int
 	pagesTotal int
+	reqPages   int           // 请求页数(DB 落库用;逐页成功时以 pageCount 覆盖)
 	startedAt  time.Time
 	finishedAt time.Time
 	logBuf     *scanBuffer
 	cancel     context.CancelFunc
+
+	// 平板逐页确认(B 方案)专属字段。
+	manualPages bool          // 是否走逐页确认路径
+	token       string        // 幂等 token:每次状态转换换新,重复提交被拒
+	leaseUntil  time.Time     // awaiting_page 的租约到期时间
+	pageDir     string        // 临时页目录 scanDir/.tmp-<jobId>
+	pageCount   int           // 已成功落盘的页数
+	confirmCh   chan pageCmd  // 接收 next/rescan/finish 指令
+}
+
+// pageCmd 是用户对 awaiting_page 任务发出的指令,带幂等 token 与回执通道。
+type pageCmd struct {
+	action string // next / rescan / finish
+	token  string
+	respCh chan pageCmdResult
+}
+
+type pageCmdResult struct {
+	ok      bool
+	message string
 }
 
 type scanJobView struct {
@@ -92,6 +119,10 @@ type scanJobView struct {
 	SizeBytes  int64  `json:"sizeBytes,omitempty"`
 	PagesDone  int    `json:"pagesDone,omitempty"`
 	PagesTotal int    `json:"pagesTotal,omitempty"`
+	ManualPages bool  `json:"manualPages,omitempty"`
+	Token      string `json:"token,omitempty"`
+	LeaseUntil string `json:"leaseUntil,omitempty"`
+	PageCount  int    `json:"pageCount,omitempty"`
 	StartedAt  string `json:"startedAt"`
 	FinishedAt string `json:"finishedAt,omitempty"`
 }
@@ -100,6 +131,9 @@ var (
 	scanJobsMu sync.Mutex
 	scanJobs   = map[string]*scanJob{}
 	scanDir    string
+
+	// 设备互斥:同一设备同时只允许一个活动任务。key=device,value=jobID。
+	scanDeviceLocks = map[string]string{}
 )
 
 // viewLocked 必须在持有 scanJobsMu 时调用。
@@ -120,7 +154,13 @@ func (j *scanJob) viewLocked() *scanJobView {
 		SizeBytes:  j.sizeBytes,
 		PagesDone:  j.pagesDone,
 		PagesTotal: j.pagesTotal,
+		ManualPages: j.manualPages,
+		Token:      j.token,
+		PageCount:  j.pageCount,
 		StartedAt:  j.startedAt.Format(time.RFC3339),
+	}
+	if !j.leaseUntil.IsZero() {
+		v.LeaseUntil = j.leaseUntil.UTC().Format(time.RFC3339)
 	}
 	if !j.finishedAt.IsZero() {
 		v.FinishedAt = j.finishedAt.Format(time.RFC3339)
@@ -133,25 +173,64 @@ func pruneScanJobsLocked() {
 	cutoff := time.Now().Add(-scanJobRetention)
 	for id, j := range scanJobs {
 		if j.status != scanStatusRunning && !j.finishedAt.IsZero() && j.finishedAt.Before(cutoff) {
+			releaseDeviceLocked(j.device, id)
 			delete(scanJobs, id)
 		}
 	}
 }
 
-// registerScanJob 登记新任务并启动后台 goroutine。
+// releaseDeviceLocked 释放设备锁,只有持锁者本人才能释放(防误删别人的锁)。
+// 调用前必须持有 scanJobsMu。
+func releaseDeviceLocked(device, jobID string) {
+	if owner, ok := scanDeviceLocks[device]; ok && owner == jobID {
+		delete(scanDeviceLocks, device)
+	}
+}
+
+// acquireDeviceLocked 尝试占有设备;被占用时返回 false。调用前必须持有 scanJobsMu。
+func acquireDeviceLocked(device, jobID string) bool {
+	if _, busy := scanDeviceLocks[device]; busy {
+		return false
+	}
+	scanDeviceLocks[device] = jobID
+	return true
+}
+
+// tryAcquireScanDevice 在落库前占位,避免落库后发现设备忙留下脏记录。
+// 返回 jobID 与是否成功;成功后必须由 registerScanJob 接手(或在失败路径 releaseScanDeviceByID)。
+func tryAcquireScanDevice(device string) (string, bool) {
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	pruneScanJobsLocked()
+	id := randomToken()
+	if !acquireDeviceLocked(device, id) {
+		return "", false
+	}
+	return id, true
+}
+
+// releaseScanDeviceByID 按 jobID 反查并释放设备锁(仅用于占位后未接手的失败路径)。
+func releaseScanDeviceByID(device, jobID string) {
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	releaseDeviceLocked(device, jobID)
+}
+
+// registerScanJob 登记新任务并启动后台 goroutine。jobID 由 tryAcquireScanDevice 预分配。
 // runFn 内实际调用 scanimage + 后处理,返回产物大小(字节)和错误。
-func registerScanJob(recordID, userID int64, device, mode string, resolution int, source, format string, pages int, outputPath, filename string,
-	runFn func(ctx context.Context, job *scanJob) (int64, error)) *scanJob {
+func registerScanJob(jobID string, recordID, userID int64, device, mode string, resolution int, source, format string, pages int, outputPath, filename string,
+	manualPages bool, runFn func(ctx context.Context, job *scanJob) (int64, error)) *scanJob {
 	scanJobsMu.Lock()
 	pruneScanJobsLocked()
 
 	// 页数进度只对 PDF 分支有意义;png/jpeg 一次出图不报进度。
 	totalPages := 0
-	if format == "pdf" {
+	if format == "pdf" && !manualPages {
+		// 逐页确认没有预设总页数(用户随时点完成),前端用 pageCount 显示。
 		totalPages = pages
 	}
 	job := &scanJob{
-		id:         randomToken(),
+		id:         jobID,
 		recordID:   recordID,
 		userID:     userID,
 		device:     device,
@@ -163,21 +242,34 @@ func registerScanJob(recordID, userID int64, device, mode string, resolution int
 		filename:   filename,
 		status:     scanStatusRunning,
 		pagesTotal: totalPages,
+		reqPages:   pages,
 		startedAt:  time.Now(),
 		logBuf:     &scanBuffer{},
+		manualPages: manualPages,
+		token:      randomToken(),
+		confirmCh:  make(chan pageCmd, 1),
 	}
 	scanJobs[job.id] = job
 	scanJobsMu.Unlock()
 
 	// context.Background() 派生,避免 http.Server WriteTimeout 掐断子进程,
 	// 与 driver_handlers.go 的做法保持一致。
-	ctx, cancel := context.WithTimeout(context.Background(), scanJobTimeoutForPages(pages))
+	jobTimeout := scanJobTimeoutForPages(pages)
+	if manualPages {
+		jobTimeout = scanJobTimeoutForManual(pages)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 	scanJobsMu.Lock()
 	job.cancel = cancel
 	scanJobsMu.Unlock()
 
 	go func() {
 		defer cancel()
+		defer func() {
+			scanJobsMu.Lock()
+			releaseDeviceLocked(job.device, job.id)
+			scanJobsMu.Unlock()
+		}()
 		size, runErr := runFn(ctx, job)
 
 		scanJobsMu.Lock()
@@ -195,6 +287,11 @@ func registerScanJob(recordID, userID int64, device, mode string, resolution int
 		}
 		finalStatus := job.status
 		finalErr := job.errMsg
+		// 逐页确认成功时,把实际扫描页数写回记录(前端历史据此显示"N 页")。
+		finalPages := job.reqPages
+		if job.manualPages && runErr == nil && job.pageCount > 0 {
+			finalPages = job.pageCount
+		}
 		scanJobsMu.Unlock()
 
 		if runErr != nil {
@@ -208,7 +305,7 @@ func registerScanJob(recordID, userID int64, device, mode string, resolution int
 		if recordID > 0 {
 			finishedAt := job.finishedAt.UTC().Format(time.RFC3339)
 			if err := appStore.WithTx(context.Background(), false, func(tx *sql.Tx) error {
-				return store.UpdateScanStatus(context.Background(), tx, recordID, finalStatus, finalErr, size, finishedAt)
+				return store.UpdateScanStatus(context.Background(), tx, recordID, finalPages, finalStatus, finalErr, size, finishedAt)
 			}); err != nil {
 				log.Printf("[scan-job] %s 更新记录失败: %v", job.id, err)
 			}
@@ -248,6 +345,15 @@ func scanJobTimeoutForPages(pages int) time.Duration {
 	return d
 }
 
+// scanJobTimeoutForManual 逐页确认路径的超时:覆盖换纸等待租约 + 每页扫描预算。
+func scanJobTimeoutForManual(pages int) time.Duration {
+	d := scanAwaitLease + time.Duration(pages)*scanPageTimeoutAllowance
+	if d > maxScanJobTimeout {
+		return maxScanJobTimeout
+	}
+	return d
+}
+
 // cancelScanJob 请求取消正在跑的任务;非 running 状态返回 false。
 func cancelScanJob(id string) bool {
 	scanJobsMu.Lock()
@@ -257,8 +363,40 @@ func cancelScanJob(id string) bool {
 		return false
 	}
 	job.status = scanStatusCancelled
+	job.leaseUntil = time.Time{}
 	if job.cancel != nil {
 		job.cancel()
 	}
 	return true
+}
+
+// expireAwaitingJobs 扫描过租约的 awaiting_page 任务,自动取消并清理临时页。
+// 由 startScanAwaitSweeper 每分钟调用一次。
+func expireAwaitingJobs(now time.Time) {
+	scanJobsMu.Lock()
+	for _, j := range scanJobs {
+		if j.status == scanStatusAwaiting && !j.leaseUntil.IsZero() && now.After(j.leaseUntil) {
+			j.status = scanStatusCancelled
+			j.errMsg = "等待换纸超时,任务已取消"
+			j.leaseUntil = time.Time{}
+			if j.cancel != nil {
+				j.cancel()
+			}
+			// 直接释放设备锁,不依赖 runFn defer(它可能被 cancel 卡在别处)。
+			// releaseDeviceLocked 校验 owner,与 defer 里的释放幂等。
+			releaseDeviceLocked(j.device, j.id)
+			log.Printf("[scan-job] %s 等待换纸超时,触发取消", j.id)
+		}
+	}
+	scanJobsMu.Unlock()
+}
+
+// startScanAwaitSweeper 启动逐页确认租约的定时清理,与 startMaintenance 同范式。
+func startScanAwaitSweeper() {
+	go func() {
+		for {
+			expireAwaitingJobs(time.Now())
+			time.Sleep(scanAwaitSweepEvery)
+		}
+	}()
 }

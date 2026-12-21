@@ -208,6 +208,13 @@ async function checkFixture(context, file, expectedPages) {
       const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)))
       const contents = await Promise.all(pages.map(source => source.getTextContent()))
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
+      if (file === 'office/SampleDoc.docx') {
+        const apostrophes = contents[1].items.filter(item => item.str === '’')
+        assert.equal(apostrophes.length, 2, 'page 2 contains both searchable curly apostrophes')
+        for (const item of apostrophes) {
+          assert.ok(Math.abs(item.width - 5.07) < 0.15, `unexpected DOCX curly apostrophe width: ${item.width} pt`)
+        }
+      }
       if (file === 'office/hello.ofd') {
         const revision = documentAssets.get('/docconvert-worker.js')
         assert.match(revision, /^[a-f0-9]{64}$/, 'document worker is loaded by asset revision')

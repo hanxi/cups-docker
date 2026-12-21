@@ -17,7 +17,7 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 	switch name {
 	case "docconvert/docconvert.wasm":
 		contentType = "application/wasm"
-	case "docconvert/NotoSansSC.ttf":
+	case "docconvert/NotoSansSC.ttf", "docconvert/DejaVuSans.ttf":
 		contentType = "font/ttf"
 	default:
 		return false

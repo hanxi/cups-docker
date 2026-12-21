@@ -57,9 +57,13 @@ async function loadOfficeFont() {
 async function loadDOCXFonts(regular) {
   const response = await fetch(documentAsset('DejaVuSans.ttf'))
   if (!response.ok) throw new Error('Office fallback font is unavailable')
+  const fallback = new Uint8Array(await response.arrayBuffer())
+  if (fallback.length < 4 || new DataView(fallback.buffer).getUint32(0) !== 0x00010000) {
+    throw new Error('Office fallback font is invalid')
+  }
   const { bold, italic } = self.cupsWebDOCXStyleFonts()
   mountFont(regular, "/cups-web-office.ttf")
-  mountFont(new Uint8Array(await response.arrayBuffer()), "/cups-web-fallback.ttf")
+  mountFont(fallback, "/cups-web-fallback.ttf")
   mountFont(bold, "/cups-web-bold.ttf")
   mountFont(italic, "/cups-web-italic.ttf")
 }

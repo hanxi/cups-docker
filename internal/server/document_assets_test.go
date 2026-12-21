@@ -26,6 +26,7 @@ func TestPackagedDocumentAssets(t *testing.T) {
 		"index.html":                    {Data: []byte("<title>Print</title>")},
 		"docconvert/docconvert.wasm.gz": {Data: packed.Bytes()},
 		"docconvert/NotoSansSC.ttf.gz":  {Data: packed.Bytes()},
+		"docconvert/DejaVuSans.ttf.gz":  {Data: packed.Bytes()},
 	})
 	for _, tc := range []struct {
 		name      string
@@ -39,6 +40,8 @@ func TestPackagedDocumentAssets(t *testing.T) {
 	}{
 		{name: "compressed wasm", accept: []string{"br, gzip"}, method: "GET", mime: "application/wasm", status: 200, encoding: "gzip"},
 		{name: "compressed font", accept: []string{"deflate", "GZIP;q=1.0"}, method: "GET", path: "NotoSansSC.ttf", mime: "font/ttf", status: 200, encoding: "gzip"},
+		{name: "compressed DOCX symbol font", accept: []string{"gzip"}, method: "GET", path: "DejaVuSans.ttf", mime: "font/ttf", status: 200, encoding: "gzip"},
+		{name: "identity DOCX symbol font", method: "GET", path: "DejaVuSans.ttf", mime: "font/ttf", status: 200},
 		{name: "identity default", method: "GET", mime: "application/wasm", status: 200},
 		{name: "gzip declined", accept: []string{"*;q=1, gzip;q=0"}, method: "GET", mime: "application/wasm", status: 200},
 		{name: "identity preferred", accept: []string{"gzip;q=0.5, identity;q=1"}, method: "GET", mime: "application/wasm", status: 200},

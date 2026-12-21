@@ -133,6 +133,8 @@ PDF.js 加载或渲染某一页失败时，浏览器用 Go WASM 渲染该 PDF �
 
 用安装了 Carlito 和 Caladea 的 LibreOffice 26.8.3.1 重新导出 `SampleDoc.docx`、`SampleSS.xlsx` 和 `SampleShow.pptx`。三份样本各有两页，和参考 PDF 的规范化字符计数一致。`SampleSS.xlsx` 第 2 页保留黄色单元格背景和蓝色粗体文字。`SampleShow.pptx` 从母版继承标题的垂直居中，按版式主题显示灰色副标题，并让第 2 页的项目符号与正文共用基线。PDF.js 和 MuPDF 提取的三条列表按原幻灯片顺序排列，`check-parity` 使用的 Go PDF 提取器仍会把第三条提前。`SampleDoc.docx` 第 2 页首行仍比参考低约 29 pt，16 pt 弯引号的字宽为 16 pt，参考约为 5.1 pt。这些差异保留在 Web Lite 的版式验收记录中。
 
+更新 DOCX 转换库后，`SampleDoc.docx` 的硬分页符不再把一个空行和段后间距带到下一页。使用项目字体复测，第 2 页首行上移约 25 pt，仍比参考低约 4 pt。16 pt 弯引号的字宽缩至 5.07 pt，与参考一致。输出仍为两页，保留可搜索文字。替代字体造成的版式差异仍需视觉验收。
+
 在 `9527950` 上用 MuPDF 独立渲染参考 PDF 和浏览器 worker 输出，抽查八份 Office 样本。原生 Go 与 WASM 对照一致。视觉抽查记录如下。
 
 - `SampleDoc.doc` 和 `.docx` 首页保留相同的正文内容和行序。`Word6_sections2.doc` 首页的参考 PDF 有标题横线，WASM 输出缺少横线，段落的折行和间距也有差异。参考 PDF 的页脚使用验收时的文件路径，WASM 使用文档保存的路径。
@@ -243,6 +245,8 @@ XLSX 打印沿用工作表保存的默认行高、单独指定的行高和普通
 PPTX 使用图表部件保存的数据绘制受支持的二维图表，图形保持矢量，系列名称和分类标签仍可搜索。图表没有保存所需的数据点时会报告转换错误。
 
 使用隔离的 LibreOffice 26.8.3.1 对仓库里的 28 份 Office 样例尝试生成参考 PDF，其中 27 份可导出。修正早期 Excel 的分页后，`testEXCEL_3.xls` 与参考同为 2 页，`testEXCEL_4.xls` 与参考同为 9 页。后者已按原始宽度绘制跨列居中表头，参考 PDF 的部分文字仍有差异。`WithChartSheet.xlsx` 修正后输出 9 页，参考 PDF 为 10 页。Go 按保存的列宽分页并打印缓存的数据透视表单元格。参考工具重新布局了其中一张数据透视表，列宽、统计标签和数字格式仍有差异。`PowerPoint4.pp40.ppt` 的 87 页均保留可搜索文字。逐页核对发现，参考 PDF 多出的 756 个字符全部来自 86 页上重复写入的标题阴影。Go 使用矢量字形绘制标题阴影，原文字仍只输出一次。`pictures.ppt` 无法通过该版本的 LibreOffice 生成参考文件。以上对照用于发现版式问题，参考工具只在测试环境中运行。
+
+随后在 Debian 13 上用 LibreOffice Calc 26.8.3.1、Carlito 和 Caladea 复测 `WithChartSheet.xlsx`。Go 和这次参考 PDF 均为 9 页。参考 PDF 仍会给透视表数值加上货币格式，Go 沿用工作表缓存。例如源文件的 `889017` 使用常规格式，Calc 显示为 `$889,017`。不同参考环境的页数需要与字体和导出设置一并记录。
 
 另对仓库中的 38 份 DOC、XLS、PPT 样例尝试生成参考 PDF，36 份成功，35 份与 Go PDF 的页数相同。`backgrounds.ppt` 与 `pictures.ppt` 无法导出参考 PDF。旧版 XLS 图表使用保存的相对位置和排列方向绘制图例。日期轴使用工作簿的 1900 或 1904 日期系统，支持按天、月或年设置基准单位及主刻度。使用月或年为基准时，同一月或年的数据点落在同一位置，显式轴界限按保存的单位读取。将 `SimpleChart.xls` 的日期轴和源日期改为按月及按年定位后，两份测试文件均与 LibreOffice 参考一样输出两页，图表各有五个日期组。日期轴有 IFmtRecord 时，刻度采用它指定的内置或自定义格式，包括没有对应源单元格的日期。对照两份改写了轴格式的样本，内置格式的 Jan-00 至 May-00 和自定义格式的 Jan-2000 至 May-2000 均与 LibreOffice 一致。其余情况下，已有源日期的标签沿用原显示格式。自动刻度根据实际标签宽度或高度调整间隔。显式保存的主刻度继续按原间隔绘制，空间不足时只显示容得下的完整标签。跨页时，日期标签留在刻度所在的页。日期轴与源格式保持关联时，CrtMlFrt 扩展格式优先于普通 IFmtRecord，并保留 Unicode 标签。显式断开格式关联时沿用普通记录。`SimpleChart.xls` 跨页打印时，第一页末尾的日期标签完整可搜索，第二页保留右侧图例。自动生成的系列名称仍与参考有差异。[MS-XLS Pos 记录](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/b2311d21-5bad-4525-b759-cacc13d394cf) · [MS-XLS AxcExt 记录](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/91c0fd3c-16e7-438e-bfc1-96b738535991) · [MS-XLS XmlTkFormatCodeFrt](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/cfb8c017-2256-4c95-addf-66a606944f88)
 

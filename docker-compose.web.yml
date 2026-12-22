@@ -1,10 +1,12 @@
+# The source tree follows dev. Release assets pin both services to the release tag.
 services:
   web:
-    image: hanxi/cups-web:latest-web
+    image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
     container_name: cups-web
     ports:
       - "1180:8080"
     environment:
+      DOCX_SHARE_UPLOADED_FONTS: ${DOCX_SHARE_UPLOADED_FONTS:-false}
       # TCP 模式填写外部 CUPS 地址；Socket 模式使用下面的变量并挂载运行目录。
       CUPS_HOST: ${CUPS_HOST:-localhost:631}
       CUPS_SOCKET_PATH: ${CUPS_SOCKET_PATH:-}

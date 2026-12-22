@@ -1,86 +1,63 @@
 # syntax=docker/dockerfile:1
 #
-# Dockerfile: all-in-one CUPS + Web, or Web connecting to external CUPS
+# Dockerfile: standalone CUPS, Web, and Web Lite
 #
-# Default target "runtime" starts cupsd and cups-web in one container.
+# Default target "runtime" serves Web and connects to external CUPS.
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
-# Both targets share the frontend, Go binary, OFD converter, conversion tools
-# and font configuration.
+# Target "cups-runtime" runs the standalone printer service.
+# Target "web-runtime" ships the full Web app with pure Go document processing.
+# Target "web-lite-runtime" serves browser conversion assets beside a small Go binary.
 #
+ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+
 # Build stages:
 #   1. frontend-build  — Node.js: npm ci + npm run build (Vite)
-#   2. java-builder    — OpenJDK 21 + Maven: OFD converter JAR
-#   3. builder         — Go 1.26: cups-web binary with embedded frontend
-#   4. cups-builder    — Debian: compile CUPS from OpenPrinting source
-#   5. document-runtime — Debian trixie-slim: conversion tools + fonts
-#   6. web-runtime      — cups-web only (external CUPS)
-#   7. runtime          — document-runtime + CUPS ecosystem + compiled CUPS overlay
+#   2. builder         — Go 1.26: cups-web binary with embedded frontend
+#   3. cups-builder    — Debian: compile CUPS from OpenPrinting source
+#   4. document-fonts   — small fontconfig layer for Web document rendering
+#   5. font-runtime     — CUPS-only CJK print fonts and Ghostscript filters
+#   6. web-runtime      — pure Go cups-web connected to external CUPS
+#   7. cups-runtime     — cupsd and printing ecosystem
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 1: frontend-build
 # ═══════════════════════════════════════════════════════════════
-# 使用 node:20-slim 替代 oven/bun：Bun 官方不支持 32-bit ARM（#5060 Closed as not planned），
-# 会导致 linux/arm/v7 构建直接找不到 manifest。node:20-slim 官方镜像覆盖 amd64/arm32v7/arm64v8，
-# 而 frontend/package.json 里 scripts 全是标准 Vite/Node 命令，完全不依赖 bun 专有 API，
-# 用 npm ci 替换 bun install 即可获得跨三架构的一致构建产物。
-FROM node:20-slim AS frontend-build
+# Vue I18n 和 PDF.js 的锁定版本要求 Node 22。静态资源只需在构建机生成。
+FROM --platform=$BUILDPLATFORM node:22-slim AS frontend-source
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund --prefer-offline
 COPY frontend ./
-RUN npm run build
+FROM --platform=$BUILDPLATFORM golang:1.26 AS go-modules
+ARG GOPROXY
+ENV GOPROXY=$GOPROXY GOWORK=off
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 
-# ═══════════════════════════════════════════════════════════════
-# Stage 2: java-builder (OFD converter)
-# ═══════════════════════════════════════════════════════════════
-#
-# 关键点：`FROM --platform=$BUILDPLATFORM ...` 把本阶段锁在 **host 本地架构**（CI 上是 amd64），
-# 不跟随 buildx 的 TARGETPLATFORM 走进 QEMU armhf 模拟。这么做的核心理由：
-#
-#   QEMU 用户态模拟 armhf 下，OpenJDK 17 不稳定。Maven 无论是用 Debian 的 `apt install maven`
-#   还是 Apache 官方 Maven 3.9.x 二进制 tarball，启动时都会随机抛
-#   `java.lang.ClassNotFoundException: org.apache.maven.cli.MavenCli`（堆栈完全一致，只差
-#   classworlds 版本行号），这说明问题在 JVM 层——具体是 QEMU 模拟下的 ClassLoader /
-#   JIT 稳定性问题，而非 Maven 安装方式。侧面佐证：Adoptium Temurin JDK 17/21/25 对 Linux
-#   ARM 32-bit Hard-Float **官方不支持**（仅 JDK 8/11 有 armhf 二进制），说明 ARM 32-bit 上的
-#   现代 JVM 本来就是薄弱环节，在 QEMU 下更是雪上加霜。
-#
-# 由于 ofd-converter 是纯 Java 项目（maven.compiler.source=1.8 → target JVM bytecode），
-# 产物 `.jar` 跨架构通吃，让 java-builder 固定跑在 amd64 上构建一次、各架构的 runtime
-# 统一 `COPY --from=java-builder` 这份纯字节码 jar，是 Docker 官方推荐的多架构 Java
-# 最佳实践，也是 `BUILDPLATFORM` 这个自动变量最典型的用法。
-FROM --platform=$BUILDPLATFORM debian:trixie-slim AS java-builder
-ENV DEBIAN_FRONTEND=noninteractive
-ENV MAVEN_VERSION=3.9.9
-ENV MAVEN_HOME=/opt/maven
-ENV PATH=/opt/maven/bin:$PATH
-# Maven tarball 来源策略：
-# 1) 优先 dlcdn.apache.org（Apache CDN，快）—— 但它只保留 current release，
-#    一旦官方发布 3.9.10+，3.9.9 会立即 404，CI 会挂（exit code 22）。
-# 2) Fallback 到 Maven Central（包含历史发布版本）。
-# 这样日常走 CDN 快，被 dlcdn 抛弃后自动用归档也能跑通，升级 Maven 时只需改 MAVEN_VERSION。
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      openjdk-21-jdk-headless ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && ( \
-        curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o /tmp/maven.tar.gz \
-        || curl -fsSL "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o /tmp/maven.tar.gz \
-       ) \
-    && mkdir -p "${MAVEN_HOME}" \
-    && tar -xzf /tmp/maven.tar.gz -C "${MAVEN_HOME}" --strip-components=1 \
-    && rm -f /tmp/maven.tar.gz \
-    && mvn -version
-WORKDIR /src/ofd-converter
-COPY ofd-converter/pom.xml ./
-RUN mvn dependency:go-offline -q
-COPY ofd-converter/src ./src
-RUN mvn clean package -q -DskipTests
+FROM go-modules AS wasm-builder
+COPY scripts/build/docconvert-wasm.sh ./scripts/build/
+COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./cmd/server/assets/fonts/
+RUN bash scripts/build/docconvert-wasm.sh /out
+
+FROM frontend-source AS frontend-document-assets
+COPY --from=wasm-builder /out ./public/docconvert/
+
+FROM frontend-document-assets AS frontend-build
+ARG VITE_EXPERIMENTAL_GO_OFFICE=true
+ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
+ARG VITE_EXPERIMENTAL_GO_OFD=true
+ARG VITE_EXPERIMENTAL_GO_PDF_REPAIR=true
+RUN npm run build && node scripts/package-document-assets.js
+
+FROM frontend-document-assets AS frontend-lite-build
+ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
+RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
 # ═══════════════════════════════════════════════════════════════
-FROM golang:1.26 AS builder
-WORKDIR /src
+FROM go-modules AS server-build-source
 
 # 构建期注入版本号（Issue #26）：
 #   - CI (docker-publish.yml) 会通过 `--build-arg VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}` 传入
@@ -90,20 +67,42 @@ WORKDIR /src
 ARG VERSION="dev"
 ARG BUILD_CHANNEL=""
 ARG BUILD_COMMIT=""
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
 
-# copy go modules and source
-COPY go.mod go.sum ./
-RUN go env -w GOPROXY=https://goproxy.cn,direct
-RUN go mod download
 COPY . .
+
+FROM server-build-source AS builder
 # Copy built frontend assets into expected location for go:embed
 COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 
 # Build the Go binary (frontend must be built before this step in CI/local)
-RUN CGO_ENABLED=0 GOOS=linux \
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
     go build \
       -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
       -o /out/cups-web ./cmd/server
+
+FROM server-build-source AS lite-builder
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
+    go build -tags web_lite -trimpath \
+    -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
+    -o /out/cups-web ./cmd/server \
+    && bytes="$(wc -c < /out/cups-web)" \
+    && echo "Web Lite executable: $bytes bytes" \
+    && test "$bytes" -le 20971520
+
+FROM debian:trixie-slim AS web-lite-runtime
+COPY --from=lite-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENV LISTEN_ADDR=:8080
+ENV DB_PATH=/data/cups-web.db
+ENV UPLOAD_DIR=/uploads
+ENV SCAN_DIR=/scans
+ENV FRONTEND_DIR=/usr/share/cups-web
+COPY --from=lite-builder /out/cups-web /cups-web
+COPY --from=frontend-lite-build /src/frontend/dist /usr/share/cups-web
+EXPOSE 8080
+ENTRYPOINT ["/cups-web"]
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 4: cups-builder (compile CUPS from OpenPrinting source)
@@ -163,57 +162,18 @@ RUN MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
       2>/dev/null || true
 
 # ═══════════════════════════════════════════════════════════════
-# Stage 5: document-runtime (shared conversion tools and fonts)
+# Stage 5: document-fonts (small Web rendering and custom font layer)
 # ═══════════════════════════════════════════════════════════════
-FROM debian:trixie-slim AS document-runtime
+FROM debian:trixie-slim AS document-fonts
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
 
-# 两种镜像共用文档转换和字体配置，避免 Office/OFD/PDF 能力分叉。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
-      # ── LibreOffice headless（Office 文档转换） ──
-      libreoffice-core \
-      libreoffice-writer \
-      libreoffice-calc \
-      libreoffice-impress \
-      # ── Java 运行时（OFD converter） ──
-      openjdk-21-jre \
-      # ── Ghostscript（PDF 处理） ──
-      ghostscript \
-      # ── 字体：CJK 中文 ──
-      fonts-droid-fallback \
-      fonts-noto-cjk \
-      fonts-arphic-uming \
-      fonts-arphic-ukai \
-      fonts-wqy-zenhei \
-      fonts-wqy-microhei \
-      # ── 字体：西文基础 ──
       fonts-dejavu-core \
-      fonts-liberation2 \
-      fonts-urw-base35 \
-      gsfonts \
       fontconfig \
     && fc-cache -f \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# ────────────────────────────────────────────────────────────────
-# HOME / LibreOffice user profile 目录
-# ────────────────────────────────────────────────────────────────
-# 为什么要显式声明而不是依赖容器隐式的 HOME=/root：
-#   1. LibreOffice headless 启动时必须有一个**可写的 HOME** 来落 user profile
-#      （~/.config/libreoffice/4/user），拿不到就静默退出、`--convert-to pdf`
-#      返回 0 但不产出 PDF，排查起来非常隐蔽；dconf 同理会往 ~/.cache/dconf 写。
-#   2. Docker 只在 USER 指令指向 /etc/passwd 里的用户时才隐式给出 HOME。如果部署方
-#      用 k8s `securityContext.runAsUser` 换成任意 uid（或 `docker run -u`），该 uid
-#      不在 /etc/passwd 里，HOME 会退化成 `/`，转换就开始莫名失败。写死 ENV 后
-#      至少路径是确定的，只需保证挂载/权限可写即可，故障可诊断。
-# 目录预建同理：让首次转换不必等 LibreOffice 自己去创建目录树。
-ENV HOME=/root
-ENV XDG_CACHE_HOME=/root/.cache
-ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
-RUN mkdir -p /root/.cache/dconf /root/.config/libreoffice /root/.local/share/libreoffice \
-    && chmod 700 /root/.cache/dconf
 
 # ────────────────────────────────────────────────────────────────
 # Custom fonts: docker-fonts/ 目录中的用户字体
@@ -221,17 +181,21 @@ RUN mkdir -p /root/.cache/dconf /root/.config/libreoffice /root/.local/share/lib
 # 自定义字体：用户可将 SimSun/SimHei 等 Windows 字体放入 docker-fonts/ 目录，
 # 构建时自动安装到镜像中，以获得更接近原始 PDF 的字体渲染效果。
 # 如果 docker-fonts/ 目录为空（只有 README.md），此步骤不会报错。
-COPY docker-fonts/ /tmp/docker-fonts/
-RUN mkdir -p /usr/share/fonts/truetype/custom && \
+RUN --mount=type=bind,source=docker-fonts,target=/tmp/docker-fonts \
+    mkdir -p /usr/share/fonts/truetype/custom && \
     find /tmp/docker-fonts -type f \( -iname '*.ttf' -o -iname '*.ttc' -o -iname '*.otf' \) \
-      -exec cp {} /usr/share/fonts/truetype/custom/ \; && \
-    fc-cache -f /usr/share/fonts/truetype/custom 2>/dev/null || true
+      -exec cp {} /usr/share/fonts/truetype/custom/ \; \
+    && cp /tmp/docker-fonts/fontconfig-chinese.conf /etc/fonts/conf.d/05-custom-chinese-fonts.conf \
+    && fc-cache -f
 
-# 安装 fontconfig 中文字体别名配置（从 docker-fonts/fontconfig-chinese.conf 复制）
-# 原因：LibreOffice fallback 渲染路径依赖 fontconfig 查找"宋体""黑体"等中文字体名
-# simsun.ttf 用于宋体映射（已从 TTC 替换为 TTF 单体格式，解决 gs 10.x 和 fontconfig 兼容性问题）
-RUN cp /tmp/docker-fonts/fontconfig-chinese.conf /etc/fonts/conf.d/05-custom-chinese-fonts.conf 2>/dev/null || true
-RUN fc-cache -f 2>/dev/null || true
+FROM document-fonts AS font-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ghostscript gsfonts \
+      fonts-droid-fallback \
+      fonts-arphic-uming fonts-arphic-ukai \
+      fonts-wqy-zenhei fonts-wqy-microhei \
+      fonts-liberation2 fonts-urw-base35 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # ────────────────────────────────────────────────────────────────
 # Ghostscript cidfmap.local: GBK 字体名映射
@@ -240,9 +204,7 @@ RUN fc-cache -f 2>/dev/null || true
 # （/BaseFont /#ba#da#cc#e5 即"黑体"的 GBK 字节，准考证/国标表格最常见），由我们
 # 手动写入 /etc/ghostscript/cidfmap.local，把 8 个 GBK 字节名显式映射到本镜像自带
 # 的真实 TrueType 字体。
-RUN mkdir -p /etc/ghostscript && \
-    cp /tmp/docker-fonts/cidfmap.local /etc/ghostscript/cidfmap.local && \
-    rm -rf /tmp/docker-fonts
+COPY docker-fonts/cidfmap.local /etc/ghostscript/cidfmap.local
 # 构建期自检：确保文件写入成功、条目数对得上。
 RUN test -s /etc/ghostscript/cidfmap.local \
   && echo "[dockerfile] cidfmap.local size: $(wc -c < /etc/ghostscript/cidfmap.local) bytes" \
@@ -282,7 +244,11 @@ RUN GS_INIT_DIR=$(find /usr/share/ghostscript -path "*/Resource/Init" -type d | 
 # ═══════════════════════════════════════════════════════════════
 # Stage 6: web-runtime (cups-web only, connects to external CUPS)
 # ═══════════════════════════════════════════════════════════════
-FROM document-runtime AS web-runtime
+FROM document-fonts AS web-runtime
+ENV CUPS_WEB_DEPLOYMENT=docker-web
+ENV HOME=/root
+ENV XDG_CACHE_HOME=/root/.cache
+ENV DCONF_USER_CONFIG_DIR=/root/.config/dconf
 ENV LISTEN_ADDR=:8080
 ENV DB_PATH=/data/cups-web.db
 ENV UPLOAD_DIR=/uploads
@@ -291,18 +257,18 @@ ENV SCAN_DIR=/scans
 ENV SCAN_DEVICES_CACHE_TTL=0
 RUN mkdir -p /data /uploads /scans && test ! -e /usr/sbin/cupsd
 COPY --from=builder /out/cups-web /cups-web
-COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
 EXPOSE 8080
 ENTRYPOINT ["/cups-web"]
 
+
 # ═══════════════════════════════════════════════════════════════
-# Stage 7: runtime (all-in-one, default build target)
+# Stage 7: cups-runtime (standalone printer service)
 # ═══════════════════════════════════════════════════════════════
-FROM document-runtime AS runtime
+FROM font-runtime AS cups-runtime
 ENV CUPSADMIN=print
 ENV CUPSPASSWORD=print
 
-# AIO 专用：CUPS 打印生态、扫描栈及驱动管理工具。
+# CUPS 打印生态及驱动管理工具。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       # ── CUPS 打印生态（cups-filters 会拉入 apt 版 cups 作为依赖） ──
       cups-filters \
@@ -327,22 +293,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       hplip \
       # HP 固件监控使用 Python 标准库解析 USB backend 的 IEEE-1284 设备 ID。
       python3 \
-      # ── SANE 扫描栈（issue #111）──
-      # hplip 自带的 hp-scan 在容器里的 dbus/HPLIP 服务依赖有已知问题（补
-      # 启 dbus-daemon 后仍报 "SANE: Error during device I/O code=9"）。
-      # 装标准 SANE 栈让 cups-web 通过 `scanimage` 子进程扫描——同宿主同
-      # 打印机 Debian 标准 SANE 栈已验证可用。
-      #
-      # - sane-utils：提供 scanimage 命令行入口，cups-web Web UI 走此路径
-      # - libsane-hpaio：HPAIO backend，HP MFP（如 LaserJet M1005）扫描依赖
-      #
-      # libsane1 由 sane-utils 依赖带入，其余 HP/其它厂商 backend 已随
-      # hplip 与 printer-driver-all 附带。
-      sane-utils \
-      libsane-hpaio \
       acl \
-      # 扫描 PNG→PDF 无损嵌入（issue #114）。仅 AIO 的扫描流程需要。
-      img2pdf \
       avahi-daemon \
       # avahi-utils（issue #107）：提供 avahi-browse / avahi-resolve，
       # 排查"发现不了网络打印机 / AirPrint 搜不到"时在容器内直接验证 mDNS。
@@ -422,7 +373,7 @@ RUN mkdir -p /etc/cups/ssl && chmod 700 /etc/cups/ssl
 
 # ── cups-browsed: PDF→PostScript 渲染器改用 Ghostscript（issue #105）────
 # cups-filters 的 pdftops 滤镜默认用 Poppler 渲染 PDF→PostScript，对某些 PDF
-# （gofpdf 生成的、LibreOffice 导出的）会失败，导致打印任务卡在 processing。
+# （gofpdf 生成的或其他应用导出的）会失败，导致打印任务卡在 processing。
 # 将渲染器切换为 Ghostscript 可解决此问题。此配置影响 cups-browsed 为 Avahi/DNS-SD
 # 自动发现的远程打印机创建的队列（AirPrint 打印走这条路径）。
 RUN if [ -f /etc/cups/cups-browsed.conf ] && ! grep -q '^PdftopsRenderer' /etc/cups/cups-browsed.conf; then \
@@ -471,17 +422,8 @@ RUN chmod +x /usr/local/bin/driver-* /usr/local/bin/restore-drivers /usr/local/b
 RUN dpkg-query -W -f '${Package}\n' 2>/dev/null | sort -u > /opt/cups-drivers/baseline-packages.txt && \
     echo "[dockerfile] baseline packages: $(wc -l < /opt/cups-drivers/baseline-packages.txt)"
 
-# ────────────────────────────────────────────────────────────────
-# Copy application binaries from build stages
-# ────────────────────────────────────────────────────────────────
-COPY --from=builder /out/cups-web /cups-web
-COPY --from=java-builder /src/ofd-converter/target/ofd-converter.jar /ofd-converter.jar
-
-# ────────────────────────────────────────────────────────────────
-# Entrypoint
-# ────────────────────────────────────────────────────────────────
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-
-EXPOSE 631 8080
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+EXPOSE 631
 ENTRYPOINT ["/entrypoint.sh"]
+
+FROM web-runtime AS runtime

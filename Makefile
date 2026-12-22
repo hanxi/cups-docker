@@ -14,13 +14,13 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web
+.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
 all: frontend build
 
-frontend:
+frontend: docconvert-wasm
 	@echo "Building frontend (expects Bun)..."
 	cd $(FRONTEND_DIR) && bun install || true
-	cd $(FRONTEND_DIR) && bunx vite build || bun run build
+	cd $(FRONTEND_DIR) && (bunx vite build || bun run build) && bun scripts/package-document-assets.js
 
 build:
 	@echo "Building Go binary (version=$(VERSION))..."
@@ -29,9 +29,35 @@ build:
 clean:
 	rm -f $(BINARY)
 
-docker-build:
-	docker build --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:latest .
+docker-build: docker-build-web
 
 docker-build-web:
 	docker build --target web-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web .
 
+
+docker-build-cups:
+	docker build --target cups-runtime -t cups-web:cups .
+
+docconvert-wasm:
+	bash scripts/build/docconvert-wasm.sh $(FRONTEND_DIR)/public/docconvert
+
+docker-build-web-lite:
+	docker build --target web-lite-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web-lite .
+
+test-docconvert:
+	go test github.com/hanxi/docconvert/...
+
+test-office-print:
+	CUPS_WEB_TEST_OFFICE_CORPUS=1 go test -count=1 -v -run '^TestNativeDocumentsThroughConvertAPIAndScheduledPrinting$$' ./cmd/server
+
+DOCCONVERT_PARITY := go run github.com/hanxi/docconvert/cmd/check-parity -worker $(FRONTEND_DIR)/public/docconvert-worker.js -assets $(FRONTEND_DIR)/public/docconvert
+
+test-docconvert-parity: docconvert-wasm
+	fixtures="$$(go list -f '{{.Dir}}' github.com/hanxi/docconvert)/testdata" && \
+		$(DOCCONVERT_PARITY) \
+		"$$fixtures"/legacy/*.doc "$$fixtures"/legacy/*.xls "$$fixtures"/legacy/*.ppt \
+		"$$fixtures"/office/*.docx "$$fixtures"/office/*.xlsx "$$fixtures"/office/*.pptx \
+		"$$fixtures"/office/*.ofd "$$fixtures"/office/plain-text.txt
+	$(DOCCONVERT_PARITY) -watermark-text '内部资料' test/page.pdf
+	$(DOCCONVERT_PARITY) -pdf-prepare repair test/page.pdf
+	$(DOCCONVERT_PARITY) -pdf-prepare image test/page.pdf

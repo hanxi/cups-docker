@@ -11,8 +11,6 @@ on:
       - 'README.en.md'
       - 'CHANGELOG.md'
       - 'CHANGELOG.en.md'
-      - 'AGENTS.md'
-      - 'AGENTS.en.md'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

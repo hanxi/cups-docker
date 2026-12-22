@@ -213,9 +213,9 @@ func writeDriverJobBusy(w http.ResponseWriter, jobID string) {
 func runDriverCommand(ctx context.Context, logBuf *safeBuffer, name string, args ...string) error {
 	fmt.Fprintf(logBuf, "$ %s %s\n", name, strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
-	// CUPS_AIO=1 告诉安装脚本这是"CUPS 与 Web 同容器"的形态；
-	// 对 lpadmin 等命令是无害的多余环境变量。
-	cmd.Env = append(os.Environ(), "CUPS_AIO=1")
+	// CUPS_DRIVER_RUNTIME=1 lets driver installers manage temporary build
+	// dependencies when they run in the standalone CUPS service.
+	cmd.Env = append(os.Environ(), "CUPS_DRIVER_RUNTIME=1")
 	cmd.Stdout = logBuf
 	cmd.Stderr = logBuf
 	if err := cmd.Run(); err != nil {

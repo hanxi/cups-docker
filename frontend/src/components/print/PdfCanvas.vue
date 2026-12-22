@@ -24,6 +24,7 @@
 </template>
 
 <script setup>
+import { renderPDFPageLocally } from '../../utils/document-worker'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, onMounted, watch, onUnmounted, nextTick } from 'vue'
 // legacy 构建内置 core-js polyfill，兼容 iOS 旧版 Safari、Kiwi 等旧内核浏览器（issue #41/#86/#89）。
@@ -54,7 +55,7 @@ const contentScaleStyle = computed(() =>
 const superSample = computed(() => Math.min(3, Math.max(1, Math.ceil(props.contentScale))))
 
 // 预览失败时通知父组件，便于在外层展示"不影响打印"的提示
-const emit = defineEmits(['preview-failed', 'page-size'])
+const emit = defineEmits(['preview-failed', 'preview-settled', 'page-size'])
 
 const canvas = ref(null)
 const watermarkCanvas = ref(null)
@@ -78,14 +79,19 @@ let lastHeight = 0
 // 规则：renderPdf 入口自增 token，仅当捕获异常时 token 仍为当前值才写状态；过期请求静默丢弃。
 let requestToken = 0
 
-// pdf.js 加载失败时改由后端 /api/preview-page 把单页渲染成 PNG 显示（issue #41）。
+// pdf.js 加载失败后，用 Go 渲染单页 PNG 预览。
 const fallbackMode = ref(false)
 const fallbackImgUrl = ref('')
 const fallbackImg = ref(null)
 let fallbackBlob = null
 let fallbackPages = new Map()
+let fallbackAbort = new AbortController()
+let serverPreviewApproved = false
 
 function resetFallback() {
+  fallbackAbort.abort()
+  fallbackAbort = new AbortController()
+  serverPreviewApproved = false
   fallbackMode.value = false
   fallbackImgUrl.value = ''
   fallbackBlob = null
@@ -94,10 +100,24 @@ function resetFallback() {
 }
 
 async function fetchFallbackPage(pageNum) {
+  const source = fallbackBlob
+  const { signal } = fallbackAbort
+  try {
+    const result = await renderPDFPageLocally(source, pageNum, signal)
+    signal.throwIfAborted()
+    return { url: URL.createObjectURL(result.image), count: result.count }
+  } catch (error) {
+    signal.throwIfAborted()
+    if (typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__) throw error
+    if (!serverPreviewApproved) {
+      if (!window.confirm(t('ui.pdf_preview_confirm_upload'))) throw error
+      serverPreviewApproved = true
+    }
+  }
   const form = new FormData()
-  form.append('file', fallbackBlob, 'preview.pdf')
+  form.append('file', source, 'preview.pdf')
   form.append('page', String(pageNum))
-  const resp = await apiFetch('/api/preview-page', { method: 'POST', body: form })
+  const resp = await apiFetch('/api/preview-page', { method: 'POST', body: form, signal })
   if (!resp.ok) throw new Error(`preview-page HTTP ${resp.status}`)
   const count = Number(resp.headers.get('X-Page-Count')) || 0
   return { url: URL.createObjectURL(await resp.blob()), count }
@@ -122,31 +142,31 @@ async function showFallbackPage(pageNum, token) {
   if (token === requestToken && currentPage.value === pageNum) fallbackImgUrl.value = url
 }
 
-async function startFallback(token) {
-  const srcResp = await fetch(props.src)
+async function startFallback(token, requestedPage) {
+  const srcResp = await fetch(props.src, { signal: fallbackAbort.signal })
   if (!srcResp.ok) throw new Error(`fetch preview source HTTP ${srcResp.status}`)
   const blob = await srcResp.blob()
   if (token !== requestToken) return
 
   fallbackBlob = blob
-  const res = await fetchFallbackPage(1)
+  const firstPage = requestedPage ?? 1
+  const res = await fetchFallbackPage(firstPage)
   if (token !== requestToken) {
     URL.revokeObjectURL(res.url)
     return
   }
   const total = res.count || 1
   totalPages.value = total
-  const initialPage = clampPage(props.startPage, total)
+  const initialPage = requestedPage ?? clampPage(props.startPage, total)
   currentPage.value = initialPage
   fallbackMode.value = true
-  if (initialPage === 1) {
-    fallbackPages.set(1, res.url)
+  fallbackPages.set(firstPage, res.url)
+  if (initialPage === firstPage) {
     fallbackImgUrl.value = res.url
   } else {
-    URL.revokeObjectURL(res.url)
     await showFallbackPage(initialPage, token)
   }
-  loading.value = false
+  if (token === requestToken) loading.value = false
 }
 
 function drawWatermark() {
@@ -200,9 +220,12 @@ function drawWatermark() {
 }
 
 async function onFallbackImageLoad({ target }) {
+  if (target.src !== fallbackImgUrl.value) return
   emit('page-size', { width: target.naturalWidth, height: target.naturalHeight })
   await nextTick()
+  if (target.src !== fallbackImgUrl.value) return
   drawWatermark()
+  emit('preview-settled', props.src)
 }
 
 async function renderPage(pageNum) {
@@ -317,22 +340,42 @@ async function renderPdf() {
     await renderPage(initialPage)
     if (myToken !== requestToken) return
     loading.value = false
+    emit('preview-settled', props.src)
   } catch (e) {
     if (e?.name === 'RenderingCancelledException') return
-    // 过期请求的失败不污染最新状态（常见于 blob URL 在第一次 fetch 进行中被 revoke）
-    if (myToken !== requestToken) return
-    console.error('PDF render error, falling back to server rendering:', e)
-    try {
-      await startFallback(myToken)
-      return
-    } catch (fallbackErr) {
-      if (myToken !== requestToken) return
-      console.error('Server preview fallback failed:', fallbackErr)
+    await fallbackAfterPDFJSError(myToken, e, pdfDoc ? currentPage.value : undefined)
+  }
+}
+
+async function fallbackAfterPDFJSError(token, failure, pageNum) {
+  if (token !== requestToken) return
+  console.error('PDF.js preview failed:', failure)
+  loading.value = true
+  try {
+    await startFallback(token, pageNum)
+  } catch (fallbackErr) {
+    if (token !== requestToken) return
+    failPreview(fallbackErr)
+  }
+}
+
+function failPreview(failure) {
+  console.error('PDF preview fallback failed:', failure)
+  resetFallback()
+  error.value = true
+  loading.value = false
+  emit('preview-failed', failure)
+  emit('preview-settled', props.src)
+}
+
+async function renderActivePage(pageNum) {
+  const token = requestToken
+  try {
+    await renderPage(pageNum)
+  } catch (failure) {
+    if (token === requestToken && pageNum === currentPage.value && !loading.value) {
+      await fallbackAfterPDFJSError(token, failure, pageNum)
     }
-    resetFallback()
-    error.value = true
-    loading.value = false
-    emit('preview-failed', e)
   }
 }
 
@@ -342,30 +385,40 @@ function clampPage(n, total) {
   return n
 }
 
-function goToPage(pageNum) {
+async function goToPage(pageNum) {
   currentPage.value = pageNum
   if (!fallbackMode.value) {
-    renderPage(pageNum)
-    return
+    return renderActivePage(pageNum)
   }
-  showFallbackPage(pageNum, requestToken).catch(e => console.error('Server preview page failed:', e))
+  const token = requestToken
+  loading.value = true
+  try {
+    await showFallbackPage(pageNum, token)
+  } catch (failure) {
+    if (token === requestToken) failPreview(failure)
+  } finally {
+    if (token === requestToken) loading.value = false
+  }
 }
 
 function prevPage() {
   if (currentPage.value <= 1) return
-  goToPage(currentPage.value - 1)
+  return goToPage(currentPage.value - 1)
 }
 
 function nextPage() {
   if (currentPage.value >= totalPages.value) return
-  goToPage(currentPage.value + 1)
+  return goToPage(currentPage.value + 1)
 }
 
 watch(() => props.src, () => {
-  if (props.src) {
-    nextTick(() => renderPdf())
-  }
-})
+  const token = ++requestToken
+  loading.value = true
+  resetFallback()
+  nextTick(() => {
+    if (token === requestToken) renderPdf()
+  })
+}, { flush: 'sync' })
 
 // 页码范围变化时跳到对应起始页（issue #131）。仅在 PDF 已加载且不在加载/出错态时生效，
 // 避免和 renderPdf 的初始页设置抢写 currentPage。
@@ -380,7 +433,9 @@ watch(() => props.watermarkText, () => {
 })
 
 watch(superSample, () => {
-  if (!fallbackMode.value && pdfDoc && currentPage.value > 0 && !loading.value) renderPage(currentPage.value)
+  if (!fallbackMode.value && pdfDoc && currentPage.value > 0 && !loading.value && !error.value) {
+    renderActivePage(currentPage.value)
+  }
 })
 
 onMounted(() => {
@@ -396,8 +451,8 @@ onMounted(() => {
       lastHeight = height
       if (fallbackMode.value) {
         drawWatermark()
-      } else if (pdfDoc && currentPage.value > 0 && !loading.value) {
-        renderPage(currentPage.value)
+      } else if (pdfDoc && currentPage.value > 0 && !loading.value && !error.value) {
+        renderActivePage(currentPage.value)
       }
     }
   })

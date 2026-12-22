@@ -2,7 +2,7 @@
 
 [简体中文](../upload-preprocess.md) · English
 
-`/api/print`, `/api/convert`, and `/api/preview-page` all support one opt-in upload preprocessing step: an admin fills in an executable script, and a request runs it only with `preprocess=true`, after the file is saved and before its type is detected. The script replaces the file in place, then printing or byte streaming carries on as usual. Without a configured command or without the request parameter, behavior is exactly as it is today.
+The full edition can run an administrator-configured executable after saving the uploaded file and before identifying its type. Only requests with `preprocess=true` trigger it. This applies to `/api/print`, `/api/convert` and `/api/preview-page`. The script replaces the file in place. A request without the flag follows the normal print pipeline.
 
 > This version supports only one script: no registry, no selection by number, no running several in order. Parameter values and status fields already leave room for extension, so adding that later won't change how calls work — see [This version and later](#this-version-and-later).
 
@@ -55,15 +55,15 @@ Anything directly executable works — sh, py, or a compiled binary: give script
 
 Here is a ready-to-use single-file example: [upload-preprocess-example.py](upload-preprocess-example.py). It uses pikepdf to look for "a small watermark image + whitespace + /Link next to the main image". On a match it copies the main image's original JPEG back without re-encoding, using a temporary file in the same directory and `os.replace` for an atomic swap; on a miss it doesn't touch a byte and exits 0 — 0 only means the script finished normally, and the backend decides whether anything changed from the byte sizes before and after. `chmod +x` it and put its absolute path in `upload_preprocess_cmd`; no wrapper needed. The only argument the backend passes is the absolute path of the saved file.
 
-You install pikepdf yourself; this project ships and installs none of it, and `go.mod` and `Dockerfile` don't change for it. The official Docker image lacks pikepdf by default (the AIO image has python3; the web-only image doesn't even have python3), so build on the official image, install `python3-pikepdf`, and put the example file into your own image. Missing dependencies fail open: printing continues, preprocessing has no effect, status `failed`. When you adapt it, keep these points: absolute path, a uniquely named temporary file in the same directory with cleanup, `os.replace` for atomic replacement, idempotency, and the `MAX_PAGES` guard. For the env whitelist, stderr, exit codes, and the 30-second budget, see [How the script is called](#how-the-script-is-called) above.
+Install Python and `python3-pikepdf` in a custom **Web** image to run the example. Put the executable script in that image or mount it read-only. The script runs where the Web process runs. Missing dependencies cause `failed` and normal processing continues. Use an absolute path, a unique temporary file in the same directory, cleanup, atomic replacement with `os.replace`, idempotent operations and a `MAX_PAGES` limit. See the previous section for the environment, stderr and timeout rules.
 
 ## The three call sites
 
 | Endpoint | Location | What follows |
 | --- | --- | --- |
 | `/api/print` | After `saveUploadedFile`, before `detectFileKind` | Normal type detection, font preflight, conversion, and print submission |
-| `/api/convert` | After `saveTempUpload`, before `detectFileKind` | A PDF is returned unchanged unless `normalize=true` |
-| `/api/preview-page` | After `saveTempUpload`, before `fileHasPDFHeader` | gs renders a single page to PNG |
+| `/api/convert` | After `saveTempUpload`, before `detectFileKind` | Returns the current PDF directly unless repair, watermarking, scaling or page reversal was requested |
+| `/api/preview-page` | After `saveTempUpload`, before `fileHasPDFHeader` | Go renders a single page to PNG |
 
 Failures, timeouts, and missing commands all continue down the original pipeline; preprocessing adds no new 5xx branch.
 
@@ -90,14 +90,13 @@ Clients should treat only an explicit `ok` as "processed". A missing header (not
 
 ## Is it available
 
-`GET /api/public-settings` (no login required) returns a boolean `preprocessAvailable`: it is `true` when `upload_preprocess_cmd` is non-empty after trimming whitespace. The response never exposes the script path. Clients can use it to decide whether to show a "preprocess" option. A future multi-script version can upgrade this to a list without changing the interface shape.
+`GET /api/public-settings` returns the public flag `preprocessAvailable`. It is true in the full edition when the configured command is nonempty. The path stays private. Web Lite always returns false, rejects preprocessing settings with HTTP 501 and returns HTTP 422 for a print request with `preprocess=true`. It accepts prepared PDFs only.
 
 ## Will preview match printing
 
-- Using `/api/convert` (or `/api/preview-page`) with the parameter and rendering the processed bytes you get back is genuinely what-you-see-is-what-you-get: the script edits the temporary file in place, convert's PDF branch sets `outPath=inPath` and returns it unchanged, and preview renders from that same file.
-- Sending `preprocess=true` to `/api/print` alone does not change any preview. The official web UI's local `URL.createObjectURL` preview is untouched by the server: the preview shows the original while the printed output is processed — that's how any server-side preprocessing works. For consistency, call convert / preview explicitly to fetch the bytes (the official "Apply preprocessing" button is the reference implementation).
-- `/api/print-records/{id}/file` downloads the processed file (in-place replacement keeps the path unchanged).
-- "Apply GS normalization" and "Apply preprocessing" are two independent conversions, and whichever you click last overwrites the earlier result. You don't need both buttons; if you want both, normalize first and then remove the watermark — normalization re-encodes images and may break the structure the watermark-removal script relies on, so never apply normalization after preprocessing.
+- In the full edition, repair the PDF first if needed. **Apply preprocessing** asks before uploading the current PDF, including any repair, to `/api/convert`. The browser updates the preview only after receiving `X-Preprocess-Status: ok` and a nonempty PDF. A timeout, failure or unconfirmed result keeps the current PDF. Printing submits the preview PDF without running the script again.
+- For API clients, `/api/preview-page` returns one rendered PNG. To print the exact PDF used for preview, call `/api/convert` with `preprocess=true`, check the response header, cache the PDF and submit it to `/api/print` without the flag. Sending the flag only to `/api/print` leaves a local preview unchanged.
+- The print history download at `/api/print-records/{id}/file` uses the file saved by the print request.
 
 ## Large files and timeouts
 

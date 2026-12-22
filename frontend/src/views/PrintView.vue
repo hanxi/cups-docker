@@ -79,28 +79,32 @@
         <FileUpload
           v-if="printMode === 'standard'"
           :selected-file="selectedFile"
+          :web-lite="webLite"
+          :local-legacy-office="localLegacyOffice"
+          :local-pdf-repair="localPDFRepair"
           :display-name="displayName"
           :converting="converting"
           :converted="converted"
-          :preview-url="previewUrl"
+          :preview-url="effectivePreviewUrl"
           :download-name="downloadName"
-          :pdf-blob="pdfBlob"
+          :pdf-blob="reversedPreview?.pdf || scaledPreview?.pdf || watermarkedPreview?.pdf || pdfBlob"
           :can-print="canPrint"
           :can-convert="!initializing && canConvert"
           :printing="printing"
           :is-multi-image="isMultiImage"
           :total-size="multiImageTotalSize"
-          :gs-applying="gsApplying"
-          :gs-applied="gsApplied"
+          :pdf-repairing="pdfRepairing"
+          :pdf-repaired="pdfRepaired"
           :preprocess-applying="preprocessApplying"
           :preprocess-applied="preprocessApplied"
           :preprocess-available="preprocessAvailable"
           @file-selected="processFile"
           @files-selected="processMultipleImages"
           @files-batch-selected="processBatchFiles"
+          @docx-fonts="docxLocalFonts = $event"
           @clear="clearFile"
           @convert="convertToPdf"
-          @apply-gs="applyGsNormalization"
+          @repair-pdf="repairPDF"
           @apply-preprocess="applyPreprocess"
           @print="uploadAndPrint"
         />
@@ -298,7 +302,7 @@
           icon="i-lucide-send"
           :disabled="!canPrint || printing || batchPrinting"
           :loading="printing || batchPrinting"
-          @click="uploadAndPrint"
+          @click="uploadAndPrint()"
         >
           {{ printButtonLabel }}
         </UButton>
@@ -310,7 +314,7 @@
           <PrintPreview
             :selected-file="selectedFile"
             :is-multi-image="isMultiImage"
-            :preview-url="previewUrl"
+            :preview-url="effectivePreviewUrl"
             :preview-type="previewType"
             :start-page="previewStartPage"
             :text-preview="previewText"
@@ -319,10 +323,12 @@
             :images-per-page="isMultiImage ? imagesPerPage : 1"
             :paper-dim-text="paperDimText"
             :paper-preview-style="paperPreviewStyle"
-            :watermark-text="watermarkText"
+            :watermark-text="watermarkedPreview ? '' : watermarkText"
             :print-scaling="printScaling"
             :scale-percent="scalePercent"
+            :scale-applied="!!scaledPreview"
             :borderless="!!driverOptions.pageSize?.borderless"
+            @preview-settled="settledPreviewUrl = $event"
           />
         </div>
         <PrintRecordList ref="recordListRef" :records="printRecords" :loading="loadingRecords" :printers="printers" :current-printer="printer" :media-source-supported="printerInfo?.mediaSourceSupported || []" @refresh="loadPrintRecords" @reprint="handleReprint" />
@@ -410,11 +416,12 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { readPreference, writePreference } from '../locale-preference.js'
 import { apiFetch, readError } from '../utils/api'
 import { translateError } from '../utils/translate-error.js'
 import { isOfficeFile, isOFDFile } from '../utils/file'
+import { browserOfficeFormat, composeDocumentsLocally, convertOfficeLocally, convertOFDLocally, convertPhotosLocally, convertTextLocally, preparePDFLocally, reverseEvenPDFLocally, scalePDFLocally, watermarkPDFLocally } from '../utils/document-worker'
 import { appendPhotoUploads, isPhotoFile } from '../utils/photo-upload'
 import FileUpload from '../components/print/FileUpload.vue'
 import IdCardUpload from '../components/print/IdCardUpload.vue'
@@ -441,6 +448,7 @@ const initializing = ref(true)
 
 // ─── 文件 ─────────────────────────────────────────────────
 const selectedFile = ref(null)
+const docxLocalFonts = ref([])
 const previewUrl = ref('')
 const previewType = ref('')
 const textPreview = ref('')
@@ -457,10 +465,9 @@ const imageThumbnails = ref([])
 const imageRotations = ref([])
 const fileDisplayName = ref('')
 const displayName = computed(() => typeof fileDisplayName.value === 'string' ? fileDisplayName.value : t(fileDisplayName.value.key, fileDisplayName.value.params))
-// 是否对当前 PDF 应用了后端 gs 规范化（仅 PDF 上传后通过 UI 按钮显式触发）
-const gsApplying = ref(false)
-const gsApplied = ref(false)
-// 是否对当前 PDF 应用了可选上传预处理，以及后端是否配置了预处理命令
+// 是否已修复当前 PDF（仅 PDF 上传后由用户显式触发）
+const pdfRepairing = ref(false)
+const pdfRepaired = ref(false)
 const preprocessApplying = ref(false)
 const preprocessApplied = ref(false)
 const preprocessAvailable = ref(false)
@@ -611,13 +618,18 @@ function rememberPrintSettings() {
 }
 
 // ─── 打印模式 ─────────────────────────────────────────────
+const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
+const localOFD = webLite || (typeof __CUPS_GO_OFD__ !== 'undefined' && __CUPS_GO_OFD__)
+const localLegacyOffice = typeof __CUPS_GO_LEGACY_OFFICE__ !== 'undefined' && __CUPS_GO_LEGACY_OFFICE__
+const localModernOffice = webLite || (typeof __CUPS_GO_OFFICE__ !== 'undefined' && __CUPS_GO_OFFICE__)
+const localPDFRepair = webLite || (typeof __CUPS_GO_PDF_REPAIR__ !== 'undefined' && __CUPS_GO_PDF_REPAIR__)
 const printMode = ref(readPreference('print_mode') || 'standard')
-const printModeItems = computed(() => ([
+const printModeItems = computed(() => [
   { label: t('ui.standard_printing'), value: 'standard', icon: 'i-lucide-file-text' },
   { label: t('ui.quick_text_printing'), value: 'text', icon: 'i-lucide-clipboard-type' },
   { label: t('ui.invoice_printing'), value: 'invoice', icon: 'i-lucide-receipt' },
   { label: t('ui.identity_card_printing'), value: 'id_card', icon: 'i-lucide-id-card' }
-]))
+])
 // 文字速印(issue #70):用户直接粘贴一段文字就能打,省去先建 .txt 再上传的步骤。
 // 内容用 File 包装喂给现有 processFile 流程,后端已支持 fileKindText。
 const quickText = ref('')
@@ -630,6 +642,7 @@ const idCardFrontPreview = ref('')
 const idCardBackPreview = ref('')
 const idCardPaper = ref('A4')
 const composing = ref(false)
+let composition
 
 // ─── 状态 ─────────────────────────────────────────────────
 const printing = ref(false)
@@ -735,22 +748,34 @@ const paperSizeItems = computed(() => ([
 // ─── 计算属性 ─────────────────────────────────────────────
 const isMultiImage = computed(() => selectedImages.value.length > 1)
 const multiImageTotalSize = computed(() => selectedImages.value.reduce((sum, f) => sum + f.size, 0))
+function isSourceDocument(file) {
+  return !!file && (isOfficeFile(file) || isOFDFile(file))
+}
+
+function isTextFile(file) {
+  return !!file && (file.type.startsWith('text/') || /\.(txt|md|html)$/i.test(file.name)) &&
+    !isSourceDocument(file)
+}
+
 // 当前是否为图片场景（单图图片或多图合一），决定「黑白反转」是否可用
 const isImageKind = computed(() =>
   isMultiImage.value ||
-  isPhotoFile(selectedFile.value)
+  (isPhotoFile(selectedFile.value) && !isSourceDocument(selectedFile.value))
 )
-const isTextKind = computed(() => selectedFile.value && (selectedFile.value.type.startsWith('text/') || /\.(txt|md|html)$/i.test(selectedFile.value.name)))
+const isTextKind = computed(() => isTextFile(selectedFile.value))
+const litePhotosReady = computed(() => !webLite || !isImageKind.value ||
+  (isMultiImage.value ? selectedImages.value : [selectedFile.value]).every(file => !isHeicImage(file)))
 // 黑白反转仅对图片转 PDF 且黑白模式有效
 const isInvertible = computed(() => isImageKind.value && !isColor.value)
 // 切换到非「图片+黑白」场景时重置反转，避免彩色时残留反色
 watch(isInvertible, (v) => { if (!v) invert.value = false })
 function invalidatePhotoPreview() {
   if (!isImageKind.value) return
+  if (webLite) localConversion?.abort()
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
-  gsApplied.value = false
+  pdfRepaired.value = false
   // HEIC 解码未完成时保留加载提示，等待原有解码流程更新预览。
   const url = isMultiImage.value
     ? imageThumbnails.value.find(Boolean)
@@ -760,11 +785,10 @@ function invalidatePhotoPreview() {
   previewUrl.value = url
   previewType.value = 'image'
 }
-watch([compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
+watch([invert, compressImages, photoDateWatermark], invalidatePhotoPreview, { flush: 'sync' })
 // Only fill changes the photo layout; the other modes share the existing fit PDF.
 watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, () => printScaling.value === 'fill'], () => {
-  if (printMode.value !== 'standard') return
-  if (isImageKind.value) {
+  if (printMode.value === 'standard' && isImageKind.value) {
     invalidatePhotoPreview()
     return
   }
@@ -772,12 +796,12 @@ watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, (
   imageConversionVersion++
   pdfBlob.value = null
   converted.value = false
-  gsApplied.value = false
+  pdfRepaired.value = false
   clearPreviewUrl()
   previewType.value = 'text'
 }, { flush: 'sync' })
 const canPrint = computed(() => {
-  if (initializing.value || !printer.value) return false
+  if (initializing.value || !printer.value || !litePhotosReady.value || pdfRepairing.value || preprocessApplying.value) return false
   if (printMode.value === 'standard') {
     return !!pdfBlob.value || !!selectedFile.value || isMultiImage.value || batchFiles.value.length > 0
   }
@@ -809,8 +833,11 @@ function onPrinterSelect(val) {
   if (!initializing.value) loadPrinterInfo()
 }
 const canConvert = computed(() => {
+  if (!litePhotosReady.value) return false
   if (isMultiImage.value) return !converting.value && !converted.value
-  return !!selectedFile.value && !converting.value && selectedFile.value.type !== 'application/pdf'
+  return !!selectedFile.value && !converting.value &&
+    (webLite ? (isImageKind.value || isTextKind.value || isOFDFile(selectedFile.value) || !!browserOfficeFormat(selectedFile.value, localLegacyOffice)) && !converted.value
+      : isSourceDocument(selectedFile.value) || selectedFile.value.type !== 'application/pdf')
 })
 
 const paperSizeLabel = computed(() => {
@@ -846,6 +873,194 @@ const printScalingParam = computed(() => {
   return String(Math.round(Math.min(400, Math.max(10, p))))
 })
 
+const customPDFScale = computed(() => printScaling.value === 'custom' ? Number(printScalingParam.value) : 100)
+const browserWatermark = computed(() => webLite || !isImageKind.value ? watermarkText.value.trim() : '')
+const watermarkResult = ref(null)
+const watermarkedPreview = computed(() => {
+  const result = watermarkResult.value
+  return result && result.source === pdfBlob.value && result.text === browserWatermark.value ? result : null
+})
+const scalingInput = computed(() => browserWatermark.value ? watermarkedPreview.value?.pdf || null : pdfBlob.value)
+let watermarkJob
+
+function clearWatermarkedPDF() {
+  watermarkJob?.controller.abort()
+  watermarkJob = undefined
+  if (watermarkResult.value) URL.revokeObjectURL(watermarkResult.value.url)
+  watermarkResult.value = null
+}
+
+watch([pdfBlob, browserWatermark], ([source, text], _, onCleanup) => {
+  clearWatermarkedPDF()
+  if (!source || !text) return
+  const timer = setTimeout(() => prepareWatermarkedPDF(source, text).catch(() => {}), 150)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
+
+function prepareWatermarkedPDF(source, text, processor = watermarkPDFLocally) {
+  if (watermarkedPreview.value?.source === source && watermarkedPreview.value.text === text) {
+    return Promise.resolve(watermarkedPreview.value.pdf)
+  }
+  if (watermarkJob?.source === source && watermarkJob.text === text) return watermarkJob.promise
+  watermarkJob?.controller.abort()
+  const controller = new AbortController()
+  const job = { source, text, controller }
+  watermarkJob = job
+  job.promise = Promise.resolve().then(() => processor(source, text, controller.signal)).then(pdf => {
+    controller.signal.throwIfAborted()
+    if (source === pdfBlob.value && text === browserWatermark.value) {
+      watermarkResult.value = { source, text, pdf, url: URL.createObjectURL(pdf) }
+    }
+    return pdf
+  }).finally(() => {
+    if (watermarkJob === job) watermarkJob = undefined
+  })
+  return job.promise
+}
+
+async function watermarkViaServer(source, text, signal) {
+  const form = new FormData()
+  form.append('file', source, source.name || downloadName.value || 'document.pdf')
+  form.append('watermark_text', text)
+  const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  return response.blob()
+}
+
+const scaledResult = ref(null)
+const scaledPreview = computed(() => {
+  const result = scaledResult.value
+  return result && result.source === scalingInput.value && result.percent === customPDFScale.value ? result : null
+})
+const effectivePreviewUrl = computed(() => reversedPreview.value?.url || scaledPreview.value?.url || watermarkedPreview.value?.url || previewUrl.value)
+const settledPreviewUrl = ref('')
+
+function waitForPDFPreview(url, targetPrinter) {
+  if (settledPreviewUrl.value === url) return Promise.resolve(true)
+  return new Promise(resolve => {
+    const stop = watch([effectivePreviewUrl, settledPreviewUrl, printer], ([current, settled, selectedPrinter]) => {
+      const currentJob = current === url && selectedPrinter === targetPrinter
+      if (currentJob && settled !== url) return
+      stop()
+      resolve(currentJob)
+    }, { flush: 'sync' })
+  })
+}
+
+let scaleJob
+let batchScale
+
+function clearScaledPDF() {
+  scaleJob?.controller.abort()
+  scaleJob = undefined
+  if (scaledResult.value) URL.revokeObjectURL(scaledResult.value.url)
+  scaledResult.value = null
+}
+
+watch([scalingInput, customPDFScale], ([source, percent], _, onCleanup) => {
+  clearScaledPDF()
+  if (!source || percent === 100) return
+  const timer = setTimeout(() => prepareScaledPDF(source, percent).catch(() => {
+    // Keep the immediate CSS preview while an exact print PDF is unavailable.
+    // Printing will retry or offer a confirmed server fallback.
+  }), 150)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
+
+function prepareScaledPDF(source, percent, processor = scalePDFLocally) {
+  if (scaledPreview.value?.source === source) return Promise.resolve(scaledPreview.value.pdf)
+  if (scaleJob?.source === source && scaleJob.percent === percent) return scaleJob.promise
+  scaleJob?.controller.abort()
+  const controller = new AbortController()
+  const job = { source, percent, controller }
+  scaleJob = job
+  job.promise = Promise.resolve().then(() => processor(source, percent, controller.signal)).then(pdf => {
+    controller.signal.throwIfAborted()
+    if (source === scalingInput.value && percent === customPDFScale.value) {
+      scaledResult.value = { source, percent, pdf, url: URL.createObjectURL(pdf) }
+    }
+    return pdf
+  }).finally(() => {
+    if (scaleJob === job) scaleJob = undefined
+  })
+  return job.promise
+}
+
+async function scalePDFViaServer(source, percent, signal) {
+  const form = new FormData()
+  form.append('file', source, source.name || downloadName.value || 'document.pdf')
+  form.append('scale_percent', String(percent))
+  const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  return response.blob()
+}
+
+const reverseEnabled = computed(() => pageSet.value === 'even-reverse' && (webLite || !isImageKind.value))
+const reverseInput = computed(() => reverseEnabled.value
+  ? customPDFScale.value === 100 ? scalingInput.value : scaledPreview.value?.pdf || null
+  : null)
+const reverseResult = ref(null)
+const reversedPreview = computed(() => {
+  const result = reverseResult.value
+  return result && result.source === reverseInput.value &&
+    result.paper === paperSize.value && result.orientation === orientation.value ? result : null
+})
+let reverseJob
+
+function clearReversedPDF() {
+  reverseJob?.controller.abort()
+  reverseJob = undefined
+  if (reverseResult.value) URL.revokeObjectURL(reverseResult.value.url)
+  reverseResult.value = null
+}
+
+watch([reverseInput, paperSize, orientation], ([source], _, onCleanup) => {
+  clearReversedPDF()
+  if (!source) return
+  const timer = setTimeout(() => prepareReversedPDF(source).catch(() => {}), 150)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
+
+function reverseInBrowser(source, paper, orient, signal) {
+  const { width, height } = paperDimensions(paper) || paperDimensions('A4')
+  return orient === 'landscape'
+    ? reverseEvenPDFLocally(source, height, width, signal)
+    : reverseEvenPDFLocally(source, width, height, signal)
+}
+
+function prepareReversedPDF(source, processor = reverseInBrowser) {
+  if (reversedPreview.value?.source === source) return Promise.resolve(reversedPreview.value.pdf)
+  const paper = paperSize.value
+  const orient = orientation.value
+  if (reverseJob?.source === source && reverseJob.paper === paper && reverseJob.orientation === orient) return reverseJob.promise
+  reverseJob?.controller.abort()
+  const controller = new AbortController()
+  const job = { source, paper, orientation: orient, controller }
+  reverseJob = job
+  job.promise = Promise.resolve().then(() => processor(source, paper, orient, controller.signal)).then(pdf => {
+    controller.signal.throwIfAborted()
+    if (source === reverseInput.value && paper === paperSize.value && orient === orientation.value) {
+      reverseResult.value = { source, paper, orientation: orient, pdf, url: URL.createObjectURL(pdf) }
+    }
+    return pdf
+  }).finally(() => {
+    if (reverseJob === job) reverseJob = undefined
+  })
+  return job.promise
+}
+
+async function reverseViaServer(source, paper, orient, signal) {
+  const form = new FormData()
+  form.append('file', source, source.name || downloadName.value || 'document.pdf')
+  form.append('reverse_even', 'true')
+  form.append('paper_size', paper)
+  form.append('orientation', orient)
+  const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  return response.blob()
+}
+
+
 const paperPreviewStyle = computed(() => {
   const dim = previewPaperDimensions.value
   if (!dim) return {}
@@ -867,8 +1082,18 @@ function clearPreviewUrl() {
   previewUrl.value = ''
 }
 
+let localConversion
+
 function clearFile() {
+  docxLocalFonts.value = []
+  clearWatermarkedPDF()
+  clearScaledPDF()
+  clearReversedPDF()
+  batchScale?.abort()
+  localConversion?.abort()
   imageConversionVersion++
+  pendingFontAction = null
+  showFontMissingModal.value = false
   clearPreviewUrl()
   previewType.value = ''
   textPreview.value = ''
@@ -883,14 +1108,15 @@ function clearFile() {
   imageRotations.value = []
   imagesPerPage.value = 1
   fileDisplayName.value = ''
-  gsApplying.value = false
-  gsApplied.value = false
+  pdfRepairing.value = false
+  pdfRepaired.value = false
   preprocessApplying.value = false
   preprocessApplied.value = false
   batchFiles.value = []
 }
 
 async function loadPreprocessAvailability() {
+  if (webLite) return
   try {
     const resp = await fetch('/api/public-settings')
     if (!resp.ok) return
@@ -902,17 +1128,26 @@ async function loadPreprocessAvailability() {
 }
 
 function processFile(f) {
+  docxLocalFonts.value = []
+  const sourceDocument = isSourceDocument(f)
+  const pdf = !sourceDocument && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+  if (webLite && !pdf && !isTextFile(f) && !isPhotoFile(f) && !isOFDFile(f) && !browserOfficeFormat(f, localLegacyOffice)) {
+    toast.add({ title: t(localLegacyOffice ? 'ui.web_lite_supported_legacy_formats' : 'ui.web_lite_supported_formats'), color: 'warning' })
+    return
+  }
   clearFile()
   selectedFile.value = f
-  preprocessApplying.value = false
-  preprocessApplied.value = false
   fileDisplayName.value = ''
   downloadName.value = f.name.replace(/\.[^/.]+$/, '') + '.pdf'
 
-  if (f.type === 'application/pdf') {
-    // 默认不再对上传 PDF 走 /api/convert (gs 规范化)：直接用原始字节做预览和打印，
-    // 上传即可秒开预览。如需修复 CJK 字体乱码等问题，用户可点击"应用 GS 规范化"
-    // 显式触发 applyGsNormalization()，把当前 PDF 替换为 gs 产物。
+  if (sourceDocument) {
+    previewType.value = 'text'
+    textPreview.value = { key: isOFDFile(f)
+      ? 'ui.ofd_documents_cannot_be_previewed_directly_select_convert_to_pdf'
+      : 'ui.office_documents_cannot_be_previewed_directly_select_convert_to_pdf', params: {} }
+  } else if (pdf) {
+    // 默认直接使用原始 PDF 做预览和打印。需要修复时，用户可显式触发 Go PDF 修复；
+    // 浏览器处理失败后，会先征得同意再把原文件上传给 Go 服务端。
     clearPreviewUrl()
     previewUrl.value = URL.createObjectURL(f)
     previewType.value = 'pdf'
@@ -946,19 +1181,11 @@ function processFile(f) {
       previewUrl.value = URL.createObjectURL(f)
       previewType.value = 'image'
     }
-  } else if (isOfficeFile(f)) {
+  } else if (isTextFile(f)) {
     previewType.value = 'text'
-    textPreview.value = { key: 'ui.office_documents_cannot_be_previewed_directly_select_convert_to_pdf', params: {} }
-  } else if (isOFDFile(f)) {
-    previewType.value = 'text'
-    textPreview.value = { key: 'ui.ofd_documents_cannot_be_previewed_directly_select_convert_to_pdf', params: {} }
-  } else if (f.type.startsWith('text/') || /\.(txt|md|html)$/i.test(f.name)) {
-    const reader = new FileReader()
-    reader.onload = () => {
-      textPreview.value = reader.result
-      previewType.value = 'text'
-    }
-    reader.readAsText(f)
+    f.text().then(text => {
+      if (selectedFile.value === f && !pdfBlob.value) textPreview.value = text
+    }).catch(() => {})
   } else {
     previewType.value = 'text'
     textPreview.value = { key: 'ui.this_file_type_cannot_be_previewed_you_can_still_submit', params: {} }
@@ -1034,13 +1261,13 @@ function processMultipleImages(files) {
   }
 
   if (hasHeic) {
-    const heicBatch = arr
+    const heicBatch = selectedImages.value
     arr.forEach((f, idx) => {
       if (!isHeicImage(f)) return
       heicBlobToJpegBlob(f)
         .then(jpegFile => {
           // 若用户在转码期间已切换/清空文件，则丢弃结果
-          if (selectedImages.value !== heicBatch) return
+          if (selectedImages.value !== heicBatch || selectedImages.value[idx] !== f) return
           selectedImages.value[idx] = jpegFile
           imageThumbnails.value[idx] = URL.createObjectURL(jpegFile)
           // 若之前没有可用预览，此时用第一张已就绪的
@@ -1054,7 +1281,7 @@ function processMultipleImages(files) {
           }
         })
         .catch(err => {
-          if (selectedImages.value !== heicBatch) return
+          if (selectedImages.value !== heicBatch || selectedImages.value[idx] !== f) return
           toast.add({
             title: t('ui.could_not_decode_heic', { p0: f.name }),
             description: err.message,
@@ -1095,27 +1322,46 @@ function processBatchFiles(files) {
   textPreview.value = { key: 'ui.files_selected_select_start_printing_to_print_them_in_sequence', params: { p0: batchFiles.value.length } }
 }
 
-async function uploadAndPrintBatch(forceAllowFallback = false) {
+async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
   if (!printer.value) { toast.add({ title: t('ui.select_a_printer_2'), color: 'warning' }); return }
   if (batchFiles.value.length === 0) return
 
   batchPrinting.value = true
   batchProgress.value = { current: 0, total: batchFiles.value.length }
+  const version = imageConversionVersion
   let successCount = 0
   let failCount = 0
+  let photoPreparationApproved = false
 
-  for (let i = 0; i < batchFiles.value.length; i++) {
+  for (let i = startIndex; i < batchFiles.value.length && version === imageConversionVersion; i++) {
     batchProgress.value.current = i + 1
     const file = batchFiles.value[i]
     // Keep this file's baked-in photo layout and submitted scaling together,
     // even if the selection changes while its conversion is in flight.
     const scaling = printScalingParam.value
+    const percent = customPDFScale.value
     const dateEnabled = photoDateWatermark.value
 
     try {
       let fileToSend = file
-      // 照片直接提交原图；其余非 PDF 文档先转换。
-      if (file.type !== 'application/pdf' && !isPhotoFile(file)) {
+      const document = isSourceDocument(file)
+      const photo = !document && isPhotoFile(file)
+      let browserPDF
+      if (document || isTextFile(file)) {
+        browserPDF = document ? await prepareBrowserDocument(file) : await prepareTextPDF(file)
+        if (version !== imageConversionVersion) break
+        if (!browserPDF) continue
+      } else if (webLite && photo) {
+        browserPDF = await preparePhotoPDF([file], [], scaling)
+        if (version !== imageConversionVersion) break
+        if (!browserPDF) continue
+      }
+      if (browserPDF instanceof Blob) {
+        fileToSend = new File([browserPDF], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+      } else if (browserPDF === 'upload' || file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name) && !photo) {
+        if (webLite) throw new Error(t('ui.web_lite_supported_formats'))
+        if (browserPDF !== 'upload' && !window.confirm(t('ui.local_conversion_unavailable_confirm_upload'))) continue
+        if (version !== imageConversionVersion) break
         const fd = new FormData()
         fd.append('file', file, file.name)
         fd.append('orientation', orientation.value)
@@ -1125,31 +1371,112 @@ async function uploadAndPrintBatch(forceAllowFallback = false) {
         if (invert.value) fd.append('invert', 'true')
         if (compressImages.value) fd.append('compress_images', 'true')
         if (forceAllowFallback || allowFontFallback.value) fd.append('allow_font_fallback', 'true')
-        const convertResp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
-        if (!convertResp.ok) {
-          if (convertResp.status === 422) {
-            const errInfo = await parseResponseError(convertResp)
-            if (errInfo.isMissingFonts) {
-              missingFontsList.value = errInfo.missingFonts
-              pendingFontAction = () => uploadAndPrintBatch(true)
-              showFontMissingModal.value = true
-              batchPrinting.value = false
-              return
+        const controller = new AbortController()
+        localConversion = controller
+        try {
+          const convertResp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal: controller.signal }, () => emit('logout'))
+          if (version !== imageConversionVersion) break
+          if (!convertResp.ok) {
+            if (convertResp.status === 422) {
+              const errInfo = await parseResponseError(convertResp)
+              if (version !== imageConversionVersion) break
+              if (errInfo.isMissingFonts) {
+                missingFontsList.value = errInfo.missingFonts
+                pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
+                showFontMissingModal.value = true
+                batchPrinting.value = false
+                return
+              }
             }
+            throw new Error(await readError(convertResp))
           }
-          throw new Error(await readError(convertResp))
+          const blob = await convertResp.blob()
+          if (version !== imageConversionVersion) break
+          fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (localConversion === controller) localConversion = undefined
         }
-        const blob = await convertResp.blob()
-        fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
       }
 
+      let effectiveScaling = webLite && photo && scaling === 'fill' ? 'none' : scaling
+      const stamp = webLite || !photo ? watermarkText.value.trim() : ''
+      if (stamp) {
+        const controller = new AbortController()
+        batchScale = controller
+        try {
+          let result
+          try {
+            result = await watermarkPDFLocally(fileToSend, stamp, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted || version !== imageConversionVersion) break
+            if (webLite) throw error
+            if (!window.confirm(t('ui.pdf_watermark_confirm_upload'))) continue
+            result = await watermarkViaServer(fileToSend, stamp, controller.signal)
+          }
+          if (version !== imageConversionVersion || controller.signal.aborted) break
+          fileToSend = new File([result], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (batchScale === controller) batchScale = undefined
+        }
+      }
+      if (percent !== 100) {
+        const controller = new AbortController()
+        batchScale = controller
+        try {
+          if (photo && !webLite) {
+            if (!photoPreparationApproved) {
+              if (!window.confirm(t('ui.pdf_scale_prepare_upload'))) continue
+              photoPreparationApproved = true
+            }
+            fileToSend = await convertImagesToPdfViaServer([file], orientation.value, paperSize.value, null, null, invert.value)
+            if (version !== imageConversionVersion) break
+          }
+          let result
+          try {
+            result = await scalePDFLocally(fileToSend, percent, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted || version !== imageConversionVersion) break
+            if (webLite) throw error
+            if (!window.confirm(t('ui.pdf_scale_confirm_upload'))) continue
+            result = await scalePDFViaServer(fileToSend, percent, controller.signal)
+          }
+          if (version !== imageConversionVersion || controller.signal.aborted) break
+          fileToSend = new File([result], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+          effectiveScaling = 'none'
+        } finally {
+          if (batchScale === controller) batchScale = undefined
+        }
+      }
+
+      const reverse = pageSet.value === 'even-reverse' && (webLite || !photo)
+      if (reverse) {
+        const controller = new AbortController()
+        batchScale = controller
+        try {
+          const paper = paperSize.value
+          const orient = orientation.value
+          let result
+          try {
+            result = await reverseInBrowser(fileToSend, paper, orient, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted || version !== imageConversionVersion) break
+            if (webLite) throw error
+            if (!window.confirm(t('ui.pdf_reverse_confirm_upload'))) continue
+            result = await reverseViaServer(fileToSend, paper, orient, controller.signal)
+          }
+          if (version !== imageConversionVersion || controller.signal.aborted) break
+          fileToSend = new File([result], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
+        } finally {
+          if (batchScale === controller) batchScale = undefined
+        }
+      }
       const form = new FormData()
-      if (isPhotoFile(file)) appendPhotoUploads(form, [file])
+      if (photo && !webLite && percent === 100) appendPhotoUploads(form, [file])
       else form.append('file', fileToSend, fileToSend.name)
       if (forceAllowFallback || allowFontFallback.value) form.append('allow_font_fallback', 'true')
       form.append('printer', printer.value)
-      form.append('sides', duplex.value)
-      form.append('duplex', duplex.value === 'one-sided' ? 'false' : 'true')
+      form.append('sides', reverse ? 'one-sided' : duplex.value)
+      form.append('duplex', String(!reverse && duplex.value !== 'one-sided'))
       form.append('color', isColor.value ? 'true' : 'false')
       form.append('copies', String(copies.value))
       form.append('orientation', orientation.value)
@@ -1157,14 +1484,14 @@ async function uploadAndPrintBatch(forceAllowFallback = false) {
       form.append('paper_type', paperType.value)
       form.append('driver_options', JSON.stringify(driverOptions.value))
       if (mediaSource.value && mediaSource.value !== 'auto') form.append('media_source', mediaSource.value)
-      form.append('print_scaling', scaling)
+      form.append('print_scaling', effectiveScaling)
       if (pageRange.value.trim()) form.append('page_range', pageRange.value.trim())
-      if (pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
+      if (!reverse && pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
       if (mirror.value) form.append('mirror', 'true')
       form.append('compress_images', String(compressImages.value))
       if (invert.value) form.append('invert', 'true')
-      form.append('photo_date_watermark', String(dateEnabled))
-      if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
+      form.append('photo_date_watermark', String(!webLite && dateEnabled && percent === 100))
+      if (!stamp && watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
       if (numberUp.value > 1) {
         form.append('number_up', String(numberUp.value))
         form.append('number_up_layout', numberUpLayout.value)
@@ -1177,7 +1504,8 @@ async function uploadAndPrintBatch(forceAllowFallback = false) {
           const errInfo = await parseResponseError(resp)
           if (errInfo.isMissingFonts) {
             missingFontsList.value = errInfo.missingFonts
-            pendingFontAction = () => uploadAndPrintBatch(true)
+            if (version !== imageConversionVersion) break
+            pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
             showFontMissingModal.value = true
             batchPrinting.value = false
             return
@@ -1187,6 +1515,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false) {
       }
       successCount++
     } catch (e) {
+      if (version !== imageConversionVersion) break
       failCount++
       toast.add({ title: t('ui.printing_failed', { p0: file.name }), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
     }
@@ -1232,31 +1561,75 @@ async function convertImagesToPdfViaServer(files, orient, pSize, name, rotations
   return resp.blob()
 }
 
+async function preparePhotoPDF(files, rotations, scaling = printScalingParam.value) {
+  const paper = paperSize.value
+  const { width, height } = paperDimensions(paper) || paperDimensions('A4')
+  const options = {
+    width, height, paper, orientation: orientation.value, perPage: files.length > 1 ? imagesPerPage.value : 1,
+    borderless: !!driverOptions.value.pageSize?.borderless, fill: scaling === 'fill',
+    invert: invert.value, compress: compressImages.value, photoDate: photoDateWatermark.value
+  }
+  const controller = new AbortController()
+  localConversion = controller
+  try {
+    const photos = []
+    for (const file of files) {
+      photos.push(isHeicImage(file) ? await heicBlobToJpegBlob(file) : file)
+      controller.signal.throwIfAborted()
+    }
+    return await convertPhotosLocally(photos, options, rotations, controller.signal)
+  } catch (error) {
+    if (!controller.signal.aborted) throw error
+  } finally {
+    if (localConversion === controller) localConversion = undefined
+  }
+}
+
 // 通过后端 /api/convert 将文本文件转成 PDF（使用后端内嵌中文字体，避免 jsPDF 中文乱码）。
-async function convertTextViaServer(file, orient, pSize) {
+async function convertTextViaServer(file, orient, pSize, signal) {
   const fd = new FormData()
   fd.append('file', file, file.name)
   if (orient) fd.append('orientation', orient)
   if (pSize) fd.append('paper_size', pSize)
-  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (!resp.ok) throw new Error(await readError(resp))
   return resp.blob()
 }
 
+async function prepareTextPDF(file) {
+  const orient = orientation.value
+  const size = paperSize.value
+  const { width, height } = paperDimensions(size) || paperDimensions('A4')
+  const landscape = orient === 'landscape'
+  const controller = new AbortController()
+  localConversion = controller
+  try {
+    return await convertTextLocally(file, landscape ? height : width, landscape ? width : height, controller.signal)
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (webLite) throw error
+    if (window.confirm(t('ui.local_conversion_failed_confirm_upload'))) {
+      return await convertTextViaServer(file, orient, size, controller.signal)
+    }
+  } finally {
+    if (localConversion === controller) localConversion = undefined
+  }
+}
+
 // 通过后端 /api/convert 将 Office / OFD 文件转成 PDF。
-async function convertOfficeToPdf(file, forceAllowFallback = false) {
+async function convertOfficeToPdf(file, forceAllowFallback, signal) {
   const fd = new FormData()
   fd.append('file', file, file.name)
   if (forceAllowFallback || allowFontFallback.value) {
     fd.append('allow_font_fallback', 'true')
   }
-  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (!resp.ok) {
     if (resp.status === 422) {
       const errInfo = await parseResponseError(resp)
-      if (errInfo.isMissingFonts) {
+      if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
         missingFontsList.value = errInfo.missingFonts
-        pendingFontAction = () => convertToPdf(true)
+        pendingFontAction = () => selectedFile.value === file && convertToPdf(true, file)
         showFontMissingModal.value = true
         throw new Error('MISSING_FONTS_HALT')
       }
@@ -1266,27 +1639,69 @@ async function convertOfficeToPdf(file, forceAllowFallback = false) {
   return resp.blob()
 }
 
-async function convertToPdf(forceAllowFallback = false) {
+// A server fallback requires consent for this file.
+async function prepareBrowserDocument(file) {
+  const format = browserOfficeFormat(file, localLegacyOffice)
+  const officeFormat = (format.endsWith('x') ? localModernOffice : localLegacyOffice) ? format : ''
+  if (!officeFormat && !(localOFD && isOFDFile(file))) {
+    if (webLite) throw new Error(t('ui.web_lite_supported_formats'))
+    if (window.confirm(t('ui.local_conversion_unavailable_confirm_upload'))) return 'upload'
+    return
+  }
+  const controller = new AbortController()
+  localConversion = controller
+  try {
+    if (!officeFormat) return await convertOFDLocally(file, controller.signal)
+    const result = await convertOfficeLocally(file, officeFormat, controller.signal, docxLocalFonts.value)
+    if (controller.signal.aborted) return
+    if (result.layoutChanged && !window.confirm(t('ui.office_local_layout_changed'))) return
+    return result.pdf
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (webLite) throw error
+    if (window.confirm(t('ui.local_conversion_failed_confirm_upload'))) return 'upload'
+  } finally {
+    if (localConversion === controller) localConversion = undefined
+  }
+}
+
+async function convertToPdf(forceAllowFallback = false, approvedOriginal = null) {
   if (converting.value) return
   if (!selectedFile.value && !isMultiImage.value) return
   const conversionVersion = imageConversionVersion
+  let serverConversion
   converting.value = true
   try {
     const f = selectedFile.value
     let blob
-    if (isMultiImage.value) {
+    if (webLite && isImageKind.value) {
+      blob = isMultiImage.value
+        ? await preparePhotoPDF([...selectedImages.value], [...imageRotations.value])
+        : await preparePhotoPDF([f], [])
+    } else if (isMultiImage.value) {
       blob = await convertImagesToPdfViaServer(
         selectedImages.value, orientation.value, paperSize.value, downloadName.value || '合并图片.pdf',
         imageRotations.value, invert.value
       )
-    } else if (isOfficeFile(f) || isOFDFile(f)) {
-      blob = await convertOfficeToPdf(f, forceAllowFallback)
+    } else if (isSourceDocument(f)) {
+      blob = !webLite && approvedOriginal === f ? 'upload' : await prepareBrowserDocument(f)
+      if (!blob || conversionVersion !== imageConversionVersion) return
+      if (blob === 'upload') {
+        serverConversion = new AbortController()
+        localConversion = serverConversion
+        blob = await convertOfficeToPdf(f, forceAllowFallback, serverConversion.signal)
+      }
     } else if (isPhotoFile(f)) {
       blob = await convertImagesToPdfViaServer([f], orientation.value, paperSize.value, null, null, invert.value)
-    } else {
-      blob = await convertTextViaServer(f, orientation.value, paperSize.value)
+    } else if (isTextFile(f)) {
+      blob = await prepareTextPDF(f)
+    } else if (!webLite && window.confirm(t('ui.local_conversion_unavailable_confirm_upload')) &&
+        conversionVersion === imageConversionVersion) {
+      serverConversion = new AbortController()
+      localConversion = serverConversion
+      blob = await convertTextViaServer(f, orientation.value, paperSize.value, serverConversion.signal)
     }
-    if (conversionVersion !== imageConversionVersion) return
+    if (!blob || conversionVersion !== imageConversionVersion) return
     pdfBlob.value = blob
     clearPreviewUrl()
     previewUrl.value = URL.createObjectURL(blob)
@@ -1294,127 +1709,272 @@ async function convertToPdf(forceAllowFallback = false) {
     converted.value = true
     toast.add({ title: t('ui.conversion_complete'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
-    if (e.message !== 'MISSING_FONTS_HALT') {
+    if (conversionVersion === imageConversionVersion && e.message !== 'MISSING_FONTS_HALT') {
       toast.add({ title: t('ui.conversion_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
     }
   } finally {
+    if (localConversion === serverConversion) localConversion = undefined
     converting.value = false
   }
 }
 
-// 对当前 PDF 显式应用后端 gs 规范化。
-// 后端 /api/convert?normalize=true 会把 PDF 重写为 1.4 版本并嵌入所有字体，
-// 用于修复 CJK 字体外挂 CMap 导致的乱码等问题。规范化结果替换 pdfBlob 与
-// previewUrl，后续打印发的就是这份字节流。
-async function applyGsNormalization(forceAllowFallback = false) {
-  const f = selectedFile.value
-  if (!f || f.type !== 'application/pdf') return
-  if (gsApplying.value || gsApplied.value) return
-  gsApplying.value = true
-  try {
-    const fd = new FormData()
-    fd.append('file', f, f.name)
-    fd.append('normalize', 'true')
-    if (forceAllowFallback || allowFontFallback.value) {
-      fd.append('allow_font_fallback', 'true')
+async function repairPDFOnServer(file, forceAllowFallback, signal) {
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+  fd.append('normalize', 'true')
+  if (forceAllowFallback || allowFontFallback.value) fd.append('allow_font_fallback', 'true')
+  const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
+  if (resp.status === 422) {
+    const errInfo = await parseResponseError(resp)
+    if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
+      missingFontsList.value = errInfo.missingFonts
+      pendingFontAction = () => selectedFile.value === file && repairPDF(true, file)
+      showFontMissingModal.value = true
+      return null
     }
-    const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
-    if (!resp.ok) {
-      if (resp.status === 422) {
-        const errInfo = await parseResponseError(resp)
-        if (errInfo.isMissingFonts) {
-          missingFontsList.value = errInfo.missingFonts
-          pendingFontAction = () => applyGsNormalization(true)
-          showFontMissingModal.value = true
-          return
+  }
+  if (!resp.ok) throw new Error(await readError(resp))
+  return resp.blob()
+}
+
+async function repairPDF(forceAllowFallback = false, approvedOriginal = null) {
+  const file = selectedFile.value
+  if (!file || isSourceDocument(file) || (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name))) return
+  if (printing.value || preprocessApplying.value || preprocessApplied.value || pdfRepairing.value || pdfRepaired.value) return
+  if (localConversion && !localConversion.signal.aborted) return
+  const controller = new AbortController()
+  const { signal } = controller
+  const active = () => !signal.aborted && selectedFile.value === file
+  localConversion = controller
+  pdfRepairing.value = true
+  try {
+    let result
+    if (localPDFRepair && approvedOriginal !== file) {
+      try {
+        result = await preparePDFLocally(file, 'repair', signal)
+      } catch (error) {
+        if (!active()) return
+        if (error.code === 'PDF_MISSING_FONT' &&
+            (allowFontFallback.value || window.confirm(t('ui.pdf_font_replacement_confirm')))) {
+          try {
+            result = await preparePDFLocally(file, 'repair-fonts', signal)
+          } catch {
+            if (!active()) return
+          }
         }
       }
-      throw new Error(await readError(resp))
     }
-    const blob = await resp.blob()
-    // 用户在期间换/清了文件，丢弃结果
-    if (selectedFile.value !== f) return
+    if (!active()) return
+    if (!result && !webLite && (approvedOriginal === file || window.confirm(t('ui.pdf_repair_confirm_upload')))) {
+      try {
+        result = await repairPDFOnServer(file, forceAllowFallback, signal)
+      } catch (error) {
+        if (!active()) return
+        if (!localPDFRepair) throw error
+      }
+      if (!active() || result === null) return
+    }
+    if (!result) {
+      if (!localPDFRepair || !window.confirm(t('ui.pdf_image_fallback_confirm'))) return
+      result = await preparePDFLocally(file, 'image', signal)
+    }
+    if (!active()) return
     clearPreviewUrl()
-    previewUrl.value = URL.createObjectURL(blob)
+    previewUrl.value = URL.createObjectURL(result)
     previewType.value = 'pdf'
     textPreview.value = ''
-    pdfBlob.value = blob
-    gsApplied.value = true
-    toast.add({ title: t('ui.ghostscript_normalisation_applied'), color: 'success', icon: 'i-lucide-check-circle' })
-  } catch (e) {
-    toast.add({ title: t('ui.could_not_apply_ghostscript_normalisation'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+    pdfBlob.value = result
+    pdfRepaired.value = true
+    toast.add({ title: t('ui.pdf_repair_complete'), color: 'success', icon: 'i-lucide-check-circle' })
+  } catch (error) {
+    if (active()) toast.add({ title: t('ui.pdf_repair_failed'), description: error.message, color: 'error', icon: 'i-lucide-x-circle' })
   } finally {
-    gsApplying.value = false
+    if (localConversion === controller) {
+      localConversion = undefined
+      pdfRepairing.value = false
+    }
   }
 }
 
-// 对当前 PDF 显式应用管理员配置的上传预处理脚本。
-// 后端 /api/convert 在 preprocess=true 时先跑钩子，再把（可能被替换的）PDF 回传；
-// 这里用返回的 blob 同步替换预览与打印字节，打印时不再带 preprocess 避免重复执行。
+// 上传当前 PDF（包括已确认的修复），只在脚本成功时替换预览和打印共用的内容。
 async function applyPreprocess() {
-  const f = selectedFile.value
-  if (!f || f.type !== 'application/pdf' || !preprocessAvailable.value) return
-  if (preprocessApplying.value || preprocessApplied.value) return
+  const file = selectedFile.value
+  const source = pdfBlob.value
+  if (webLite || !preprocessAvailable.value || !source || !file || isSourceDocument(file)) return
+  if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) return
+  if (printing.value || pdfRepairing.value || preprocessApplying.value || preprocessApplied.value) return
+  if (localConversion && !localConversion.signal.aborted) return
+  if (!window.confirm(t('ui.preprocess_confirm_upload'))) return
+
+  const controller = new AbortController()
+  const { signal } = controller
+  const active = () => !signal.aborted && selectedFile.value === file && pdfBlob.value === source
+  localConversion = controller
   preprocessApplying.value = true
   try {
     const fd = new FormData()
-    fd.append('file', f, f.name)
+    fd.append('file', source, file.name)
     fd.append('preprocess', 'true')
-    const resp = await apiFetch('/api/convert', { method: 'POST', body: fd }, () => emit('logout'))
+    const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
+    if (!active()) return
     if (!resp.ok) throw new Error(await readError(resp))
     const status = (resp.headers.get('X-Preprocess-Status') || '').trim()
+    if (status !== 'ok') {
+      const warning = {
+        timeout: 'ui.preprocess_timeout',
+        failed: 'ui.preprocess_failed',
+        unchanged: 'ui.preprocess_unchanged',
+        disabled: 'ui.preprocess_disabled'
+      }
+      const key = Object.hasOwn(warning, status) ? warning[status] : 'ui.preprocess_result_unconfirmed'
+      toast.add({ title: t(key), color: 'warning', icon: 'i-lucide-alert-triangle' })
+      return
+    }
     const blob = await resp.blob()
-    // 用户在期间换/清了文件，丢弃结果
-    if (selectedFile.value !== f) return
+    if (!active()) return
+    if (!blob.size || blob.type !== 'application/pdf') throw new Error(t('ui.preprocess_result_unconfirmed'))
     clearPreviewUrl()
     previewUrl.value = URL.createObjectURL(blob)
     previewType.value = 'pdf'
-    textPreview.value = ''
     pdfBlob.value = blob
-    const notAppliedTitles = {
-      timeout: 'ui.preprocess_timeout_showing_original',
-      failed: 'ui.preprocess_failed_showing_original',
-      unchanged: 'ui.preprocess_unchanged_showing_original',
-      disabled: 'ui.preprocess_disabled_showing_original'
-    }
-    const notAppliedKey = notAppliedTitles[status]
-    // 空头（如配置读取失败）或未知状态都不能当成功；保留按钮可重试。
-    if (!status) {
-      toast.add({ title: t('ui.preprocess_result_unconfirmed'), color: 'warning', icon: 'i-lucide-alert-triangle' })
-      return
-    }
-    if (notAppliedKey) {
-      toast.add({ title: t(notAppliedKey), description: status, color: 'warning', icon: 'i-lucide-alert-triangle' })
-      return
-    }
-    if (status !== 'ok') {
-      toast.add({ title: t('ui.preprocess_result_unconfirmed'), description: status, color: 'warning', icon: 'i-lucide-alert-triangle' })
-      return
-    }
     preprocessApplied.value = true
     toast.add({ title: t('ui.preprocess_applied'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
-    toast.add({ title: t('ui.preprocess_request_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+    if (active()) toast.add({ title: t('ui.preprocess_request_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
   } finally {
-    preprocessApplying.value = false
+    if (localConversion === controller) {
+      localConversion = undefined
+      preprocessApplying.value = false
+    }
   }
 }
 
 // ─── 打印 ─────────────────────────────────────────────────
 async function uploadAndPrint(forceAllowFallback = false) {
+  if (printing.value || pdfRepairing.value || preprocessApplying.value) return
   if (!printer.value) { toast.add({ title: t('ui.select_a_printer_2'), color: 'warning' }); return }
-
-  // 批量打印模式
   if (batchFiles.value.length > 0) {
     await uploadAndPrintBatch(forceAllowFallback)
     return
   }
 
-  // Photos always submit their originals, even after a PDF preview was generated.
-  const photos = isImageKind.value
+  const percent = customPDFScale.value
+  const needsPDFScale = percent !== 100
+  const sourceVersion = imageConversionVersion
+  const targetPrinter = printer.value
+  const reverse = reverseEnabled.value
+  const stamp = browserWatermark.value
+  let watermarkedPDF
+  let printPDF
+
+  if (stamp) {
+    printing.value = true
+    try {
+      if (!pdfBlob.value) await convertToPdf(forceAllowFallback)
+      const base = pdfBlob.value
+      const current = () => base && base === pdfBlob.value && stamp === browserWatermark.value &&
+        targetPrinter === printer.value && sourceVersion === imageConversionVersion
+      if (!current()) return
+      try {
+        watermarkedPDF = await prepareWatermarkedPDF(base, stamp)
+      } catch (error) {
+        if (!current()) return
+        if (webLite) throw error
+        if (!window.confirm(t('ui.pdf_watermark_confirm_upload'))) return
+        watermarkedPDF = await prepareWatermarkedPDF(base, stamp, watermarkViaServer)
+      }
+      if (!current()) return
+    } catch (error) {
+      if (error.name !== 'AbortError') toast.add({ title: t('ui.pdf_watermark_failed'), description: error.message, color: 'error' })
+      return
+    } finally {
+      printing.value = false
+    }
+  }
+
+  if (needsPDFScale) {
+    if (!pdfBlob.value && !selectedFile.value && !isMultiImage.value) return
+    printing.value = true
+    try {
+      if (!pdfBlob.value) {
+        if (isImageKind.value && !webLite && !window.confirm(t('ui.pdf_scale_prepare_upload'))) return
+        await convertToPdf(forceAllowFallback)
+      }
+      const base = watermarkedPDF || pdfBlob.value
+      const current = () => base && base === scalingInput.value && percent === customPDFScale.value &&
+        targetPrinter === printer.value && sourceVersion === imageConversionVersion
+      if (!current()) return
+      try {
+        printPDF = await prepareScaledPDF(base, percent)
+      } catch (error) {
+        if (!current()) return
+        if (webLite) throw error
+        if (!window.confirm(t('ui.pdf_scale_confirm_upload'))) return
+        printPDF = await prepareScaledPDF(base, percent, scalePDFViaServer)
+      }
+      if (!current()) return
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        toast.add({ title: t('ui.pdf_scale_failed'), description: error.message, color: 'error' })
+      }
+      return
+    } finally {
+      printing.value = false
+    }
+  } else {
+    if (!pdfBlob.value && (isSourceDocument(selectedFile.value) || isTextKind.value || webLite && isImageKind.value)) {
+      const source = selectedFile.value
+      await convertToPdf(forceAllowFallback)
+      if (source !== selectedFile.value || sourceVersion !== imageConversionVersion ||
+          targetPrinter !== printer.value || customPDFScale.value !== percent || !pdfBlob.value) return
+    }
+  }
+
+  let reversedPDF
+  if (reverse) {
+    const base = printPDF || watermarkedPDF || pdfBlob.value
+    const paper = paperSize.value
+    const orient = orientation.value
+    const current = () => base && base === reverseInput.value && targetPrinter === printer.value &&
+      sourceVersion === imageConversionVersion && paper === paperSize.value && orient === orientation.value
+    if (!current()) return
+    printing.value = true
+    try {
+      try {
+        reversedPDF = await prepareReversedPDF(base)
+      } catch (error) {
+        if (!current()) return
+        if (webLite) throw error
+        if (!window.confirm(t('ui.pdf_reverse_confirm_upload'))) return
+        reversedPDF = await prepareReversedPDF(base, reverseViaServer)
+      }
+      if (!current()) return
+    } catch (error) {
+      if (error.name !== 'AbortError') toast.add({ title: t('ui.pdf_reverse_failed'), description: error.message, color: 'error' })
+      return
+    } finally {
+      printing.value = false
+    }
+  } else if (reverseEnabled.value) {
+    return // Page options changed while preparing the source PDF.
+  }
+
+  const photos = !webLite && !printPDF && isImageKind.value
     ? (isMultiImage.value ? [...selectedImages.value] : [selectedFile.value])
     : []
-  const convertedFile = isTextKind.value ? null : pdfBlob.value
+  if (stamp !== browserWatermark.value) return
+  const convertedFile = reversedPDF || printPDF || watermarkedPDF || pdfBlob.value
+  if (convertedFile && photos.length === 0 && previewType.value === 'pdf' && effectivePreviewUrl.value) {
+    printing.value = true
+    try {
+      const url = effectivePreviewUrl.value
+      if (!await waitForPDFPreview(url, targetPrinter)) return
+      await nextTick()
+      if (url !== effectivePreviewUrl.value || targetPrinter !== printer.value || sourceVersion !== imageConversionVersion) return
+    } finally {
+      printing.value = false
+    }
+  }
   const actualFile = convertedFile || selectedFile.value
   if (!actualFile && photos.length === 0) { toast.add({ title: t('ui.select_a_file_first'), color: 'warning' }); return }
   const form = new FormData()
@@ -1429,8 +1989,8 @@ async function uploadAndPrint(forceAllowFallback = false) {
     form.append('allow_font_fallback', 'true')
   }
   form.append('printer', printer.value)
-  form.append('sides', duplex.value)
-  form.append('duplex', duplex.value === 'one-sided' ? 'false' : 'true')
+  form.append('sides', reverse ? 'one-sided' : duplex.value)
+  form.append('duplex', String(!reverse && duplex.value !== 'one-sided'))
   form.append('color', isColor.value ? 'true' : 'false')
   form.append('copies', String(copies.value))
   form.append('orientation', orientation.value)
@@ -1438,12 +1998,13 @@ async function uploadAndPrint(forceAllowFallback = false) {
   form.append('paper_type', paperType.value)
   form.append('driver_options', JSON.stringify(driverOptions.value))
   if (mediaSource.value && mediaSource.value !== 'auto') form.append('media_source', mediaSource.value)
-  form.append('print_scaling', printScalingParam.value)
+  const fillPrepared = webLite && isImageKind.value && printScalingParam.value === 'fill'
+  form.append('print_scaling', printPDF || fillPrepared ? 'none' : printScalingParam.value)
   if (pageRange.value.trim()) form.append('page_range', pageRange.value.trim())
-  if (pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
+  if (!reverse && pageSet.value && pageSet.value !== 'all') form.append('page_set', pageSet.value)
   if (mirror.value) form.append('mirror', 'true')
-  form.append('photo_date_watermark', String(photoDateWatermark.value))
-  if (watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
+  form.append('photo_date_watermark', String(!webLite && photoDateWatermark.value))
+  if (!watermarkedPDF && watermarkText.value.trim()) form.append('watermark_text', watermarkText.value.trim())
   if (numberUp.value > 1) {
     form.append('number_up', String(numberUp.value))
     form.append('number_up_layout', numberUpLayout.value)
@@ -1502,11 +2063,52 @@ async function loadPrintRecords(silent = false) {
   }
 }
 
+async function prepareLiteReprint(payload, percent, reverse) {
+  const controller = new AbortController()
+  const record = printRecords.value.find(record => record.id === payload.id)
+  const variant = record?.hasRenderedPDF ? '?variant=rendered' : ''
+  const response = await apiFetch(`/api/print-records/${payload.id}/file${variant}`, { signal: controller.signal }, () => emit('logout'))
+  if (!response.ok) throw new Error(await readError(response))
+  let pdf = await response.blob()
+  if (await pdf.slice(0, 5).text() !== '%PDF-') throw new Error(t('ui.lite_reprint_requires_saved_pdf'))
+  if (payload.watermarkText) pdf = await watermarkPDFLocally(pdf, payload.watermarkText, controller.signal)
+  if (percent !== 100) pdf = await scalePDFLocally(pdf, percent, controller.signal)
+  if (reverse) pdf = await reverseInBrowser(pdf, payload.paperSize, payload.orientation, controller.signal)
+
+  const form = new FormData()
+  const filename = record?.filename || 'document.pdf'
+  form.append('file', pdf, filename.replace(/\.[^/.]+$/, '') + '.pdf')
+  const options = {
+    printer: payload.printer,
+    sides: reverse ? 'one-sided' : payload.sides,
+    color: payload.color,
+    copies: payload.copies,
+    orientation: payload.orientation,
+    paper_size: payload.paperSize,
+    driver_options: JSON.stringify(payload.driverOptions || {}),
+    paper_type: payload.paperType,
+    media_source: payload.mediaSource,
+    print_scaling: percent !== 100 ? 'none' : payload.printScaling,
+    page_range: payload.pageRange,
+    page_set: reverse ? '' : payload.pageSet,
+    mirror: payload.mirror,
+    number_up: payload.numberUp,
+    number_up_layout: payload.numberUpLayout,
+    page_border: payload.pageBorder
+  }
+  for (const [name, value] of Object.entries(options)) {
+    if (value !== undefined && value !== '') form.append(name, String(value))
+  }
+  return apiFetch('/api/print', { method: 'POST', body: form, signal: controller.signal }, () => emit('logout'))
+}
+
 async function handleReprint(payload) {
   const { id } = payload
   try {
+    const percent = /^\d+$/.test(payload.printScaling) ? Number(payload.printScaling) : 100
+    const reverse = payload.pageSet === 'even-reverse'
     // 重打对话框已复用 PrintOptions，选项完全由弹窗内的表单决定，直接透传给后端。
-    const resp = await apiFetch(`/api/print-records/${id}/reprint`, {
+    const resp = webLite ? await prepareLiteReprint(payload, percent, reverse) : await apiFetch(`/api/print-records/${id}/reprint`, {
       method: 'POST',
       body: JSON.stringify({
         printer: payload.printer,
@@ -1648,6 +2250,8 @@ function switchMode(mode) {
     settingsBeforeDefault = null
   }
   if (mode === 'invoice') {
+    paperSize.value = 'A4'
+    driverOptions.value = { ...driverOptions.value, pageSize: undefined }
     isColor.value = false
     printScaling.value = 'none'
     scalePercent.value = 100
@@ -1664,12 +2268,15 @@ function switchMode(mode) {
 }
 
 function setIdCardPaper(p) {
+  if (p === idCardPaper.value) return
+  invalidateComposition()
   idCardPaper.value = p
   paperSize.value = p
   driverOptions.value = { ...driverOptions.value, pageSize: undefined }
 }
 
 function clearModeState() {
+  composition?.abort()
   invoiceFiles.value = []
   if (idCardFrontPreview.value) { try { URL.revokeObjectURL(idCardFrontPreview.value) } catch (_) {} }
   if (idCardBackPreview.value) { try { URL.revokeObjectURL(idCardBackPreview.value) } catch (_) {} }
@@ -1705,76 +2312,88 @@ function onInvoiceFileChange(e) {
   if (invoiceInput.value) invoiceInput.value.value = ''
 }
 
-function addInvoiceFiles(files) {
-  if (!files || files.length === 0) return
-  invoiceFiles.value = [...invoiceFiles.value, ...Array.from(files)]
-  // 清除之前的合并结果
+function invalidateComposition() {
+  composition?.abort()
+  composing.value = false
   clearPreviewUrl()
   pdfBlob.value = null
   converted.value = false
   previewType.value = ''
+}
+
+function addInvoiceFiles(files) {
+  if (!files || files.length === 0) return
+  invoiceFiles.value = [...invoiceFiles.value, ...Array.from(files)]
+  invalidateComposition()
 }
 
 function removeInvoiceFile(idx) {
   invoiceFiles.value.splice(idx, 1)
-  clearPreviewUrl()
-  pdfBlob.value = null
-  converted.value = false
-  previewType.value = ''
+  invalidateComposition()
 }
 
 function onIdCardFront(file) {
-  if (idCardFrontPreview.value) { try { URL.revokeObjectURL(idCardFrontPreview.value) } catch (_) {} }
+  if (idCardFrontPreview.value) URL.revokeObjectURL(idCardFrontPreview.value)
   idCardFront.value = file
   idCardFrontPreview.value = file ? URL.createObjectURL(file) : ''
-  clearPreviewUrl()
-  pdfBlob.value = null
-  converted.value = false
-  previewType.value = ''
+  invalidateComposition()
 }
 
 function onIdCardBack(file) {
-  if (idCardBackPreview.value) { try { URL.revokeObjectURL(idCardBackPreview.value) } catch (_) {} }
+  if (idCardBackPreview.value) URL.revokeObjectURL(idCardBackPreview.value)
   idCardBack.value = file
   idCardBackPreview.value = file ? URL.createObjectURL(file) : ''
-  clearPreviewUrl()
-  pdfBlob.value = null
-  converted.value = false
-  previewType.value = ''
+  invalidateComposition()
 }
 
 async function composeAndPreview() {
+  const mode = printMode.value
+  const paper = mode === 'invoice' ? 'A4' : idCardPaper.value
+  const files = mode === 'invoice' ? [...invoiceFiles.value] : [idCardFront.value, idCardBack.value]
+  if (composing.value || files.length === 0 || files.some(file => !file)) return
+
+  const session = new AbortController()
+  composition = session
   composing.value = true
   try {
-    const fd = new FormData()
-    if (printMode.value === 'invoice') {
-      fd.append('mode', 'invoice')
-      for (const f of invoiceFiles.value) {
-        fd.append('files', f, f.name)
-      }
-    } else if (printMode.value === 'id_card') {
-      fd.append('mode', 'id_card')
-      fd.append('paper', idCardPaper.value)
-      fd.append('files', idCardFront.value, idCardFront.value.name)
-      fd.append('files', idCardBack.value, idCardBack.value.name)
+    let blob
+    try {
+      const result = await composeDocumentsLocally(files, mode, paper, localLegacyOffice, session.signal)
+      if (session.signal.aborted) return
+      if (result.layoutChanged && !window.confirm(t('ui.office_local_layout_changed'))) return
+      blob = result.pdf
+    } catch (error) {
+      if (session.signal.aborted) return
+      if (webLite) throw error
+      if (!window.confirm(t('ui.local_composition_failed_confirm_upload'))) return
+      const form = new FormData()
+      form.append('mode', mode)
+      form.append('paper', paper)
+      for (const file of files) form.append('files', file, file.name)
+      const response = await apiFetch('/api/compose', { method: 'POST', body: form, signal: session.signal }, () => emit('logout'))
+      if (!response.ok) throw new Error(await readError(response))
+      blob = await response.blob()
     }
+    if (session.signal.aborted) return
 
-    const resp = await apiFetch('/api/compose', { method: 'POST', body: fd }, () => emit('logout'))
-    if (!resp.ok) {
-      throw new Error(await readError(resp))
-    }
-    const blob = await resp.blob()
     clearPreviewUrl()
     pdfBlob.value = blob
     previewUrl.value = URL.createObjectURL(blob)
     previewType.value = 'pdf'
     converted.value = true
-    downloadName.value = printMode.value === 'invoice' ? '发票合并.pdf' : '身份证.pdf'
+    if (paperSize.value !== paper) {
+      paperSize.value = paper
+      driverOptions.value = { ...driverOptions.value, pageSize: undefined }
+    }
+    downloadName.value = mode === 'invoice' ? '发票合并.pdf' : '身份证.pdf'
     toast.add({ title: t('ui.merge_complete'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
-    toast.add({ title: t('ui.merge_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+    if (!session.signal.aborted) toast.add({ title: t('ui.merge_failed'), description: e.message, color: 'error' })
   } finally {
-    composing.value = false
+    if (composition === session) {
+      composition = null
+      composing.value = false
+    }
   }
 }
 

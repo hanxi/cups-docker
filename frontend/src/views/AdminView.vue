@@ -108,7 +108,7 @@
           </label>
           <p class="text-xs text-muted mt-1 ml-6">{{ t('ui.allow_font_fallback_desc') }}</p>
         </div>
-        <div class="md:col-span-3">
+        <div v-if="!webLite" class="md:col-span-3">
           <label class="block text-sm font-medium mb-1">{{ t('ui.upload_preprocess_command') }}</label>
           <UInput
             :aria-label="t('ui.upload_preprocess_command')"
@@ -119,7 +119,7 @@
           <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_hint') }}</p>
           <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_desc') }}</p>
         </div>
-        <div>
+        <div v-if="!webLite">
           <label class="block text-sm font-medium mb-1">{{ t('ui.upload_preprocess_timeout_seconds') }}</label>
           <UInput
             :aria-label="t('ui.upload_preprocess_timeout_seconds')"
@@ -314,6 +314,7 @@ import { getCSRF, readError } from '../utils/api'
 import { formatTime, statusText, formatFileSize } from '../utils/format'
 
 const { t } = useI18n()
+const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
 
 const toast = useToast()
 const emit = defineEmits(['logout'])
@@ -577,7 +578,6 @@ async function saveSettings() {
   try {
     const maxPages = Math.max(0, parseInt(settings.value.maxPagesPerJob || '0', 10) || 0)
     const maxMB = Math.max(0, parseInt(settings.value.maxUploadMB || '0', 10) || 0)
-    const preprocessTimeout = Math.min(60, Math.max(1, parseInt(settings.value.uploadPreprocessTimeoutSec, 10) || 30))
     const payload = {
       retentionDays: parseInt(settings.value.retentionDays || '0', 10),
       saveHistory: settings.value.saveHistory,
@@ -585,9 +585,11 @@ async function saveSettings() {
       maxUploadBytes: maxMB * 1024 * 1024,
       customCss: settings.value.customCss || '',
       guestMode: settings.value.guestMode === true,
-      allowFontFallback: settings.value.allowFontFallback === true,
-      uploadPreprocessCmd: (settings.value.uploadPreprocessCmd || '').trim(),
-      uploadPreprocessTimeoutSec: preprocessTimeout
+      allowFontFallback: settings.value.allowFontFallback === true
+    }
+    if (!webLite) {
+      payload.uploadPreprocessCmd = (settings.value.uploadPreprocessCmd || '').trim()
+      payload.uploadPreprocessTimeoutSec = Math.min(60, Math.max(1, parseInt(settings.value.uploadPreprocessTimeoutSec, 10) || 30))
     }
     const resp = await fetch('/api/admin/settings', {
       method: 'PUT',

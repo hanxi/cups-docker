@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,9 +14,10 @@ import (
 	"time"
 
 	"cups-web/internal/store"
+	rscpdf "rsc.io/pdf"
 )
 
-// 假 scanimage / img2pdf，验证逐页调用、页序、清理和取消，不连真机。
+// 模拟 scanimage，读取 Go 生成的 PDF，验证逐页调用、页序、清理和取消，不连真机。
 type fakeScanTools struct {
 	dir     string
 	optFile string
@@ -28,8 +32,24 @@ func newFakeScanTools(t *testing.T) *fakeScanTools {
 		optFile: filepath.Join(dir, "options.txt"),
 		callLog: filepath.Join(dir, "calls.txt"),
 	}
+	// At 200 DPI these pages are 36, 72 and 108 points wide. A rescan
+	// therefore gives us a different physical page to check in the PDF.
+	for n := 1; n <= 3; n++ {
+		var data bytes.Buffer
+		if err := png.Encode(&data, image.NewGray(image.Rect(0, 0, n*100, 200))); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sample-"+strconv.Itoa(n)+".png"), data.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("SCAN_FIXTURES", dir)
 	writeFakeTool(t, filepath.Join(dir, "scanimage"), `
 echo "scanimage $@" >> "$CALL_LOG"
+if [ "$1" = "-L" ]; then
+  printf "device \140fake:flatbed' is a Fake flatbed scanner\n"
+  exit 0
+fi
 if [ "$1" = "-A" ]; then
   cat "$OPT_FILE"
   exit 0
@@ -45,18 +65,10 @@ n=$(cat "$SCAN_COUNT" 2>/dev/null || echo 0)
 n=$((n+1))
 echo "$n" > "$SCAN_COUNT"
 if [ "$n" = "$FAIL_AT" ]; then exit 1; fi
-printf 'PNG-%s' "$n" > "$out"
-`)
-	writeFakeTool(t, filepath.Join(dir, "img2pdf"), `
-echo "img2pdf $@" >> "$CALL_LOG"
-out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out="$a"; fi
-  prev="$a"
-done
-[ -n "$out" ] || exit 1
-printf '%%PDF-1.4 %s' "$*" > "$out"
+case " $* " in
+  *" --format=pdf "*) printf '%%PDF-1.4 native' > "$out" ;;
+  *) cat "$SCAN_FIXTURES/sample-$n.png" > "$out" ;;
+esac
 `)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("OPT_FILE", f.optFile)
@@ -90,10 +102,28 @@ func (f *fakeScanTools) failAt(t *testing.T, n int) {
 	t.Setenv("FAIL_AT", strconv.Itoa(n))
 }
 
+func checkScannedPDF(t *testing.T, data []byte, widths ...float64) {
+	t.Helper()
+	doc, err := rscpdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.NumPage() != len(widths) {
+		t.Fatalf("got %d pages, want %d", doc.NumPage(), len(widths))
+	}
+	for i, width := range widths {
+		box := doc.Page(i + 1).V.Key("MediaBox")
+		if box.Index(2).Float64() != width || box.Index(3).Float64() != 72 {
+			t.Errorf("scan page %d: media box %v, want %g x 72 pt", i+1, box, width)
+		}
+	}
+}
+
 type progressCall struct{ done, total int }
 
-// 后端不报 format 能力时，pages=N 走多次独立调用，img2pdf 一次合成，页序按参数顺序。
+// 后端不报 format 能力时，pages=N 走多次独立调用，按页序用 Go 合成 PDF。
 func TestRunScanPipelineManualMultipage(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	f := newFakeScanTools(t)
 	out := filepath.Join(f.dir, "manual.pdf")
 	var got []progressCall
@@ -107,22 +137,10 @@ func TestRunScanPipelineManualMultipage(t *testing.T) {
 	if err != nil || size != int64(len(data)) {
 		t.Fatalf("产物不对: size=%d data=%q err=%v", size, data, err)
 	}
-	// img2pdf 参数顺序就是页序。
-	s := string(data)
-	prev := -1
-	for i := 1; i <= 3; i++ {
-		at := strings.Index(s, "manual.pdf.tmp-"+strconv.Itoa(i)+".png")
-		if at <= prev {
-			t.Fatalf("页序不对: %s", data)
-		}
-		prev = at
-	}
+	checkScannedPDF(t, data, 36, 72, 108)
 	calls := f.calls(t)
 	if n := strings.Count(calls, "--format=png"); n != 3 {
 		t.Fatalf("应逐页调用 3 次 scanimage, 实得 %d: %s", n, calls)
-	}
-	if n := strings.Count(calls, "img2pdf"); n != 1 {
-		t.Fatalf("应只合成一次, 实得 %d: %s", n, calls)
 	}
 	for i := 1; i <= 3; i++ {
 		p := filepath.Join(f.dir, "manual.pdf.tmp-"+strconv.Itoa(i)+".png")
@@ -162,8 +180,8 @@ func TestRunScanPipelineNativePDFSkipsLoop(t *testing.T) {
 	if n := strings.Count(calls, "--format=pdf"); n != 1 {
 		t.Fatalf("直出应只调一次, 实得 %d: %s", n, calls)
 	}
-	if strings.Contains(calls, "--format=png") || strings.Contains(calls, "img2pdf") {
-		t.Fatal("直出分支不该走循环或 img2pdf: " + calls)
+	if strings.Contains(calls, "--format=png") {
+		t.Fatal("直出分支不该转 PNG: " + calls)
 	}
 	if !strings.Contains(logBuf.String(), "后端支持") {
 		t.Fatal("缺直出日志: " + logBuf.String())
@@ -196,8 +214,20 @@ func TestRunScanPipelineMultipageFailureCleanup(t *testing.T) {
 	if len(got) != 1 || got[0] != (progressCall{1, 3}) {
 		t.Fatalf("进度应停在 1/3: %+v", got)
 	}
-	if strings.Contains(f.calls(t), "img2pdf") {
-		t.Fatal("中途失败不该调 img2pdf")
+}
+
+func TestScanInvalidPNGRemovesFiles(t *testing.T) {
+	requireNativeDocumentPreparation(t)
+	f := newFakeScanTools(t)
+	if err := os.WriteFile(filepath.Join(f.dir, "sample-2.png"), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(f.dir, "broken.pdf")
+	if _, err := runScanPipelineWithPages(context.Background(), &scanBuffer{}, "dev", "Gray", 200, "Flatbed", "pdf", out, 2, nil); err == nil {
+		t.Fatal("invalid second page must fail the job")
+	}
+	if files, err := filepath.Glob(out + "*"); err != nil || len(files) != 0 {
+		t.Fatalf("leftover scan files %v, error %v", files, err)
 	}
 }
 

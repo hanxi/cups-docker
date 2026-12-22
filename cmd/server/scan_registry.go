@@ -28,15 +28,15 @@ const (
 	scanPageTimeoutAllowance = time.Minute
 	maxScanJobTimeout        = 30 * time.Minute
 
-	scanStatusRunning   = "running"
-	scanStatusAwaiting  = "awaiting_page" // 平板逐页:一页已落盘,等用户确认换纸
-	scanStatusFinalizing = "finalizing"   // 平板逐页:用户点完成,异步合成中
-	scanStatusSucceeded = "succeeded"
-	scanStatusFailed    = "failed"
-	scanStatusCancelled = "cancelled"
+	scanStatusRunning    = "running"
+	scanStatusAwaiting   = "awaiting_page" // 平板逐页:一页已落盘,等用户确认换纸
+	scanStatusFinalizing = "finalizing"    // 平板逐页:用户点完成,异步合成中
+	scanStatusSucceeded  = "succeeded"
+	scanStatusFailed     = "failed"
+	scanStatusCancelled  = "cancelled"
 
 	// 平板逐页等待确认的租约:超时自动取消并清理临时页。
-	scanAwaitLease     = 15 * time.Minute
+	scanAwaitLease      = 15 * time.Minute
 	scanAwaitSweepEvery = time.Minute
 )
 
@@ -76,55 +76,63 @@ type scanJob struct {
 	sizeBytes  int64
 	pagesDone  int
 	pagesTotal int
-	reqPages   int           // 请求页数(DB 落库用;逐页成功时以 pageCount 覆盖)
+	reqPages   int // 请求页数(DB 落库用;逐页成功时以 pageCount 覆盖)
 	startedAt  time.Time
 	finishedAt time.Time
 	logBuf     *scanBuffer
 	cancel     context.CancelFunc
 
 	// 平板逐页确认(B 方案)专属字段。
-	manualPages bool          // 是否走逐页确认路径
-	token       string        // 幂等 token:每次状态转换换新,重复提交被拒
-	leaseUntil  time.Time     // awaiting_page 的租约到期时间
-	pageDir     string        // 临时页目录 scanDir/.tmp-<jobId>
-	pageCount   int           // 已成功落盘的页数
-	confirmCh   chan pageCmd  // 接收 next/rescan/finish 指令
+	manualPages bool        // 是否走逐页确认路径
+	token       string      // 幂等 token:每次状态转换换新,重复提交被拒
+	leaseUntil  time.Time   // awaiting_page 的租约到期时间
+	pageDir     string      // 临时页目录 scanDir/.tmp-<jobId>
+	pageCount   int         // 已成功落盘的页数
+	confirmCh   chan string // 接收 next/rescan/finish 指令
 }
 
-// pageCmd 是用户对 awaiting_page 任务发出的指令,带幂等 token 与回执通道。
-type pageCmd struct {
-	action string // next / rescan / finish
-	token  string
-	respCh chan pageCmdResult
-}
-
-type pageCmdResult struct {
-	ok      bool
-	message string
+// 在 scanJobsMu 内一次性接收指令、消耗 token 并切换状态。
+// confirmCh 只有一个缓冲位，流水线进入下一次等待前必须先读走本次指令。
+func (j *scanJob) continueLocked(action string) bool {
+	if j.status != scanStatusAwaiting || (action == "next" && j.pageCount >= maxScanPages) {
+		return false
+	}
+	select {
+	case j.confirmCh <- action:
+		j.status = scanStatusRunning
+		if action == "finish" {
+			j.status = scanStatusFinalizing
+		}
+		j.token = ""
+		j.leaseUntil = time.Time{}
+		return true
+	default:
+		return false
+	}
 }
 
 type scanJobView struct {
-	ID         string `json:"id"`
-	RecordID   int64  `json:"recordId,omitempty"`
-	UserID     int64  `json:"-"` // 仅用于 handler 权限检查,不出前端
-	Device     string `json:"device"`
-	Mode       string `json:"mode"`
-	Resolution int    `json:"resolution"`
-	Source     string `json:"source,omitempty"`
-	Format     string `json:"format"`
-	Filename   string `json:"filename"`
-	Status     string `json:"status"`
-	Log        string `json:"log,omitempty"`
-	Error      string `json:"error,omitempty"`
-	SizeBytes  int64  `json:"sizeBytes,omitempty"`
-	PagesDone  int    `json:"pagesDone,omitempty"`
-	PagesTotal int    `json:"pagesTotal,omitempty"`
-	ManualPages bool  `json:"manualPages,omitempty"`
-	Token      string `json:"token,omitempty"`
-	LeaseUntil string `json:"leaseUntil,omitempty"`
-	PageCount  int    `json:"pageCount,omitempty"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	ID          string `json:"id"`
+	RecordID    int64  `json:"recordId,omitempty"`
+	UserID      int64  `json:"-"` // 仅用于 handler 权限检查,不出前端
+	Device      string `json:"device"`
+	Mode        string `json:"mode"`
+	Resolution  int    `json:"resolution"`
+	Source      string `json:"source,omitempty"`
+	Format      string `json:"format"`
+	Filename    string `json:"filename"`
+	Status      string `json:"status"`
+	Log         string `json:"log,omitempty"`
+	Error       string `json:"error,omitempty"`
+	SizeBytes   int64  `json:"sizeBytes,omitempty"`
+	PagesDone   int    `json:"pagesDone,omitempty"`
+	PagesTotal  int    `json:"pagesTotal,omitempty"`
+	ManualPages bool   `json:"manualPages,omitempty"`
+	Token       string `json:"token,omitempty"`
+	LeaseUntil  string `json:"leaseUntil,omitempty"`
+	PageCount   int    `json:"pageCount,omitempty"`
+	StartedAt   string `json:"startedAt"`
+	FinishedAt  string `json:"finishedAt,omitempty"`
 }
 
 var (
@@ -139,25 +147,25 @@ var (
 // viewLocked 必须在持有 scanJobsMu 时调用。
 func (j *scanJob) viewLocked() *scanJobView {
 	v := &scanJobView{
-		ID:         j.id,
-		RecordID:   j.recordID,
-		UserID:     j.userID,
-		Device:     j.device,
-		Mode:       j.mode,
-		Resolution: j.resolution,
-		Source:     j.source,
-		Format:     j.format,
-		Filename:   j.filename,
-		Status:     j.status,
-		Log:        j.logBuf.String(),
-		Error:      j.errMsg,
-		SizeBytes:  j.sizeBytes,
-		PagesDone:  j.pagesDone,
-		PagesTotal: j.pagesTotal,
+		ID:          j.id,
+		RecordID:    j.recordID,
+		UserID:      j.userID,
+		Device:      j.device,
+		Mode:        j.mode,
+		Resolution:  j.resolution,
+		Source:      j.source,
+		Format:      j.format,
+		Filename:    j.filename,
+		Status:      j.status,
+		Log:         j.logBuf.String(),
+		Error:       j.errMsg,
+		SizeBytes:   j.sizeBytes,
+		PagesDone:   j.pagesDone,
+		PagesTotal:  j.pagesTotal,
 		ManualPages: j.manualPages,
-		Token:      j.token,
-		PageCount:  j.pageCount,
-		StartedAt:  j.startedAt.Format(time.RFC3339),
+		Token:       j.token,
+		PageCount:   j.pageCount,
+		StartedAt:   j.startedAt.Format(time.RFC3339),
 	}
 	if !j.leaseUntil.IsZero() {
 		v.LeaseUntil = j.leaseUntil.UTC().Format(time.RFC3339)
@@ -230,28 +238,25 @@ func registerScanJob(jobID string, recordID, userID int64, device, mode string, 
 		totalPages = pages
 	}
 	job := &scanJob{
-		id:         jobID,
-		recordID:   recordID,
-		userID:     userID,
-		device:     device,
-		mode:       mode,
-		resolution: resolution,
-		source:     source,
-		format:     format,
-		outputPath: outputPath,
-		filename:   filename,
-		status:     scanStatusRunning,
-		pagesTotal: totalPages,
-		reqPages:   pages,
-		startedAt:  time.Now(),
-		logBuf:     &scanBuffer{},
+		id:          jobID,
+		recordID:    recordID,
+		userID:      userID,
+		device:      device,
+		mode:        mode,
+		resolution:  resolution,
+		source:      source,
+		format:      format,
+		outputPath:  outputPath,
+		filename:    filename,
+		status:      scanStatusRunning,
+		pagesTotal:  totalPages,
+		reqPages:    pages,
+		startedAt:   time.Now(),
+		logBuf:      &scanBuffer{},
 		manualPages: manualPages,
-		token:      randomToken(),
-		confirmCh:  make(chan pageCmd, 1),
+		token:       randomToken(),
+		confirmCh:   make(chan string, 1),
 	}
-	scanJobs[job.id] = job
-	scanJobsMu.Unlock()
-
 	// context.Background() 派生,避免 http.Server WriteTimeout 掐断子进程,
 	// 与 driver_handlers.go 的做法保持一致。
 	jobTimeout := scanJobTimeoutForPages(pages)
@@ -259,34 +264,32 @@ func registerScanJob(jobID string, recordID, userID int64, device, mode string, 
 		jobTimeout = scanJobTimeoutForManual(pages)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
-	scanJobsMu.Lock()
 	job.cancel = cancel
+	scanJobs[job.id] = job
 	scanJobsMu.Unlock()
 
 	go func() {
 		defer cancel()
-		defer func() {
-			scanJobsMu.Lock()
-			releaseDeviceLocked(job.device, job.id)
-			scanJobsMu.Unlock()
-		}()
 		size, runErr := runFn(ctx, job)
+		finishedAt := time.Now()
 
 		scanJobsMu.Lock()
-		job.finishedAt = time.Now()
-		job.sizeBytes = size
-		switch {
-		case runErr == nil:
-			job.status = scanStatusSucceeded
-		case ctx.Err() == context.Canceled && job.status == scanStatusCancelled:
-			// 已由 handler 主动取消,保留 cancelled 状态
-			job.errMsg = "任务已取消"
-		default:
-			job.status = scanStatusFailed
-			job.errMsg = runErr.Error()
+		finalStatus, finalErr := scanStatusSucceeded, ""
+		if job.status == scanStatusCancelled {
+			finalStatus, finalErr = scanStatusCancelled, job.errMsg
+			if finalErr == "" {
+				finalErr = "任务已取消"
+			}
+			runErr = context.Canceled
+		} else {
+			// 历史记录与下载接口就绪后才向轮询方发布终态。
+			job.status = scanStatusFinalizing
+			if runErr != nil {
+				finalStatus, finalErr = scanStatusFailed, runErr.Error()
+			}
 		}
-		finalStatus := job.status
-		finalErr := job.errMsg
+		job.leaseUntil = time.Time{}
+		job.token = ""
 		// 逐页确认成功时,把实际扫描页数写回记录(前端历史据此显示"N 页")。
 		finalPages := job.reqPages
 		if job.manualPages && runErr == nil && job.pageCount > 0 {
@@ -303,13 +306,18 @@ func registerScanJob(jobID string, recordID, userID int64, device, mode string, 
 
 		// 写回数据库最终状态
 		if recordID > 0 {
-			finishedAt := job.finishedAt.UTC().Format(time.RFC3339)
+			finished := finishedAt.UTC().Format(time.RFC3339)
 			if err := appStore.WithTx(context.Background(), false, func(tx *sql.Tx) error {
-				return store.UpdateScanStatus(context.Background(), tx, recordID, finalPages, finalStatus, finalErr, size, finishedAt)
+				return store.UpdateScanStatus(context.Background(), tx, recordID, finalPages, finalStatus, finalErr, size, finished)
 			}); err != nil {
 				log.Printf("[scan-job] %s 更新记录失败: %v", job.id, err)
 			}
 		}
+		scanJobsMu.Lock()
+		job.status, job.errMsg = finalStatus, finalErr
+		job.finishedAt, job.sizeBytes = finishedAt, size
+		releaseDeviceLocked(job.device, job.id)
+		scanJobsMu.Unlock()
 	}()
 
 	return job
@@ -359,10 +367,11 @@ func cancelScanJob(id string) bool {
 	scanJobsMu.Lock()
 	defer scanJobsMu.Unlock()
 	job, ok := scanJobs[id]
-	if !ok || job.status != scanStatusRunning {
+	if !ok || (job.status != scanStatusRunning && job.status != scanStatusAwaiting) {
 		return false
 	}
 	job.status = scanStatusCancelled
+	job.token = ""
 	job.leaseUntil = time.Time{}
 	if job.cancel != nil {
 		job.cancel()
@@ -377,6 +386,7 @@ func expireAwaitingJobs(now time.Time) {
 	for _, j := range scanJobs {
 		if j.status == scanStatusAwaiting && !j.leaseUntil.IsZero() && now.After(j.leaseUntil) {
 			j.status = scanStatusCancelled
+			j.token = ""
 			j.errMsg = "等待换纸超时,任务已取消"
 			j.leaseUntil = time.Time{}
 			if j.cancel != nil {

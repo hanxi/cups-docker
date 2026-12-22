@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,5 +280,79 @@ func TestSummarizeStderrTruncatesRunes(t *testing.T) {
 	got := summarizeStderr(long)
 	if n := len([]rune(got)); n != maxPreprocessStderrRunes+1 {
 		t.Errorf("截断后 rune 数=%d, want %d", n, maxPreprocessStderrRunes+1)
+	}
+}
+
+func TestPreprocessPDFStatus(t *testing.T) {
+	requireNativeDocumentPreparation(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "invoked")
+	cmd := preprocessWriteScript(t, dir, "observe", "echo invoked >> \""+marker+"\"\n")
+	preprocessTestStore(t, cmd, 10)
+	data := twoPagePDF(t)
+	for _, tc := range []struct{ name, key, value string }{
+		{"plain", "", ""}, {"scale", "scale_percent", "80"},
+		{"reverse", "reverse_even", "true"}, {"watermark", "watermark_text", "review"},
+		{"repair", "normalize", "true"}, {"preview", "page", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, handler := "/api/convert", convertHandler
+			if tc.name == "preview" {
+				path, handler = "/api/preview-page", previewPageHandler
+			}
+			fields := map[string]string{"preprocess": "true", "allow_font_fallback": "true"}
+			if tc.key != "" {
+				fields[tc.key] = tc.value
+			}
+			request := photoUploadRequest(t, path, "file", data, 1, fields)
+			response := httptest.NewRecorder()
+			handler(response, request)
+			if response.Code != http.StatusOK || response.Result().Header.Get("X-Preprocess-Status") != "ok" {
+				t.Fatalf("status=%d, headers=%v", response.Code, response.Header())
+			}
+			if content, err := os.ReadFile(marker); err != nil || string(content) != "invoked\n" {
+				t.Fatalf("expected one call, got %q (%v)", content, err)
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	plain := photoUploadRequest(t, "/api/convert", "file", data, 1, nil)
+	rec := httptest.NewRecorder()
+	convertHandler(rec, plain)
+	if rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), data) || rec.Header().Get("X-Preprocess-Status") != "" {
+		t.Fatal("ordinary PDF upload must pass through without a preprocessing status")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("preprocessing requires an explicit request")
+	}
+}
+
+func TestPreprocessDeploymentAvailability(t *testing.T) {
+	dir := t.TempDir()
+	cmd := preprocessWriteScript(t, dir, "configured", "exit 0\n")
+	preprocessTestStore(t, cmd, 10)
+	rec := httptest.NewRecorder()
+	publicSettingsHandler(rec, httptest.NewRequest("GET", "/api/public-settings", nil))
+	var settings struct {
+		Available bool `json:"preprocessAvailable"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil || settings.Available == webLite || strings.Contains(rec.Body.String(), cmd) {
+		t.Fatalf("public settings=%s, err=%v", rec.Body.String(), err)
+	}
+	if !webLite {
+		return
+	}
+	req := photoUploadRequest(t, "/api/print", "file", twoPagePDF(t), 1, map[string]string{"preprocess": "true"})
+	print := httptest.NewRecorder()
+	printHandler(print, req)
+	if print.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Lite should reject server preprocessing, got %d", print.Code)
+	}
+	update := httptest.NewRecorder()
+	adminUpdateSettingsHandler(update, httptest.NewRequest("PUT", "/api/admin/settings", strings.NewReader(`{"uploadPreprocessCmd":""}`)))
+	if update.Code != http.StatusNotImplemented {
+		t.Fatalf("Lite must preserve the full deployment's script settings, got %d", update.Code)
 	}
 }

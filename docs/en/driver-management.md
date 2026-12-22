@@ -1,6 +1,6 @@
 # Driver Management
 
-> This document expands the driver management section of [AGENTS.en.md](../../AGENTS.en.md). It explains persistence, allowlist failures, the `EXIT` trap convention, architecture detection, uploads, and `lpinfo` parsing. See the agent guide for the directory, exit-code, and path rule tables.
+> This guide covers driver persistence, installation and restore, architecture detection, uploads, and printer discovery.
 
 Related files are `cmd/server/driver_handlers.go`, `cmd/server/driver_registry.go`, `scripts/driver/*.sh`, and `frontend/src/views/DriversView.vue`. The Drivers page uses `/drivers` and is available to administrators.
 
@@ -13,7 +13,7 @@ Persistence uses ordinary files and package management. No overlay or mount oper
 This path captures files from source builds, manual copies, ZIP archives, and firmware generation.
 
 1. Snapshot `MONITORED_DIRS` before installation with `find \( -type f -o -type l \)`. It covers `/usr/lib/cups`, `/usr/share/cups`, `/usr/share/ppd`, `/lib/firmware`, `/usr/share/foomatic`, and the detected multiarch directory `/usr/lib/<triplet>`. Record installed packages and versions with `dpkg-query -W`.
-2. Run `install-<name>.sh` with `CUPS_AIO=1` and `DRIVER_PKG_DIR` pointing to the package handoff directory.
+2. Run `install-<name>.sh` with `CUPS_DRIVER_RUNTIME=1` and `DRIVER_PKG_DIR` pointing to the package handoff directory.
 3. Take another snapshot and use `comm -13` to find new files. Add allowlisted files from newly installed packages using `dpkg -L`.
 4. Apply the path allowlist and baseline ownership guard. Exclude files owned by skipped packages or covered by archived `.deb` files. Copy the remaining entries to `/opt/cups-drivers/data/<driver>/<absolute-path>` with `cp -aT`. Write `manifest.txt` and `metadata.txt`, then run `ldconfig`.
 5. At startup, `restore-drivers` reads the manifest, creates parent directories with `mkdir -p`, copies entries back with `cp -aT --remove-destination`, and runs `ldconfig`.
@@ -37,7 +37,7 @@ Layer A receives the exact files apt is about to install, including transitive d
 
 > The vendor-script handoff is `[ -n "${DRIVER_PKG_DIR:-}" ] && cp -a "$DEB" "$DRIVER_PKG_DIR/" 2>/dev/null || true`. The guard lets image builds and manual invocations behave as before. The `|| true` preserves exit codes `0`, `3`, and other failures, and the handoff needs no new `trap`.
 
-Keep a captured package only if it is still installed when `install-*.sh` exits and absent from `baseline-packages.txt`. This automatically removes build tools purged by an AIO script's `EXIT` trap without maintaining a dependency list. Keeping image packages out of the archive prevents a restore from downgrading system components. The package-name denylist also excludes toolchain packages when purge fails.
+Keep a captured package only if it is still installed when `install-*.sh` exits and absent from `baseline-packages.txt`. This automatically removes build tools purged by a legacy combined-image script's `EXIT` trap without maintaining a dependency list. Keeping image packages out of the archive prevents a restore from downgrading system components. The package-name denylist also excludes toolchain packages when purge fails.
 
 ## Why dpkg Packages Need Package-Level Persistence
 
@@ -105,7 +105,7 @@ Pass `--libdir=<multiarch-directory>` explicitly, using the Debian shared librar
 
 ## Path Allowlist for Install, Remove, and Restore
 
-The earlier unfiltered dpkg diff counted the `build-essential` toolchain installed by AIO source builds, including `gcc`, `binutils`, and `libc6-dev`. `/usr/bin/gcc`, `/usr/share/man/**`, and `/etc/**` entered the manifest. `driver-remove` used `rm -f` on every entry and deleted critical system files. `restore-drivers` could overwrite newer system files with older snapshots.
+The earlier unfiltered dpkg diff counted the `build-essential` toolchain installed by source builds in the old combined image, including `gcc`, `binutils`, and `libc6-dev`. `/usr/bin/gcc`, `/usr/share/man/**`, and `/etc/**` entered the manifest. `driver-remove` used `rm -f` on every entry and deleted critical system files. `restore-drivers` could overwrite newer system files with older snapshots.
 
 The same rules now apply in `driver-install.sh::_is_monitored_path`, `driver-remove.sh::_is_removable_path`, and `restore-drivers.sh::_is_restorable_path`.
 
@@ -115,16 +115,16 @@ The same rules now apply in `driver-install.sh::_is_monitored_path`, `driver-rem
 
 Keep all three guards. Users of previous releases may still have `.drivers` manifests containing `/usr/bin/gcc` or other system files. Remove and restore must warn and skip those entries without calling `rm` or `cp`, then report `skipped_count`.
 
-## One `EXIT` Trap per AIO Build Script
+## One `EXIT` Trap per CUPS Runtime Build Script
 
-Bash keeps the most recently registered handler for a signal. Earlier build scripts installed two `trap ... EXIT` handlers, one to uninstall AIO build dependencies and one to delete the build directory. The second replaced the first.
+Bash keeps the most recently registered handler for a signal. Earlier build scripts installed two `trap ... EXIT` handlers, one to uninstall temporary build dependencies and one to delete the build directory. The second replaced the first.
 
 - In `install-canon-capt.sh` and `install-foo2zjs-firmware.sh`, the toolchain cleanup was replaced. `build-essential` and `gcc` stayed installed and appeared in the driver diff. Before path filtering, removing the driver could remove system GCC.
 - In `install-escpr2.sh`, temporary directory cleanup was replaced. Build directories of tens of megabytes remained in the container's `/tmp`.
 
-Each script now registers one `trap _cleanup EXIT`. `_cleanup()` performs every applicable cleanup, including `rm -rf "${BUILD_DIR}"` and `apt-get purge -y --auto-remove ${BUILD_DEPS}` when `_AIO_DEPS_INSTALLED=1`. Preserve the original exit status with `local rc=$?` and `return $rc`. Use the same single-trap pattern in new source-build driver scripts.
+Each script now registers one `trap _cleanup EXIT`. `_cleanup()` performs every applicable cleanup, including `rm -rf "${BUILD_DIR}"` and `apt-get purge -y --auto-remove ${BUILD_DEPS}` when `_RUNTIME_DEPS_INSTALLED=1`. Preserve the original exit status with `local rc=$?` and `return $rc`. Use the same single-trap pattern in new source-build driver scripts.
 
-In AIO mode, `_cleanup` may run `apt-get clean`. Keep `/var/lib/apt/lists/*` so a second driver install in the same running container still has indexes. The `if [ "${CUPS_AIO:-0}" != "1" ]` guard on index cleanup in `install-*.sh` restricts deletion to image builds.
+In CUPS runtime mode, `_cleanup` may run `apt-get clean`. Keep `/var/lib/apt/lists/*` so a second driver install in the same running container still has indexes. The `if [ "${CUPS_DRIVER_RUNTIME:-0}" != "1" ]` guard on index cleanup in `install-*.sh` restricts deletion to image builds.
 
 ## Installer Exit Codes
 

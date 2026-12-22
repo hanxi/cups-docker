@@ -132,6 +132,11 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 
 	printPath := absPath
 	var printCleanup func()
+	defer func() {
+		if printCleanup != nil {
+			printCleanup()
+		}
+	}()
 	printMime := ""
 	var pages int
 	kind := detectFileKind(absPath, task.Filename)
@@ -147,7 +152,7 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 		}
 		pages = p
 	case fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(ctx, absPath)
+		outPath, cleanup, err := convertOfficeToPDF(ctx, absPath, task.Filename)
 		if err != nil {
 			return "failed", fmt.Errorf("office 转换失败：%w", err)
 		}
@@ -205,13 +210,9 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 	if pages < 1 {
 		pages = 1
 	}
-	if printCleanup != nil {
-		defer printCleanup()
-	}
-
 	printScaling := photoPrintScaling(printPath, task.PrintScaling, printMime, task.Orientation, task.PaperSize)
 	if watermark := strings.TrimSpace(task.WatermarkText); watermark != "" && printMime == "application/pdf" {
-		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermark)
+		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(ctx, printPath, watermark)
 		if wmErr != nil {
 			log.Printf("[scheduler] watermark failed: %v", wmErr)
 		} else {
@@ -220,15 +221,18 @@ func executeScheduled(s *store.Store, uploads string, task store.ScheduledPrint)
 		}
 	}
 
-	scaledPath, scaleCleanup, effectiveScaling := resolveCustomScaling(printPath, printScaling, printMime, "scheduler")
+	scaledPath, scaleCleanup, effectiveScaling, scaleErr := resolveCustomScaling(ctx, printPath, printScaling, printMime)
+	if scaleErr != nil {
+		return "failed", scaleErr
+	}
 	printPath = scaledPath
 	if scaleCleanup != nil {
 		defer scaleCleanup()
 	}
 
 	pageSet := task.PageSet
-	if pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
-		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(printPath, pages, task.PaperSize)
+	if pageSet == "even-reverse" && printMime == "application/pdf" {
+		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(ctx, printPath, task.PaperSize, task.Orientation)
 		if rerr != nil {
 			log.Printf("[scheduler] even-reverse reorder failed: %v", rerr)
 			pageSet = "even"

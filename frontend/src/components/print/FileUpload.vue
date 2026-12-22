@@ -10,7 +10,7 @@
         @drop.prevent="onDrop"
         @click="fileInput.click()"
       >
-        <input ref="fileInput" type="file" class="hidden" multiple @change="onFileChange" />
+        <input ref="fileInput" type="file" class="hidden" multiple :accept="liteFileAccept" @change="onFileChange" />
         <div v-if="!selectedFile && !displayName">
           <!-- 移动端：单行紧凑 -->
           <div class="flex sm:hidden items-center justify-center gap-2 text-sm text-muted py-1">
@@ -21,7 +21,7 @@
           <div class="hidden sm:block">
             <UIcon name="i-lucide-upload-cloud" class="w-8 h-8 sm:w-10 sm:h-10 mx-auto text-muted mb-2" />
             <p class="text-sm text-muted">{{ t('ui.click_or_drag_files_to_upload') }}</p>
-            <p class="text-xs text-muted mt-1">{{ t('ui.supports_pdf_word_excel_powerpoint_ofd_and_images_multiple_images') }}</p>
+            <p class="text-xs text-muted mt-1">{{ t(supportedFormatsLabel) }}</p>
           </div>
         </div>
         <div v-else class="flex items-center gap-2 sm:gap-3 w-full">
@@ -41,6 +41,18 @@
           />
         </div>
       </div>
+
+      <label v-if="/\.docx$/i.test(selectedFile?.name || '') && !converted" class="block text-xs text-muted">
+        {{ t('ui.docx_local_fonts') }}
+        <input
+          type="file"
+          accept=".ttf"
+          multiple
+          :disabled="converting"
+          class="mt-1 block w-full"
+          @change="$emit('docx-fonts', Array.from($event.target.files))"
+        />
+      </label>
 
       <a
         v-if="!selectedFile && !displayName"
@@ -79,28 +91,23 @@
             :loading="converting"
             @click="$emit('convert')"
           >{{ isMultiImage ? t('ui.merge') : t('ui.convert_to_pdf') }}</UButton>
-          <!--
-            "应用 GS 规范化"按钮：仅在已上传 PDF 时显示。点击后调用
-            /api/convert?normalize=true 走 Ghostscript 重写 PDF（嵌入所有字体、统一为 1.4 版本），
-            用于修复 CJK 字体外挂 CMap 导致的乱码等问题。
-            去水印后再规范化会重编码图像、盖掉去水印结果，所以去水印后就禁用它。
-          -->
+          <!-- Repair with local Go/WASM or the Go server after user confirmation. -->
           <UButton
-            v-if="isPdf"
+            v-if="isPdf && (!webLite || localPdfRepair)"
             variant="ghost"
             size="xs"
-            :icon="gsApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
-            :loading="gsApplying"
-            :disabled="gsApplied || gsApplying || preprocessApplied"
-            @click="$emit('apply-gs')"
-          >{{ gsApplied ? t('ui.normalised') : t('ui.apply_ghostscript_normalisation') }}</UButton>
+            :icon="pdfRepaired ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
+            :loading="pdfRepairing"
+            :disabled="printing || pdfRepaired || pdfRepairing || preprocessApplying || preprocessApplied"
+            @click="$emit('repair-pdf')"
+          >{{ pdfRepaired ? t('ui.pdf_repaired') : t(localPdfRepair ? 'ui.prepare_pdf_for_print' : 'ui.repair_pdf') }}</UButton>
           <UButton
-            v-if="isPdf && preprocessAvailable"
+            v-if="isPdf && !webLite && preprocessAvailable"
             variant="ghost"
             size="xs"
             :icon="preprocessApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
             :loading="preprocessApplying"
-            :disabled="preprocessApplied || preprocessApplying"
+            :disabled="printing || pdfRepairing || preprocessApplied || preprocessApplying"
             @click="$emit('apply-preprocess')"
           >{{ preprocessApplied ? t('ui.preprocess_applied') : t('ui.apply_preprocess') }}</UButton>
           <UButton
@@ -114,19 +121,24 @@
           >{{ t('ui.download') }}</UButton>
         </div>
       </div>
-      <p v-if="isPdf && preprocessAvailable" class="text-xs text-muted mt-1">{{ t('ui.preprocess_gs_order_hint') }}</p>
+      <p v-if="isPdf && !webLite && preprocessAvailable" class="text-xs text-muted mt-1">{{ t('ui.preprocess_order_hint') }}</p>
     </div>
   </UCard>
 </template>
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import { isPhotoFile } from '../../utils/photo-upload'
 import { ref, computed } from 'vue'
 import { formatFileSize } from '../../utils/format'
+import { isOfficeFile, isOFDFile } from '../../utils/file'
 
 const { t } = useI18n()
 
 const props = defineProps({
+  webLite: { type: Boolean, default: false },
+  localLegacyOffice: { type: Boolean, default: false },
+  localPdfRepair: { type: Boolean, default: false },
   selectedFile: { type: [File, null], default: null },
   displayName: { type: String, default: '' },
   converting: { type: Boolean, default: false },
@@ -139,16 +151,30 @@ const props = defineProps({
   printing: { type: Boolean, default: false },
   isMultiImage: { type: Boolean, default: false },
   totalSize: { type: Number, default: 0 },
-  gsApplying: { type: Boolean, default: false },
-  gsApplied: { type: Boolean, default: false },
   preprocessApplying: { type: Boolean, default: false },
   preprocessApplied: { type: Boolean, default: false },
-  preprocessAvailable: { type: Boolean, default: false }
+  preprocessAvailable: { type: Boolean, default: false },
+  pdfRepairing: { type: Boolean, default: false },
+  pdfRepaired: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'clear', 'convert', 'apply-gs', 'apply-preprocess', 'print', 'download'])
+const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'docx-fonts', 'clear', 'convert', 'repair-pdf', 'apply-preprocess', 'print', 'download'])
 
-const isPdf = computed(() => props.selectedFile?.type === 'application/pdf')
+const liteFileAccept = computed(() => {
+  if (!props.webLite) return undefined
+  const formats = '.pdf,.ofd,.docx,.xlsx,.pptx,.txt,.md,.html,text/*,.jpg,.jpeg,.png,.gif,.heic,.heif'
+  return props.localLegacyOffice ? formats + ',.doc,.xls,.ppt' : formats
+})
+const supportedFormatsLabel = computed(() => {
+  if (!props.webLite) return 'ui.supports_pdf_word_excel_powerpoint_ofd_and_images_multiple_images'
+  return props.localLegacyOffice ? 'ui.web_lite_supported_legacy_formats' : 'ui.web_lite_supported_formats'
+})
+
+const isPdf = computed(() => {
+  const file = props.selectedFile
+  return file && !isOfficeFile(file) && !isOFDFile(file) &&
+    (file.type === 'application/pdf' || /\.pdf$/i.test(file.name))
+})
 
 const isDragging = ref(false)
 const fileInput = ref(null)
@@ -160,14 +186,9 @@ function handleFiles(files) {
     return
   }
   const arr = Array.from(files)
-  const images = arr.filter(f => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))
-  if (images.length === arr.length) {
-    // 全部是图片：走多图合并流程
-    if (images.length === 1) {
-      emit('file-selected', images[0])
-    } else {
-      emit('files-selected', images)
-    }
+  const allImages = arr.every(f => !isOfficeFile(f) && !isOFDFile(f) && isPhotoFile(f))
+  if (allImages) {
+    emit('files-selected', arr)
   } else {
     // 混合文件类型：走批量打印流程
     emit('files-batch-selected', arr)

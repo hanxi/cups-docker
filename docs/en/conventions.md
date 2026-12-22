@@ -1,6 +1,24 @@
 # Development Conventions and Common Tasks
 
-> This guide supplements [AGENTS.en.md](../../AGENTS.en.md) with implementation checklists, debugging commands, and code conventions.
+## Local Development
+
+Install Go 1.26 and Bun, then build from the repository root.
+
+```bash
+make all
+```
+
+`make all` builds WASM and the frontend before compiling `bin/cups-web`. For local development, run `LISTEN_ADDR=:8090 go run ./cmd/server` from the repository root and `bun run dev` from `frontend/` in another terminal. Vite proxies `/api` to port 8090.
+
+### Develop the Document Conversion Libraries Together
+
+Keep `cups-web`, `docconvert`, and `docx2pdf-go` in the same parent directory and initialize a workspace there for local development.
+
+```bash
+go work init ./cups-web ./docconvert ./docx2pdf-go
+```
+
+Run `make test-docconvert-parity` from the CUPS Web root to check native and WASM output. Use `GOWORK=off` to verify the versions pinned for release. Push coordinated changes in dependency order, starting with `docx2pdf-go`, then `docconvert`, then `cups-web`. In each consuming module, use `go get <module>@<commit-or-tag>` and `go mod tidy` to update versions and checksums.
 
 ## Common Development Tasks
 
@@ -37,7 +55,7 @@ See [Driver management](driver-management.md) for the implementation details and
 
 1. **Add the installation script.** Use `scripts/driver/install-<name>.sh`, where `<name>` is the canonical driver name. The Dockerfile's `COPY scripts/driver/install-*.sh /opt/cups-drivers/scripts/` automatically includes the script.
 2. **Use the expected exit codes.** Return `0` for success, `3` when the current architecture is unsupported, and another nonzero exit code for failure. Returning `0` for an unsupported architecture creates a manifest and makes the UI report a false installation. Detect the architecture with `dpkg --print-architecture`. The runtime image omits `dpkg-dev` and therefore `dpkg-architecture`.
-3. **Use a single exit trap for source builds.** When building or installing build dependencies, use one `trap _cleanup EXIT`. Put temporary directory cleanup and `apt-get purge -y --auto-remove ${BUILD_DEPS}` in branches of `_cleanup()`. Use `CUPS_AIO` to distinguish runtime container installation and image builds. Both `driver-install` and Go's `runDriverCommand` supply `CUPS_AIO=1`. Keep `/var/lib/apt/lists/*` in AIO mode so later driver installations can use the apt index.
+3. **Use a single exit trap for source builds.** When building or installing build dependencies, use one `trap _cleanup EXIT`. Put temporary directory cleanup and `apt-get purge -y --auto-remove ${BUILD_DEPS}` in branches of `_cleanup()`. Use `CUPS_DRIVER_RUNTIME` to distinguish runtime container installation and image builds. Both `driver-install` and Go's `runDriverCommand` supply `CUPS_DRIVER_RUNTIME=1`. Keep `/var/lib/apt/lists/*` in CUPS runtime mode so later driver installations can use the apt index.
 4. **Choose a persistence mechanism.**
    - Use **package-level snapshots** for vendor `.deb` files and packages installed by `apt-get install`. After downloading a vendor package, hand the original file to `driver-install` before `dpkg -i`:
      ```bash

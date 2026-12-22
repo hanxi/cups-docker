@@ -2,10 +2,13 @@
 .data
 .uploads
 .drivers
-ofd-converter/target/
 .git/
+docconvert/
+go.work
+go.work.sum
 bin/
 frontend/node_modules/
 frontend/dist/
+frontend/public/docconvert/
 
 tmp/

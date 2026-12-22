@@ -5,6 +5,7 @@
 
 bin/
 frontend/dist/
+frontend/public/docconvert/
 node_modules/
 
 # Editor / OS

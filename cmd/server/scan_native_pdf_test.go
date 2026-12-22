@@ -15,41 +15,10 @@ func writeFakeTool(t *testing.T, path, body string) {
 	}
 }
 
-// 用假 scanimage / img2pdf 验证 PDF 分支按 -A 报告的能力分流，不连真机。
+// 用模拟设备验证能力探测与 Go PDF 回退。
 func TestRunScanPipelineNativePDF(t *testing.T) {
-	dir := t.TempDir()
-	optFile := filepath.Join(dir, "options.txt")
-	callLog := filepath.Join(dir, "calls.txt")
-	writeFakeTool(t, filepath.Join(dir, "scanimage"), `
-echo "scanimage $@" >> "$CALL_LOG"
-if [ "$1" = "-A" ]; then
-  cat "$OPT_FILE"
-  exit 0
-fi
-out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out="$a"; fi
-  prev="$a"
-done
-[ -n "$out" ] || exit 1
-printf '%%PDF-1.4 native' > "$out"
-`)
-	writeFakeTool(t, filepath.Join(dir, "img2pdf"), `
-echo "img2pdf $@" >> "$CALL_LOG"
-out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out="$a"; fi
-  prev="$a"
-done
-[ -n "$out" ] || exit 1
-printf '%%PDF-1.4 fallback' > "$out"
-`)
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	t.Setenv("OPT_FILE", optFile)
-	t.Setenv("CALL_LOG", callLog)
-
+	f := newFakeScanTools(t)
+	dir, optFile, callLog := f.dir, f.optFile, f.callLog
 	opts := parseScanOptions("  --format png|jpeg|pdf [png]\n  --source ADF|Flatbed [Flatbed]\n")
 	if !scanSupportsNativeFormat(opts, "pdf") || scanSupportsNativeFormat(opts, "tiff") {
 		t.Fatalf("format 能力解析不对: %+v", opts["format"])
@@ -61,7 +30,7 @@ printf '%%PDF-1.4 fallback' > "$out"
 		t.Fatal("非枚举 format 不应假定支持 pdf")
 	}
 
-	// 后端自报支持 pdf：一次调用直出，不碰 img2pdf。
+	// 后端自报支持 pdf：一次调用直出。
 	if err := os.WriteFile(optFile, []byte("  --format png|jpeg|pdf [png]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +48,14 @@ printf '%%PDF-1.4 fallback' > "$out"
 		t.Fatal("没走能力探测直出: " + logBuf.String())
 	}
 	calls, _ := os.ReadFile(callLog)
-	if strings.Contains(string(calls), "img2pdf") {
-		t.Fatal("native 路径不该调 img2pdf: " + string(calls))
+	if strings.Contains(string(calls), "--format=png") {
+		t.Fatal("直出路径不应请求 PNG: " + string(calls))
 	}
 
-	// 后端不报 format：回退 PNG → img2pdf，行为保持既有。
+	// 后端不报 format 时，通过 Go 合成 PDF。
+	if webLite {
+		return
+	}
 	if err := os.WriteFile(optFile, []byte("  --mode Color|Gray [Color]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -97,14 +69,14 @@ printf '%%PDF-1.4 fallback' > "$out"
 		t.Fatal(err)
 	}
 	data2, err := os.ReadFile(out2)
-	if err != nil || size2 != int64(len(data2)) || !strings.Contains(string(data2), "fallback") {
+	if err != nil || size2 != int64(len(data2)) {
 		t.Fatalf("回退产物不对: size=%d data=%q err=%v", size2, data2, err)
 	}
-	calls2, _ := os.ReadFile(callLog)
-	if !strings.Contains(string(calls2), "img2pdf") || !strings.Contains(logBuf2.String(), "$ img2pdf") {
-		t.Fatal("没走 img2pdf 回退: " + string(calls2) + logBuf2.String())
+	checkScannedPDF(t, data2, 72)
+	if !strings.Contains(f.calls(t), "--format=png") {
+		t.Fatal("expected PNG fallback")
 	}
-	if _, err := os.Stat(out2 + ".tmp.png"); !os.IsNotExist(err) {
+	if _, err := os.Stat(out2 + ".tmp-1.png"); !os.IsNotExist(err) {
 		t.Fatal("临时 PNG 没清掉")
 	}
 }

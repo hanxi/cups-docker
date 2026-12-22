@@ -1,10 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-export DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
-export FONTS_DIR=/data/fonts HOME=/data/home OFD_CONVERTER_JAR=/ofd-converter.jar
 export TMPDIR=/tmp
 
+if [[ "$1" == init || "$2" == web ]]; then
+    export DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
+    export FONTS_DIR=/data/fonts HOME=/data/home
+fi
 if [[ "$1" == init ]]; then
     exec /cups-web --init-admin-password-stdin
 fi
@@ -13,8 +15,6 @@ variant=$2
 port=$3
 share=$4
 host_bus=$5
-export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
-export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT="fnos-$variant"
 
 pids=()
 shutdown() {
@@ -34,11 +34,23 @@ trap shutdown EXIT
 trap 'exit 0' TERM INT
 
 cups_available() {
-    timeout 1 lpstat -r >/dev/null 2>&1
+    # lpstat -r exits successfully even when the scheduler is unavailable.
+    LC_ALL=C timeout 1 lpstat -h "$1" -r 2>/dev/null | grep -Fxq 'scheduler is running'
+}
+
+cups_owns_tcp_listener() {
+    local port_hex listeners
+    printf -v port_hex '%04X' "$port"
+    # cupsd can keep serving its Unix socket when a different service owns the TCP port.
+    listeners=$(awk -v port="$port_hex" '$2 ~ ":" port "$" && $4 == "0A" {
+        print "socket:[" $10 "]"
+    }' /proc/net/tcp)
+    [[ -n "$listeners" ]] &&
+        readlink "/proc/$cups_pid/fd/"* 2>/dev/null | grep -Fx "$listeners" >/dev/null
 }
 
 start_cups() {
-    export CUPS_SERVER="$CUPS_SOCKET_PATH"
+    export CUPS_SERVER=/run/cups/cups.sock
     mkdir -p /run/cups /var/spool/cups/tmp /etc/cups/ssl
     chmod 0700 /etc/cups/ssl
     mkdir -p /run/dbus /run/avahi-daemon
@@ -73,19 +85,14 @@ start_cups() {
 
     cp /opt/fnos/cups-files.conf /run/cups-web/cups-files.conf
     cp /opt/fnos/cupsd.conf /run/cups-web/cupsd.conf
-    local sharing=off
     if [[ "$share" == true ]]; then
-        if awk '$2 ~ /:0277$/ && $4 == "0A" { used=1 } END { exit !used }' /proc/net/tcp /proc/net/tcp6; then
-            echo 'TCP 631 is occupied. Local Web printing is available; LAN sharing is off.' > /run/fnos/warning
-            sharing=port-conflict
-        else
-            cat /opt/fnos/cups-sharing.conf >> /run/cups-web/cupsd.conf
-            sharing=on
-            if [[ "$avahi_ready" == false ]]; then
-                echo 'DNS-SD is unavailable. Direct LAN IPP is available; AirPrint discovery is off.' > /run/fnos/warning
-                sharing=ipp-only
-            fi
+        printf 'Port %s\n' "$port" >> /run/cups-web/cupsd.conf
+        cat /opt/fnos/cups-sharing.conf >> /run/cups-web/cupsd.conf
+        if [[ "$avahi_ready" == false ]]; then
+            echo 'DNS-SD is unavailable. Direct LAN IPP is available; AirPrint discovery is off.' > /run/fnos/warning
         fi
+    else
+        printf 'Listen 127.0.0.1:%s\n' "$port" >> /run/cups-web/cupsd.conf
     fi
 
     /usr/sbin/cupsd -t -c /run/cups-web/cupsd.conf -s /run/cups-web/cups-files.conf
@@ -93,25 +100,26 @@ start_cups() {
     cups_pid=$!
     pids+=("$cups_pid")
     for ((i=0; i<70; i++)); do
-        if cups_available; then
-            echo "$sharing" > /run/cups-web/sharing
-            chmod 0644 /run/cups-web/sharing
+        if ! kill -0 "$cups_pid" 2>/dev/null; then break; fi
+        if cups_owns_tcp_listener && cups_available "$CUPS_SERVER"; then
             return 0
         fi
-        if ! kill -0 "$cups_pid" 2>/dev/null; then break; fi
         sleep .2
     done
     echo 'Bundled CUPS did not become ready.' >&2
     return 1
 }
 
-if [[ "$variant" == aio ]]; then
+if [[ "$variant" == cups ]]; then
     start_cups
-else
-    export SCAN_DEVICES_CACHE_TTL=0
+    touch /run/fnos/ready
+    wait "$cups_pid"
+    exit
 fi
+export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
+export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT=fnos-web SCAN_DEVICES_CACHE_TTL=0
 
-# Ghostscript and Fontconfig consume fonts in the same writable application directory.
+# Fontconfig uses the writable application directory for custom fonts.
 mkdir -p /data/home /data/fonts
 chown cups-web:cups-web /data/home /data/fonts
 exec_as_web=(setpriv --no-new-privs --reuid=cups-web --regid=cups-web --init-groups --)
@@ -120,15 +128,17 @@ web_pid=$!
 pids+=("$web_pid")
 for ((i=0; i<70; i++)); do
     if ! kill -0 "$web_pid" 2>/dev/null; then exit 1; fi
-    if timeout 1 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1" || exit; printf "GET /api/version HTTP/1.0\r\n\r\n" >&3; read -r response <&3; [[ "$response" == HTTP/*" 200 "* ]]' bash "$port" 2>/dev/null; then
+    # shellcheck disable=SC2016
+    if timeout 1 bash -c '
+        exec 3<>"/dev/tcp/127.0.0.1/$1" || exit
+        printf "GET /api/version HTTP/1.0\r\n\r\n" >&3
+        read -r response <&3
+        [[ "$response" == HTTP/*" 200 "* ]]
+    ' bash "$port" 2>/dev/null; then
         touch /run/fnos/ready
         break
     fi
     sleep .2
 done
 [[ -f /run/fnos/ready ]]
-if [[ "$variant" == aio ]]; then
-    wait -n "$web_pid" "$cups_pid"
-else
-    wait "$web_pid"
-fi
+wait "$web_pid"

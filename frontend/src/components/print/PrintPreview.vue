@@ -25,7 +25,7 @@
             <img :alt="t('accessibility.preview')" :src="previewUrl" class="w-full h-full" :style="{ objectFit: printScaling === 'fill' ? 'cover' : 'contain' }" @load="onImageLoad" />
           </div>
         </div>
-        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="contentScale" @page-size="setPageSize" @preview-failed="onPreviewFailed" />
+        <PdfCanvas v-else-if="previewType === 'pdf'" :src="previewUrl" :start-page="startPage" :watermark-text="watermarkText" :content-scale="scaleApplied ? 1 : contentScale" @page-size="setPageSize" @preview-failed="onPreviewFailed" @preview-settled="$emit('preview-settled', $event)" />
         <div
           v-else-if="previewType === 'text'"
           class="p-3 text-[8px] leading-tight overflow-hidden h-full text-gray-700 dark:text-gray-300 whitespace-pre-wrap transition-transform duration-200"
@@ -50,6 +50,7 @@ import { ref, computed, watch } from 'vue'
 import PdfCanvas from './PdfCanvas.vue'
 
 const { t } = useI18n()
+defineEmits(['preview-settled'])
 
 const props = defineProps({
   selectedFile: { type: [File, null], default: null },
@@ -66,11 +67,11 @@ const props = defineProps({
   watermarkText: { type: String, default: '' },
   printScaling: { type: String, default: 'auto' },
   scalePercent: { type: Number, default: 100 },
+  scaleApplied: { type: Boolean, default: false },
   borderless: { type: Boolean, default: false }
 })
 
-// 自定义百分比缩放：后端用 gs 把内容按比例缩小并在页面内居中，这里用等比 CSS transform
-// 同步预览，用户拖百分比时立刻能看到效果（Issue #98）。
+// 等待实际缩放 PDF 时，CSS 缩放让百分比调整立即反映在预览中。
 // 图片的 fit/fill 和 10mm/无边距内容区与后端生成 PDF 的排版保持一致；
 // PDF 直接显示生成结果，不再对页面做 cover 裁切。
 const contentScale = computed(() => {

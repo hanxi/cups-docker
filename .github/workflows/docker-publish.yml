@@ -2,22 +2,30 @@ name: Build and Push Docker images
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, feature/pure-go-document-conversion ]
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the built images to the configured registries
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: write
 
+env:
+  PUBLISH_IMAGES: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && 'true' || 'false' }}
+
 jobs:
   build:
-    name: Build and push cups-web
+    name: Build and verify cups-web images
     runs-on: ubuntu-latest
     env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
+      DOCKERHUB_TOKEN: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
     steps:
       - name: Free disk space
         run: |
@@ -30,6 +38,66 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate Compose deployments
+        run: |
+          for file in docker-compose.yml docker-compose.split.yml docker-compose.web.yml docker-compose.web.lite.yml; do
+            docker compose -f "$file" config --quiet
+          done
+          docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.web.lite.yml config --quiet
+          docker compose -f docker-compose.web.yml -f docker-compose.web.lite.yml config --quiet
+          docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml -f docker-compose.web.lite.yml config --quiet
+
+          # Exercise the same defaults as a tagged release, without publishing images.
+          release_dir="$RUNNER_TEMP/compose-release"
+          bash scripts/release/package-compose.sh v0.0.1 "$release_dir"
+          test ! -e "$release_dir/docker-compose.web.lite.yml"
+          diff -u <(printf 'hanxi/cups-web:dev-%s\n' cups web-lite) \
+            <(docker compose -f docker-compose.yml -f docker-compose.web.lite.yml config --images | sort)
+          cd "$release_dir"
+          for file in docker-compose.yml docker-compose.split.yml; do
+            diff -u <(printf 'hanxi/cups-web:v0.0.1-%s\n' cups web) <(docker compose -f "$file" config --images | sort)
+          done
+          diff -u <(printf 'hanxi/cups-web:dev-%s\n' cups web) \
+            <(CUPS_WEB_TAG=dev docker compose -f docker-compose.yml config --images | sort)
+          test "$(WEB_IMAGE=local:test docker compose -f docker-compose.web.yml config --images)" = local:test
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test native document conversion and both Web editions
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          make test-docconvert
+          # The full server embeds the frontend even in Go-only tests.
+          mkdir -p frontend/dist
+          printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
+          go test -count=1 ./cmd/server
+          go test -count=1 -tags web_lite ./cmd/server
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test browser printing and upload consent
+        env:
+          DOCKERHUB_USERNAME: ''
+          DOCKERHUB_TOKEN: ''
+        run: |
+          npm ci --prefix frontend
+          npm test --prefix frontend
+
+      - name: Compare native and browser document output
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: make test-docconvert-parity
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -37,6 +105,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GHCR
+        if: env.PUBLISH_IMAGES == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -44,7 +113,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to Docker Hub
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        if: env.PUBLISH_IMAGES == 'true' && env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@v3
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
@@ -53,80 +122,180 @@ jobs:
       - name: Generate tags
         id: tags
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          TAG_VER="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
-          IS_TAG="${{ github.ref_type == 'tag' && 'true' || 'false' }}"
-
-          # AIO 镜像标签
-          AIO_TAGS="ghcr.io/${REPO_LOWER}:${TAG_VER}"
-          if [ "$IS_TAG" = "true" ]; then
-            AIO_TAGS="${AIO_TAGS},ghcr.io/${REPO_LOWER}:latest"
+          REPO_LOWER=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          TAG_VER=dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG_VER="$GITHUB_REF_NAME"
           fi
-          if [ -n "$DOCKERHUB_USERNAME" ]; then
-            DH_USER=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
-            AIO_TAGS="${AIO_TAGS},${DH_USER}/cups-web:${TAG_VER}"
-            if [ "$IS_TAG" = "true" ]; then
-              AIO_TAGS="${AIO_TAGS},${DH_USER}/cups-web:latest"
+
+          tags_for() {
+            local suffix="$1"
+            local tags="ghcr.io/${REPO_LOWER}:${TAG_VER}${suffix}"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              tags="$tags,ghcr.io/${REPO_LOWER}:latest${suffix}"
             fi
-          fi
-
-          # 仅 Web 镜像标签
-          WEB_TAGS="ghcr.io/${REPO_LOWER}:${TAG_VER}-web"
-          if [ "$IS_TAG" = "true" ]; then
-            WEB_TAGS="${WEB_TAGS},ghcr.io/${REPO_LOWER}:latest-web"
-          fi
-          if [ -n "$DOCKERHUB_USERNAME" ]; then
-            DH_USER=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
-            WEB_TAGS="${WEB_TAGS},${DH_USER}/cups-web:${TAG_VER}-web"
-            if [ "$IS_TAG" = "true" ]; then
-              WEB_TAGS="${WEB_TAGS},${DH_USER}/cups-web:latest-web"
+            if [ -n "$DOCKERHUB_USERNAME" ]; then
+              local dh_user
+              dh_user=$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
+              tags="$tags,${dh_user}/cups-web:${TAG_VER}${suffix}"
+              if [ "$GITHUB_REF_TYPE" = tag ]; then
+                tags="$tags,${dh_user}/cups-web:latest${suffix}"
+              fi
             fi
-          fi
+            printf '%s' "$tags"
+          }
 
-          echo "aio_tags=${AIO_TAGS}" >> "$GITHUB_OUTPUT"
-          echo "web_tags=${WEB_TAGS}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
+          {
+            echo "web_tags=$(tags_for -web)"
+            echo "web_lite_tags=$(tags_for -web-lite)"
+            echo "cups_tags=$(tags_for -cups)"
+            echo "version=${TAG_VER}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Build and push cups-web (multi-arch)
+      - name: Load Web image for Compose smoke test
         uses: docker/build-push-action@v6
         with:
-          context: ./
-          file: ./Dockerfile
-          target: runtime
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
+          context: .
+          target: web-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
             BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.tags.outputs.aio_tags }}
-          cache-from: type=gha,scope=cups-web
-          cache-to: type=gha,scope=cups-web,mode=max
+          cache-from: type=gha,scope=cups-web-web
 
-      - name: Build and push cups-web (Web only, multi-arch)
+      - name: Load CUPS image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: cups-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:cups
+          cache-from: type=gha,scope=cups-web-cups
+
+      - name: Load Web Lite image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-lite-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web-lite
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=cups-web-web-lite
+
+      - name: Verify Web and Web Lite against standalone CUPS
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+          PLAYWRIGHT_VERSION: '1.58.2'
+        run: |
+          test_dir="$RUNNER_TEMP/cups-web-playwright"
+          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          browser="codex-tmp-$RUN_ID-chromium"
+          trap 'docker rm -f "$browser" >/dev/null' EXIT
+          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
+            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
+            --mount "type=bind,src=$test_dir,dst=/smoke-tools,readonly" \
+            "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
+            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
+          endpoint=
+          for ((i = 0; i < 30; i++)); do
+            endpoint=$(docker logs "$browser" | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
+            if [[ -n "$endpoint" ]]; then break; fi
+            if [[ $(docker inspect -f '{{.State.Running}}' "$browser") != true ]]; then break; fi
+            sleep 1
+          done
+          if [[ -z "$endpoint" ]]; then
+            docker logs "$browser"
+            exit 1
+          fi
+          export SMOKE_PLAYWRIGHT="$test_dir/node_modules/playwright"
+          export SMOKE_PLAYWRIGHT_ENDPOINT="$endpoint"
+          bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
+      - name: Verify printing through the shared CUPS Unix socket
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+          SMOKE_CUPS_TRANSPORT: socket
+        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
+      - name: Remove local smoke test images
+        if: always()
+        run: |
+          for variant in cups web web-lite; do
+            image="cups-web-smoke:$variant"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done
+
+      - name: Build Web (multi-arch)
         uses: docker/build-push-action@v6
         with:
           context: ./
           file: ./Dockerfile
           target: web-runtime
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: true
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
             BUILD_COMMIT=${{ github.sha }}
           tags: ${{ steps.tags.outputs.web_tags }}
           cache-from: |
-            type=gha,scope=cups-web
             type=gha,scope=cups-web-web
           cache-to: type=gha,scope=cups-web-web,mode=max
 
+      - name: Build standalone CUPS (multi-arch)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./
+          file: ./Dockerfile
+          target: cups-runtime
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
+          tags: ${{ steps.tags.outputs.cups_tags }}
+          cache-from: |
+            type=gha,scope=cups-web-cups
+          cache-to: type=gha,scope=cups-web-cups,mode=max
+
+      - name: Build Web Lite preview (multi-arch)
+        if: github.ref_type != 'tag'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./
+          file: ./Dockerfile
+          target: web-lite-runtime
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: ${{ env.PUBLISH_IMAGES == 'true' }}
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
+            BUILD_COMMIT=${{ github.sha }}
+          tags: ${{ steps.tags.outputs.web_lite_tags }}
+          cache-from: |
+            type=gha,scope=cups-web-web-lite
+          cache-to: type=gha,scope=cups-web-web-lite,mode=max
+
   output:
-    name: Output pushed image refs
+    name: Report Docker build result
     runs-on: ubuntu-latest
     needs:
       - build
     steps:
-      - name: Output pushed image refs
+      - name: Report Docker build result
         run: |
-          echo "Build and push completed successfully."
+          if [ "$PUBLISH_IMAGES" = true ]; then
+            result="Docker images built and pushed successfully."
+          else
+            result="Docker image verification completed successfully."
+          fi
+          printf '%s\n\nSource commit %s\n' "$result" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"

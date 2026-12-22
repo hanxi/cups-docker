@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"image"
 	"image/color"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/hanxi/docconvert/photopdf"
 	"github.com/phpdave11/gofpdf"
 	"golang.org/x/image/draw"
 
@@ -151,7 +151,7 @@ func applyImageTransforms(inputPath string, tmpDir string, quarters int, invert 
 	draw.Draw(rgba, rgba.Bounds(), src, sb.Min, draw.Src)
 
 	if invert {
-		invertRGBA(rgba)
+		photopdf.InvertRGBA(rgba)
 	}
 	out := rgba
 	if quarters != 0 {
@@ -175,16 +175,6 @@ func applyImageTransforms(inputPath string, tmpDir string, quarters int, invert 
 		return "", image.Config{}, err
 	}
 	return outPath, image.Config{Width: ob.Dx(), Height: ob.Dy()}, nil
-}
-
-// invertRGBA 原地对 RGBA 图像做反色（负片）：RGB 三通道 255-c，alpha 通道不变。
-func invertRGBA(img *image.RGBA) {
-	pix := img.Pix
-	for i := 0; i < len(pix); i += 4 {
-		pix[i] = 255 - pix[i]
-		pix[i+1] = 255 - pix[i+1]
-		pix[i+2] = 255 - pix[i+2]
-	}
 }
 
 // rotateRGBA 对 RGBA 图像做正交旋转（quarters 个 90°顺时针）。
@@ -232,40 +222,7 @@ func paperSizeToGofpdf(size string) (string, gofpdf.SizeType) {
 	if w, h, ok := ipp.ParsePaperDimensions(size); ok {
 		return "", gofpdf.SizeType{Wd: w, Ht: h}
 	}
-	switch size {
-	case "A5":
-		return "A5", gofpdf.SizeType{}
-	case "A4":
-		return "A4", gofpdf.SizeType{}
-	case "A3":
-		return "A3", gofpdf.SizeType{}
-	case "A2":
-		return "A2", gofpdf.SizeType{}
-	case "A1":
-		return "A1", gofpdf.SizeType{}
-	case "Letter":
-		return "Letter", gofpdf.SizeType{}
-	case "Legal":
-		return "Legal", gofpdf.SizeType{}
-	case "5inch":
-		// 89×127 mm
-		return "", gofpdf.SizeType{Wd: 89, Ht: 127}
-	case "6inch":
-		// 102×152 mm
-		return "", gofpdf.SizeType{Wd: 102, Ht: 152}
-	case "7inch":
-		// 127×178 mm
-		return "", gofpdf.SizeType{Wd: 127, Ht: 178}
-	case "8inch":
-		// 152×203 mm
-		return "", gofpdf.SizeType{Wd: 152, Ht: 203}
-	case "10inch":
-		// 203×254 mm
-		return "", gofpdf.SizeType{Wd: 203, Ht: 254}
-	default:
-		// 默认使用 A4
-		return "A4", gofpdf.SizeType{}
-	}
+	return photopdf.StandardPaper(size)
 }
 
 // getOrientationCode 将方向字符串转换为 gofpdf 方向代码
@@ -284,135 +241,8 @@ type imagePDFOptions struct {
 	PrintScaling       string
 }
 
-func rotatedPhotoDimensions(cfg image.Config, rotation int) (int, int) {
-	if rotation == 90 || rotation == 270 {
-		return cfg.Height, cfg.Width
-	}
-	return cfg.Width, cfg.Height
-}
-
-// drawPDFImage shares the same photo layout for a whole page and a grid cell.
-// fill enlarges without stretching, then clips at the content area's edges.
-// Other scaling modes retain the existing fit layout before CUPS processing.
-func drawPDFImage(pdf *gofpdf.Fpdf, path string, cfg image.Config, x, y, width, height float64, scaling string, date string, rotations ...int) {
-	if width <= 0 || height <= 0 || cfg.Width <= 0 || cfg.Height <= 0 {
-		pdf.SetErrorf("invalid image content area")
-		return
-	}
-	rotation := 0
-	if len(rotations) > 0 {
-		rotation = rotations[0]
-	}
-	photoW, photoH := rotatedPhotoDimensions(cfg, rotation)
-	scale := math.Min(width/float64(photoW), height/float64(photoH))
-	if scaling == "fill" {
-		scale = math.Max(width/float64(photoW), height/float64(photoH))
-		pdf.ClipRect(x, y, width, height, false)
-	}
-	w, h := float64(photoW)*scale, float64(photoH)*scale
-	// fill can place a wide photo left of the page. Without this flag gofpdf
-	// treats a negative x as the current cursor position, breaking centering.
-	opts := gofpdf.ImageOptions{ReadDpi: true, AllowNegativePosition: true}
-	ix, iy := x+(width-w)/2, y+(height-h)/2
-	if rotation == 0 {
-		pdf.ImageOptions(path, ix, iy, w, h, false, opts, 0, "")
-	} else {
-		iw, ih := w, h
-		if rotation == 90 || rotation == 270 {
-			iw, ih = h, w
-		}
-		cx, cy := ix+w/2, iy+h/2
-		pdf.TransformBegin()
-		pdf.TransformRotate(-float64(rotation), cx, cy)
-		pdf.ImageOptions(path, cx-iw/2, cy-ih/2, iw, ih, false, opts, 0, "")
-		pdf.TransformEnd()
-	}
-	if scaling == "fill" {
-		pdf.ClipEnd()
-	}
-	if scaling == "fill" {
-		drawPhotoDate(pdf, date, x, y, width, height)
-	} else {
-		drawPhotoDate(pdf, date, ix, iy, w, h)
-	}
-}
-
 func convertImageToPDF(inputPath string, orientation string, paperSize string, invert bool, compress bool, options ...imagePDFOptions) (string, func(), error) {
 	return convertImagePathsToPDF([]string{inputPath}, orientation, paperSize, nil, invert, 1, compress, options...)
-}
-
-func convertTextToPDF(inputPath string, orientation string, paperSize string) (string, func(), error) {
-	tmpDir, err := os.MkdirTemp("", "convert-text-")
-	if err != nil {
-		return "", nil, err
-	}
-	cleanup := func() { _ = os.RemoveAll(tmpDir) }
-
-	f, err := os.Open(inputPath)
-	if err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	defer f.Close()
-
-	// 处理方向和纸张大小
-	orientCode := getOrientationCode(orientation)
-	paperName, customSize := paperSizeToGofpdf(paperSize)
-
-	var pdf *gofpdf.Fpdf
-	if paperName != "" {
-		// 使用标准纸张
-		pdf = gofpdf.New(orientCode, "mm", paperName, "")
-	} else {
-		// 使用自定义尺寸
-		pdf = gofpdf.NewCustom(&gofpdf.InitType{
-			UnitStr:        "mm",
-			Size:           customSize,
-			OrientationStr: orientCode,
-		})
-	}
-
-	pdf.SetMargins(pdfPageMarginMM, pdfPageMarginMM, pdfPageMarginMM)
-	pdf.SetAutoPageBreak(false, pdfPageMarginMM)
-	pdf.AddPage()
-	if err := setPdfTextFont(pdf, 10); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-
-	_, pageH := pdf.GetPageSize()
-	lineHeight := (pageH - 2*pdfPageMarginMM) / float64(textLinesPerPage)
-	if lineHeight <= 0 {
-		lineHeight = 4
-	}
-
-	pageW, _ := pdf.GetPageSize()
-	cellW := pageW - 2*pdfPageMarginMM
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	lineIndex := 0
-	for scanner.Scan() {
-		if lineIndex >= textLinesPerPage {
-			pdf.AddPage()
-			lineIndex = 0
-		}
-		y := pdfPageMarginMM + lineHeight*float64(lineIndex)
-		pdf.SetXY(pdfPageMarginMM, y)
-		pdf.CellFormat(cellW, lineHeight, scanner.Text(), "", 0, "LM", false, 0, "")
-		lineIndex++
-	}
-	if err := scanner.Err(); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-
-	outPath := filepath.Join(tmpDir, "text.pdf")
-	if err := pdf.OutputFileAndClose(outPath); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	return outPath, cleanup, nil
 }
 
 // convertImagesMultiToPDF 将多张图片合并为单个 PDF。
@@ -474,109 +304,61 @@ func convertImagePathsToPDF(paths []string, orientation, paperSize string, rotat
 		return "", nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(tmpDir) }
-	type savedImage struct {
-		date, path string
-		cfg        image.Config
-		rotation   int
-		landscape  bool
+	size := portraitPhotoPaperSize(paperSize)
+	doc, err := photopdf.New(photopdf.Options{
+		WidthMM: size.Wd, HeightMM: size.Ht, Orientation: orientation, PerPage: perPage,
+		Borderless: layout.Borderless, Fill: layout.PrintScaling == "fill", Font: printFontBytes(),
+	})
+	if err != nil {
+		cleanup()
+		return "", nil, err
 	}
-	saved := make([]savedImage, 0, len(paths))
 	for idx, path := range paths {
 		date := resolvedPhotoDate(path, layout.PhotoDateWatermark, layout.PhotoDates, idx)
-		// Inversion uses a lossless intermediate. Rotation stays in the PDF matrix.
-		finalPath, cfg, err := applyImageTransforms(path, tmpDir, 0, invert)
+		finalPath, _, err := applyImageTransforms(path, tmpDir, 0, invert)
+		if err == nil && compress {
+			finalPath, _, err = compressImageIfNeeded(finalPath, tmpDir)
+		}
 		if err != nil {
 			cleanup()
 			return "", nil, err
 		}
 		rotation := 0
 		if idx < len(rotations) {
-			rotation = ((rotations[idx] % 360) + 360) % 360
+			rotation = rotations[idx]
 		}
-		photoW, photoH := rotatedPhotoDimensions(cfg, rotation)
-		if compress {
-			finalPath, cfg, err = compressImageIfNeeded(finalPath, tmpDir)
-			if err != nil {
-				cleanup()
-				return "", nil, err
-			}
+		if err := addPhotoPath(doc, finalPath, rotation, date); err != nil {
+			cleanup()
+			return "", nil, err
 		}
-		saved = append(saved, savedImage{path: finalPath, cfg: cfg, date: date, rotation: rotation, landscape: photoW > photoH})
 	}
-
-	// 构造 PDF
-	marginMM := pdfPageMarginMM
-	if layout.Borderless {
-		marginMM = 0
-	}
-	pdf := newPhotoPDF(orientation, paperSize)
-	baseW, baseH := pdf.GetPageSize()
-	if layout.PrintScaling == "fill" {
-		pdf.SetKeywords(photoFillLayoutKeyword, false)
-	}
-	pdf.SetMargins(marginMM, marginMM, marginMM)
-	pdf.SetAutoPageBreak(false, marginMM)
-
-	cols, rows := gridDimsForPerPage(perPage)
-	slotsPerPage := cols * rows
-
-	// 网格间距:格子之间留 4mm 视觉分隔,过大会把每张图挤得太小,过小又贴在一起。
-	const gapMM = 4.0
-
-	drawImage := func(img savedImage, slotX, slotY, slotW, slotH float64) {
-		drawPDFImage(pdf, img.path, img.cfg, slotX, slotY, slotW, slotH, layout.PrintScaling, img.date, img.rotation)
-	}
-
-	for i, img := range saved {
-		slot := i % slotsPerPage
-		if slot == 0 {
-			if orientation == "auto" && slotsPerPage == 1 && img.landscape {
-				pdf.AddPageFormat("L", gofpdf.SizeType{Wd: baseW, Ht: baseH})
-			} else {
-				pdf.AddPage()
-			}
-		}
-		pageW, pageH := pdf.GetPageSize()
-		maxW := pageW - 2*marginMM
-		maxH := pageH - 2*marginMM
-
-		if slotsPerPage == 1 {
-			drawImage(img, marginMM, marginMM, maxW, maxH)
-			continue
-		}
-		// 按行优先(row-major)分配:slot=0 在左上,横向填满一行再换行。
-		col := slot % cols
-		row := slot / cols
-		slotW := (maxW - float64(cols-1)*gapMM) / float64(cols)
-		slotH := (maxH - float64(rows-1)*gapMM) / float64(rows)
-		slotX := marginMM + float64(col)*(slotW+gapMM)
-		slotY := marginMM + float64(row)*(slotH+gapMM)
-		drawImage(img, slotX, slotY, slotW, slotH)
-	}
-
 	outPath := filepath.Join(tmpDir, "images.pdf")
-	if err := pdf.OutputFileAndClose(outPath); err != nil {
+	output, err := os.Create(outPath)
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if err := errors.Join(doc.Output(output), output.Close()); err != nil {
 		cleanup()
 		return "", nil, err
 	}
 	return outPath, cleanup, nil
 }
 
-// gridDimsForPerPage 把 perPage 映射成 cols × rows 布局(row-major)。
-// 只支持 issue #37 覆盖的常用张数;其他值一律回退到 1×1(每张一页)。
-func gridDimsForPerPage(perPage int) (cols, rows int) {
-	switch perPage {
-	case 2:
-		return 1, 2
-	case 4:
-		return 2, 2
-	case 6:
-		return 2, 3
-	case 9:
-		return 3, 3
-	default:
-		return 1, 1
+func addPhotoPath(doc *photopdf.Document, path string, rotation int, date string) error {
+	input, err := os.Open(path)
+	if err != nil {
+		return err
 	}
+	defer input.Close()
+	cfg, format, err := image.DecodeConfig(input)
+	if err != nil {
+		return err
+	}
+	if _, err := input.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return doc.Add(input, cfg, format, rotation, date)
 }
 
 // itoa 是一个小助手，避免再引入 strconv 仅为了格式化索引

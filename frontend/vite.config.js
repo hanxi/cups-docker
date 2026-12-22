@@ -1,8 +1,44 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import ui from '@nuxt/ui/vite'
 
+const webLite = process.env.VITE_WEB_LITE === 'true'
+const enabled = (name, fallback = true) => {
+  const value = process.env[name]
+  return value === undefined ? fallback : value === 'true'
+}
+
+function documentAssetRevision() {
+  const hash = createHash('sha256')
+  const docxFonts = ['Carlito', 'Caladea'].flatMap(family =>
+    ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(style => `docconvert/docx-fonts/${family}/${style}.ttf`))
+  const boldCJK = 'docconvert/docx-fonts/NotoSansSC/Bold.ttf.gz'
+  for (const asset of ['docconvert-worker.js', 'docconvert/wasm_exec.js', 'docconvert/docconvert.wasm',
+    'docconvert/NotoSansSC.ttf', 'docconvert/DejaVuSans.ttf', ...docxFonts, boldCJK]) {
+    try {
+      const bytes = readFileSync(new URL(`./public/${asset}`, import.meta.url))
+      hash.update(`${asset}:${bytes.length}:`).update(bytes)
+    } catch (error) {
+      if (asset === boldCJK && error.code === 'ENOENT') continue
+      // Vite can also start without the generated assets for UI development.
+      if (error.code === 'ENOENT') return ''
+      throw error
+    }
+  }
+  return `?v=${hash.digest('hex')}`
+}
+
 export default defineConfig({
+  define: {
+    __CUPS_DOC_ASSET_REVISION__: JSON.stringify(documentAssetRevision()),
+    __CUPS_WEB_LITE__: webLite,
+    __CUPS_GO_OFD__: enabled('VITE_EXPERIMENTAL_GO_OFD'),
+    __CUPS_GO_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_OFFICE'),
+    __CUPS_GO_LEGACY_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_LEGACY_OFFICE'),
+    __CUPS_GO_PDF_REPAIR__: enabled('VITE_EXPERIMENTAL_GO_PDF_REPAIR')
+  },
   plugins: [
     vue(),
     ui({

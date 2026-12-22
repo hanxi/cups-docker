@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -209,7 +208,7 @@ func adminRefreshFontsHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// syncAndRefreshFonts 将 fontDir 中的字体同步到系统目录，刷新 fontconfig 与 cidfmap，并清理缓存
+// syncAndRefreshFonts 将 fontDir 中的字体同步到系统目录，刷新 fontconfig 并清理缓存
 func syncAndRefreshFonts(ctx context.Context) {
 	// 1. 若系统字体目录存在或可创建，将 fontDir 下的字体同步至系统目录
 	if err := os.MkdirAll(systemCustomFontDir, 0755); err == nil {
@@ -254,138 +253,8 @@ func syncAndRefreshFonts(ctx context.Context) {
 		_ = exec.CommandContext(fcCtx, "fc-cache", "-f").Run()
 	}
 
-	// 3. 检查是否有核心 Windows 中文字体，若有则修补 Ghostscript cidfmap
-	patchGhostscriptCidfmap()
-
-	// 4. 重置内存缓存
+	// 3. 重置内存缓存
 	InvalidateSystemFontCache()
-}
-
-// patchGhostscriptCidfmap 修补 Ghostscript cidfmap 映射
-func patchGhostscriptCidfmap() {
-	gsCidfmap := "/etc/ghostscript/cidfmap.local"
-	data, err := os.ReadFile(gsCidfmap)
-	if err != nil {
-		return
-	}
-	content := string(data)
-	changed := false
-
-	// simsun: 存在则映射至 custom/simsun.ttf，不存在则回退至开源 arphic/uming.ttc
-	if _, err := os.Stat(filepath.Join(systemCustomFontDir, "simsun.ttf")); err == nil {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/arphic/uming.ttc) /SubfontID 0",
-			"/usr/share/fonts/truetype/custom/simsun.ttf) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	} else {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/custom/simsun.ttf) /SubfontID 0",
-			"/usr/share/fonts/truetype/arphic/uming.ttc) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	}
-
-	// simhei: 存在则映射至 custom/simhei.ttf，不存在则回退至开源 wqy/wqy-zenhei.ttc
-	if _, err := os.Stat(filepath.Join(systemCustomFontDir, "simhei.ttf")); err == nil {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc) /SubfontID 0",
-			"/usr/share/fonts/truetype/custom/simhei.ttf) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	} else {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/custom/simhei.ttf) /SubfontID 0",
-			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	}
-
-	// simkai: 存在则映射至 custom/simkai.ttf，不存在则回退至开源 arphic/ukai.ttc
-	if _, err := os.Stat(filepath.Join(systemCustomFontDir, "simkai.ttf")); err == nil {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/arphic/ukai.ttc) /SubfontID 0",
-			"/usr/share/fonts/truetype/custom/simkai.ttf) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	} else {
-		newContent := strings.ReplaceAll(content,
-			"/usr/share/fonts/truetype/custom/simkai.ttf) /SubfontID 0",
-			"/usr/share/fonts/truetype/arphic/ukai.ttc) /SubfontID 0",
-		)
-		if newContent != content {
-			content = newContent
-			changed = true
-		}
-	}
-
-	// simfang
-	hasSimfang := false
-	if _, err := os.Stat(filepath.Join(systemCustomFontDir, "simfang.ttf")); err == nil {
-		hasSimfang = true
-	}
-	hasSimsun := false
-	if _, err := os.Stat(filepath.Join(systemCustomFontDir, "simsun.ttf")); err == nil {
-		hasSimsun = true
-	}
-	lines := strings.Split(content, "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "/#b7#c2#cb#ce") {
-			var targetPath string
-			if hasSimfang {
-				targetPath = "/usr/share/fonts/truetype/custom/simfang.ttf) /SubfontID 0"
-			} else if hasSimsun {
-				targetPath = "/usr/share/fonts/truetype/custom/simsun.ttf) /SubfontID 0"
-			} else {
-				if strings.Contains(line, ",Bold") {
-					targetPath = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc) /SubfontID 0"
-				} else {
-					targetPath = "/usr/share/fonts/truetype/arphic/uming.ttc) /SubfontID 0"
-				}
-			}
-			// 替换任何旧的 /Path (...) /SubfontID 0
-			oldTarget := line
-			if idx := strings.Index(line, "/Path ("); idx != -1 {
-				endIdx := strings.Index(line[idx:], " /CSI")
-				if endIdx != -1 {
-					line = line[:idx] + "/Path (" + targetPath + line[idx+endIdx:]
-				}
-			}
-			if oldTarget != line {
-				lines[i] = line
-				changed = true
-			}
-		}
-	}
-	content = strings.Join(lines, "\n")
-
-	if changed {
-		if err := os.WriteFile(gsCidfmap, []byte(content), 0644); err != nil {
-			log.Printf("[fonts] failed to write patched cidfmap: %v", err)
-			return
-		}
-		_ = filepath.Walk("/usr/share/ghostscript", func(p string, info os.FileInfo, err error) error {
-			if err == nil && info != nil && info.IsDir() && strings.HasSuffix(p, filepath.Join("Resource", "Init")) {
-				_ = copyFontFile(gsCidfmap, filepath.Join(p, "cidfmap"))
-			}
-			return nil
-		})
-	}
 }
 
 func copyFontFile(src, dst string) error {

@@ -368,6 +368,10 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(record.PhotoLayout.Sources) > 0 {
+		if webLite {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "Web Lite requires a prepared PDF")
+			return
+		}
 		if req.Orientation == "" {
 			req.Orientation = record.Orientation
 			if req.Orientation == "" {
@@ -398,6 +402,10 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	printMime := ""
 	var pages int
 	kind := detectFileKind(storedAbs, record.Filename)
+	if webLite && !acceptPreparedPDF(w, storedAbs, kind, false, strings.TrimSpace(req.WatermarkText), req.PrintScaling, req.PageSet) {
+		_ = os.Remove(storedAbs)
+		return
+	}
 	switch kind {
 	case fileKindPDF:
 		var cerr error
@@ -412,7 +420,7 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 			printMime = "application/octet-stream"
 		}
 	case fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs)
+		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs, record.Filename)
 		if err != nil {
 			_ = os.Remove(storedAbs)
 			writeJSONError(w, http.StatusBadRequest, "conversion failed")
@@ -520,7 +528,7 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 
 	printScaling := photoPrintScaling(printPath, req.PrintScaling, printMime, req.Orientation, req.PaperSize)
 	if watermark := strings.TrimSpace(req.WatermarkText); watermark != "" && printMime == "application/pdf" {
-		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(printPath, watermark)
+		wmPath, wmCleanup, wmErr := applyWatermarkToPDF(countCtx, printPath, watermark)
 		if wmErr != nil {
 			log.Printf("[reprint] watermark failed: %v", wmErr)
 		} else {
@@ -530,15 +538,19 @@ func reprintHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 重打同样要走自定义百分比缩放：记录里存的是用户原始选择（自定义时为纯数字）。
-	scaledPath, scaleCleanup, printScaling := resolveCustomScaling(printPath, printScaling, printMime, "reprint")
+	scaledPath, scaleCleanup, printScaling, scaleErr := resolveCustomScaling(r.Context(), printPath, printScaling, printMime)
+	if scaleErr != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(scaleErr))
+		return
+	}
 	printPath = scaledPath
 	if scaleCleanup != nil {
 		defer scaleCleanup()
 	}
 
 	pageSet := req.PageSet
-	if pageSet == "even-reverse" && printMime == "application/pdf" && pages > 1 {
-		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(printPath, pages, req.PaperSize)
+	if pageSet == "even-reverse" && printMime == "application/pdf" {
+		reorderedPath, reorderCleanup, rerr := reorderPDFForManualDuplex(countCtx, printPath, req.PaperSize, req.Orientation)
 		if rerr != nil {
 			log.Printf("[reprint] even-reverse reorder failed: %v, falling back to normal even", rerr)
 			pageSet = "even"

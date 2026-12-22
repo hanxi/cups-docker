@@ -193,6 +193,7 @@ func TestConvertPhotoScalingLayout(t *testing.T) {
 // Exercise the uploaded original, its reprint, and a scheduled original through
 // the real handlers and IPP submission, including the stored scaling snapshot.
 func TestPhotoFillPrintReprintAndSchedule(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir

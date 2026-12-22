@@ -110,5 +110,4 @@ Publish the proxy's port and block direct public access to cups-web. Otherwise u
 
 ## Related Documentation
 
-- [Authentication and security](../../AGENTS.en.md#-authentication-and-security) covers the authentication chain and cookie conventions.
 - [Docker build and networking](docker-build.md) explains the Compose networking choices.

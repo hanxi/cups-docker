@@ -1,8 +1,8 @@
 # Container Startup
 
-> This document expands the container startup section of [AGENTS.en.md](../../AGENTS.en.md). It explains the entrypoint steps, the cupsd watchdog's exit-127 loop, and the failure handling in `restore-drivers`.
+> This guide covers CUPS startup, configuration migration for existing volumes, and driver restore.
 
-In the all-in-one (AIO) image, `entrypoint.sh` is the container's `ENTRYPOINT`. The numbers match the comment blocks in the script.
+The standalone CUPS container starts through `entrypoint.sh`. Compose starts Web as a separate service.
 
 1. **`restore-drivers`** restores the `.drivers` snapshot. For each driver, install archived `.deb` packages with `dpkg -i`, then copy manifest entries with `cp -aT`. File entries override or supplement the package contents, so they must go last.
 2. **CUPS administrator**. If `$CUPSADMIN` is missing from `/etc/shadow`, create the account with `useradd -r -G lpadmin` and set its password with `chpasswd`. Configure tzdata from `$TZ`.
@@ -10,10 +10,8 @@ In the all-in-one (AIO) image, `entrypoint.sh` is the container's `ENTRYPOINT`. 
 4. **One-time Letter-to-A4 change for HP 1020 PPDs** (issue #48). Change an existing PPD only if both its `*Product` and `*FoomaticIDs` fingerprints match, its default remains Letter, and `*PageSize A4` exists. Save a `.bak-cupsweb-issue48` backup before editing.
 5. **HP host-based firmware monitor**. Start `hp-firmware-monitor` in the background. Every 15 seconds it reads device IDs through the CUPS USB backend. It sends firmware to supported HP 1000/1005/1018/1020/P1005–P1008/P1505 printers that need it, addressing each device by its full USB URI. This covers printers powered on later, USB hotplug, and firmware installed while the container runs. Logs go to `/var/log/cups/hp-firmware.log`.
 6. **D-Bus, Avahi, and ipp-usb**. Start these background processes for driverless or IPP Everywhere discovery and AirPrint advertising. cupsd can still start if any are missing or fail. Start the container's own `dbus-daemon --system` and keep the host's `/run/dbus/system_bus_socket` out of the container. If the socket path is occupied, D-Bus fails and Avahi fails with it (issue #107). D-Bus and Avahi startup failures produce `WARN` logs.
-7. **cupsd and its watchdog**. See the [watchdog section](#run-cupsd-in-the-foreground-inside-the-watchdog-subshell).
-8. **CUPS readiness**. Poll `lpstat -r` once per second, up to 30 times.
-9. **HP 1020 queue `media-default=A4`**. In the background, run `lpadmin -p NAME -o media=iso_a4_210x297mm` on matching queues to preselect A4 in the iOS print dialog. The [paper-choice list](#readypapersizes-and-media-ready) depends on `media-ready`.
-10. **`exec /cups-web`**. Run the Web process in the foreground as PID 1. Replacing the parent process with `exec` leaves already-forked background subshells running.
+7. **Configuration migration**. Add `PdftopsRenderer gs` to an existing `cups-browsed.conf` when the setting is absent.
+8. **Start cupsd**. cupsd runs as PID 1. A background task waits for the local Unix socket, configures the Ghostscript filter on existing queues, and sets A4 as the default paper for matching HP 1020 queues. The [paper-choice list](#readypapersizes-and-media-ready) depends on `ReadyPaperSizes`.
 
 ## HP Host-Based Firmware Recovery
 
@@ -21,7 +19,7 @@ The monitor follows the continuous monitoring, firmware-state checks, and USB au
 
 `scripts/driver/hp-firmware-monitor.py` uses the CUPS USB backend already present in the image. Discovery returns full device URIs and IEEE-1284 IDs. The monitor handles a supported HP LaserJet only when both the URI and device ID agree on the vendor and model. It skips devices with `FWVER` or `FIRMWARE` fields and devices with absent or incomplete IDs. It rejects a URI that matches more than one device. The monitor preserves serial and interface parameters and sends the correct firmware for each device. The P1007 uses P1005 firmware, and the P1008 uses P1006 firmware. The M1005 MFP is outside this scope.
 
-The Drivers page still installs firmware in `/lib/firmware/hp/`. The monitor finds new files on later checks. Discovery times out after 20 seconds and each upload after 30 seconds. Attempts for the same URI are at least 30 seconds apart. The next device-ID check confirms firmware status. Uploads run serially, and `/run/hp-firmware-monitor.lock` prevents duplicate instances. Missing firmware, busy devices, and individual failures allow Web startup and later retries to continue. The monitor logs state changes only.
+Run `driver-install foo2zjs-firmware` in the CUPS container to install firmware in `/lib/firmware/hp/`. The monitor finds new files on later checks. Discovery times out after 20 seconds and each upload after 30 seconds. Attempts for the same URI are at least 30 seconds apart. The next device-ID check confirms firmware status. Uploads run serially, and `/run/hp-firmware-monitor.lock` prevents duplicate instances. Missing firmware, busy devices, and individual failures allow CUPS startup and later retries to continue. The monitor logs state changes only.
 
 The monitor sets `power/control` to `on` for USB vendor ID `03f0` and supported product IDs to reduce disconnects caused by autosuspend. A read-only `/sys` still allows firmware loading. With no supported HP device in sysfs, the monitor skips USB backend discovery to reduce access to other printers. It uses the existing `/dev/bus/usb` directory mount and container permissions. It requires no `/dev/usb/lpN` devices, `usblp` module loading, or forced binding. Existing queue URIs, error policies, and user jobs are preserved.
 
@@ -64,11 +62,11 @@ This is on the container's startup path, so the following safeguards apply.
 
 > Keep `apt-get -f install` out of restoration. Startup may have no network access, and the image's `/var/lib/apt/lists` is normally empty. When apt resolves dependencies, it can remove the vendor package it cannot install. `install-canon-ufr2.sh` documents a case where this happened.
 
-## Run cupsd in the Foreground Inside the Watchdog Subshell
+## cupsd Watchdog in Earlier Images
 
 Bash `wait` works only on children of the current shell. The old implementation started `cupsd -f &` in the main shell and monitored its PID with `wait $CUPSD_PID` in a watchdog subshell. The target PID was a sibling of that subshell, so `wait` returned `127` immediately (`not a child of this shell`). `|| true` hid the error. The watchdog started another cupsd after `sleep 2`. The new instance exited immediately because port 631 was already in use, and the cycle produced a failure and log messages every two seconds.
 
-Run `/usr/sbin/cupsd -f` in the foreground **inside** `( while true; … ) &`. cupsd is then a direct child of the watchdog subshell, which blocks until cupsd actually exits and receives its real exit code in `$?`. The whole subshell runs in the background so the rest of startup can proceed. Keep this arrangement when modifying the watchdog.
+The earlier fix ran `/usr/sbin/cupsd -f` in the foreground inside `( while true; … ) &`. cupsd is then a direct child of the watchdog subshell, which blocks until cupsd actually exits and receives its real exit code in `$?`. The whole subshell runs in the background so the rest of startup can proceed. Docker now handles cupsd exits through the standalone container’s restart policy.
 
 ### Consecutive Early Exits
 
@@ -76,6 +74,6 @@ Run `/usr/sbin/cupsd -f` in the foreground **inside** `( while true; … ) &`. c
 
 ## `restore-drivers` Must Always Return Zero
 
-`entrypoint.sh` uses `set -e`, and driver restoration is its first step. Snapshots can be damaged by earlier releases, another package can occupy a destination as a directory, or a mount can be read-only. Driver restoration is best effort. If it blocked startup, users would lose access to the Web UI they need to uninstall the broken driver.
+`entrypoint.sh` uses `set -e`, and driver restoration is its first step. Snapshots can be damaged by earlier releases, another package can occupy a destination as a directory, or a mount can be read-only. Driver restoration is best effort. Keeping CUPS available lets users repair affected drivers from the command line.
 
-`restore-drivers.sh` uses `set -uo pipefail`. It accounts for each file, reports `total_errors` and `total_skipped`, and tells users they can uninstall and reinstall affected drivers in the Web UI. It always ends with `exit 0`. The invocation in `entrypoint.sh` is also guarded by `|| echo "[entrypoint] WARN: restore-drivers 部分失败，继续启动"` so an unexpected signal or nonzero exit cannot abort the `set -e` entrypoint.
+`restore-drivers.sh` uses `set -uo pipefail`. It accounts for each file, reports `total_errors` and `total_skipped`, and directs users to `driver-remove` and `driver-install` in the CUPS container. It always ends with `exit 0`. The invocation in `entrypoint.sh` is also guarded by `|| echo "[entrypoint] WARN: restore-drivers 部分失败，继续启动"` so an unexpected signal or nonzero exit cannot abort the `set -e` entrypoint.

@@ -368,7 +368,7 @@ func publicSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"customCss":           customCSS,
 		"guestMode":           guestMode != 0,
-		"preprocessAvailable": strings.TrimSpace(preprocessCmd) != "",
+		"preprocessAvailable": !webLite && strings.TrimSpace(preprocessCmd) != "",
 	})
 }
 
@@ -376,6 +376,10 @@ func adminUpdateSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	var payload settingsPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	if webLite && (payload.UploadPreprocessCmd != nil || payload.UploadPreprocessTimeoutSec != nil) {
+		writeJSONError(w, http.StatusNotImplemented, "upload preprocessing is unavailable in Web Lite")
 		return
 	}
 	err := appStore.WithTx(r.Context(), false, func(tx *sql.Tx) error {

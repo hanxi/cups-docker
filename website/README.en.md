@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-The repository's GitHub Pages site contains the product landing page and documentation. Changes to `docs/`, `README.md`, `README.en.md`, `AGENTS.md`, `AGENTS.en.md`, or the website source on `master` automatically trigger the [publishing workflow](../.github/workflows/pages.yml). You can also run **Publish website** from the Actions tab.
+The repository's GitHub Pages site contains the product landing page and documentation. Changes to `docs/`, the bilingual README and changelog files, or the website source on `master` automatically trigger the [publishing workflow](../.github/workflows/pages.yml). You can also run **Publish website** from the Actions tab.
 
 Build and preview from the repository root.
 

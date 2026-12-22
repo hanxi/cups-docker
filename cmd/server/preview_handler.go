@@ -1,11 +1,7 @@
 package main
 
 import (
-	"context"
-	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 )
@@ -66,20 +62,11 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gsBin, err := exec.LookPath("gs")
-	if err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "ghostscript not found, cannot render PDF to images")
-		return
-	}
-
-	// 页数不可信（estimated）时不拦截越界，交给 gs 渲染结果判断。
-	pages, estimated, _ := countPDFPagesWithFallback(ctx, inPath)
-	if !estimated && page > pages {
+	png, pages, err := renderPDFPageWithGo(ctx, inPath, page)
+	if err != nil && pages > 0 && page > pages {
 		writeJSONError(w, http.StatusBadRequest, "页码超出范围")
 		return
 	}
-
-	png, err := renderPDFPagePNG(ctx, gsBin, inPath, page)
 	if err != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, "预览渲染失败")
 		return
@@ -90,39 +77,8 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
-	if !estimated {
+	if pages > 0 {
 		w.Header().Set("X-Page-Count", strconv.Itoa(pages))
 	}
 	_, _ = w.Write(png)
-}
-
-func renderPDFPagePNG(ctx context.Context, gsBin, pdfPath string, page int) ([]byte, error) {
-	tmpDir, err := os.MkdirTemp("", "pdf-preview-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmpDir)
-	outPath := filepath.Join(tmpDir, "page.png")
-
-	args := []string{
-		"-dNOPAUSE", "-dBATCH", "-dSAFER", "-dQUIET",
-		"-sDEVICE=png16m",
-		"-r" + strconv.Itoa(previewRenderDPI),
-		"-dTextAlphaBits=4", "-dGraphicsAlphaBits=4",
-		fmt.Sprintf("-dFirstPage=%d", page),
-		fmt.Sprintf("-dLastPage=%d", page),
-	}
-	args = append(args, cidfmapPreambleArgs()...)
-	args = append(args, "-sOutputFile="+outPath, pdfPath)
-
-	cmd := exec.CommandContext(ctx, gsBin, args...)
-	cmd.Env = append(os.Environ(), "LANG=C.UTF-8", "LC_ALL=C.UTF-8")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("gs render page %d failed: %w - %s", page, err, firstErrorLine(string(out)))
-	}
-	data, err := os.ReadFile(outPath)
-	if err != nil || len(data) == 0 {
-		return nil, fmt.Errorf("gs render page %d produced no output", page)
-	}
-	return data, nil
 }

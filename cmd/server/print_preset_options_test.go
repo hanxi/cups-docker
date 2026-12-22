@@ -24,6 +24,7 @@ import (
 )
 
 func TestPrintByPresetName(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, owner := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir

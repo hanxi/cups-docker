@@ -16,6 +16,8 @@ func composeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defer r.MultipartForm.RemoveAll()
+
 	mode := r.FormValue("mode")
 	if mode == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing mode field")
@@ -55,7 +57,11 @@ func composeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "compose failed: "+err.Error())
+		status := http.StatusInternalServerError
+		if isUnsupportedComposeAppearance(err) {
+			status = http.StatusUnprocessableEntity
+		}
+		writeJSONError(w, status, "compose failed: "+err.Error())
 		return
 	}
 	defer cleanup()

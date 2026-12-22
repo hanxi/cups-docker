@@ -19,6 +19,7 @@ FNPACK = {
     "x86_64": ("amd64", "f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269"),
     "aarch64": ("arm", "443a8020576e415f753f1e9ef672ab168b00c9de8530f50d25fd8707797190ce"),
 }
+PORTS = {"cups": "631", "web": "1181"}
 
 
 def field(kind, name, title, default=None, required=False):
@@ -30,23 +31,24 @@ def field(kind, name, title, default=None, required=False):
     return value
 
 
-def wizard(variant, port, install):
-    items = [field("text", "port", "Web 端口 / Web port", port, True)]
-    if install:
-        items.append(field("password", "password", "admin 密码 / Administrator password (8–72 bytes)", required=True))
-    if variant == "aio":
+def wizard(variant, install):
+    port_label = "IPP 端口 / IPP port" if variant == "cups" else "Web 端口 / Web port"
+    items = [field("text", "port", port_label, PORTS[variant], True)]
+    if variant == "cups":
         sharing = field("radio", "share", "局域网 IPP 和 AirPrint / LAN IPP and AirPrint", "false")
         sharing["options"] = [{"label": "关闭 / Off", "value": "false"}, {"label": "启用 / On", "value": "true"}]
         items.append(sharing)
     else:
+        if install:
+            items.append(field("password", "password", "admin 密码 / Administrator password (8–72 bytes)", required=True))
         connection = field("select", "connection", "CUPS 连接方式 / CUPS connection", "tcp", True)
         connection["options"] = [{"label": "TCP", "value": "tcp"}, {"label": "Unix Socket", "value": "socket"}]
         items.extend([
             connection,
-            field("text", "cups_host", "CUPS TCP 地址 / CUPS TCP address", "localhost:631"),
+            field("text", "cups_host", "CUPS TCP 地址 / CUPS TCP address", f"localhost:{PORTS['cups']}"),
             field("text", "cups_socket", "CUPS Unix Socket 绝对路径 / Absolute socket path"),
         ])
-    return [{"stepTitle": "CUPS Web", "items": items}]
+    return [{"stepTitle": "CUPS" if variant == "cups" else "CUPS Web", "items": items}]
 
 
 def write_json(path, value):
@@ -56,18 +58,29 @@ def write_json(path, value):
 def validate_runtime(archive, variant, arch):
     with tarfile.open(archive) as tar:
         members = {m.name.removeprefix("./").rstrip("/"): m for m in tar}
-        binary = tar.extractfile(members["cups-web"])
-        header = binary.read(20)
-        if header[:6] != b"\x7fELF\x02\x01" or struct.unpack("<H", header[18:20])[0] != ARCH[arch][1]:
+        printing = {"usr/sbin/cupsd", "usr/sbin/lpadmin", "usr/bin/lpstat", "usr/sbin/ipp-usb",
+                    "usr/sbin/avahi-daemon"}
+        documents = {"ofd-converter.jar", "usr/bin/java", "usr/bin/libreoffice",
+                     "usr/bin/soffice", "usr/lib/libreoffice/program/soffice.bin"}
+        if variant == "cups":
+            executable = "usr/sbin/cupsd"
+            required = printing | {"usr/bin/dbus-daemon", "etc/cups/cupsd.conf", "usr/bin/gs"}
+            forbidden = documents | {"cups-web"}
+        else:
+            executable = "cups-web"
+            required = {executable, "usr/bin/fc-cache"}
+            forbidden = printing | {"usr/bin/scanimage"}
+            forbidden |= documents | {"usr/bin/gs"}
+        required.add("var/lib/dpkg/status")
+        missing = required - members.keys()
+        unexpected = forbidden & members.keys()
+        if missing or unexpected:
+            raise ValueError(f"Invalid {variant} runtime: missing {sorted(missing)}, unexpected {sorted(unexpected)}")
+        with tar.extractfile(members[executable]) as binary:
+            header = binary.read(20)
+        if (len(header) != 20 or header[:6] != b"\x7fELF\x02\x01"
+                or struct.unpack("<H", header[18:20])[0] != ARCH[arch][1]):
             raise ValueError("runtime executable does not match FPK architecture")
-        required = {"ofd-converter.jar", "usr/bin/java", "usr/bin/libreoffice", "usr/bin/gs",
-                    "usr/bin/fc-cache", "var/lib/dpkg/status", "etc/ghostscript/cidfmap.local"}
-        aio = {"usr/sbin/cupsd", "usr/sbin/lpadmin", "usr/bin/scanimage", "usr/sbin/ipp-usb",
-               "usr/sbin/avahi-daemon", "usr/bin/dbus-daemon"}
-        if required - members.keys() or variant == "aio" and aio - members.keys():
-            raise ValueError(f"runtime files missing: {sorted((required | (aio if variant == 'aio' else set())) - members.keys())}")
-        if variant == "web" and (aio - {"usr/bin/dbus-daemon"}) & members.keys():
-            raise ValueError("Web runtime contains local printing or scanning services")
 
 
 def build(args):
@@ -75,15 +88,16 @@ def build(args):
         raise ValueError("FPK version must be numeric X.Y.Z")
     validate_runtime(args.runtime, args.variant, args.arch)
     name = f"cups-web-{args.variant}"
-    port = "1180" if args.variant == "aio" else "1181"
+    web = args.variant == "web"
     with tempfile.TemporaryDirectory(prefix="fnos-") as work:
         work = Path(work)
         stage = work / name
         app = stage / "app"
-        for path in ("app/ui/images", "cmd", "config", "wizard"):
+        for path in ("app", "cmd", "config", "wizard"):
             (stage / path).mkdir(parents=True)
         (app / "variant").write_text(args.variant + "\n")
-        for name_in in ("inside", "usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf"):
+        files = ("inside",) if web else ("inside", "usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf")
+        for name_in in files:
             shutil.copy2(HERE / name_in, app / name_in)
         shutil.copy2(HERE / "service", stage / "cmd" / "service")
         # fnOS invokes lifecycle files from its own cmd directory.
@@ -106,26 +120,31 @@ def build(args):
         command = f"{name}.Application"
         manifest = {
             "appname": name, "version": args.version, "platform": ARCH[args.arch][0],
-            "display_name": f"CUPS Web {args.variant.upper()}", "source": "thirdparty",
+            "display_name": "CUPS Web" if web else "CUPS Print Server", "source": "thirdparty",
             "maintainer": "hanxi", "maintainer_url": "https://github.com/hanxi/cups-web",
-            "desc": "网页打印管理 / Browser-based print management", "os_min_version": "1.2.1200",
-            "desktop_uidir": "ui", "desktop_applaunchname": command, "ctl_stop": "true",
+            "desc": "网页打印管理 / Browser-based print management" if web else "打印服务 / IPP print server",
+            "os_min_version": "1.2.1200", "ctl_stop": "true",
             "service_port": "${wizard_port}", "disable_authorization_path": "true",
         }
+        if web:
+            manifest.update(desktop_uidir="ui", desktop_applaunchname=command)
         (stage / "manifest").write_text("".join(f"{key}={value}\n" for key, value in manifest.items()))
         write_json(stage / "config/privilege", {"defaults": {"run-as": "root"}, "username": name, "groupname": name})
         write_json(stage / "config/resource", {"data-share": {"shares": []}})
-        write_json(app / "ui/config", {".url": {command: {
-            "title": manifest["display_name"], "type": "url", "protocol": "http", "url": "/",
-            "port": "${wizard_port}", "icon": "images/icon_{0}.png", "allUsers": False,
-        }}})
-        write_json(stage / "wizard/install", wizard(args.variant, port, True))
-        write_json(stage / "wizard/config", wizard(args.variant, port, False))
+        if web:
+            (app / "ui/images").mkdir(parents=True)
+            write_json(app / "ui/config", {".url": {command: {
+                "title": manifest["display_name"], "type": "url", "protocol": "http", "url": "/",
+                "port": "${wizard_port}", "icon": "images/icon_{0}.png", "allUsers": False,
+            }}})
+        write_json(stage / "wizard/install", wizard(args.variant, True))
+        write_json(stage / "wizard/config", wizard(args.variant, False))
         for size, icon in [(64, "ICON.PNG"), (256, "ICON_256.PNG")]:
             subprocess.run(["convert", HERE.parents[1] / "website/logo.png", "-resize",
                             f"{size}x{size}", "-background", "none", "-gravity", "center",
                             "-extent", f"{size}x{size}", stage / icon], check=True)
-            shutil.copyfile(stage / icon, app / f"ui/images/icon_{size}.png")
+            if web:
+                shutil.copyfile(stage / icon, app / f"ui/images/icon_{size}.png")
         fnpack = args.fnpack
         if fnpack is None:
             host, digest = FNPACK[os.uname().machine]
@@ -146,7 +165,7 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=["aio", "web"], required=True)
+    parser.add_argument("--variant", choices=PORTS, required=True)
     parser.add_argument("--arch", choices=ARCH, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--runtime", type=Path, required=True, help="tar exported from the matching Dockerfile target")

@@ -17,6 +17,8 @@ func TestFnOSDeploymentFeatures(t *testing.T) {
 		{"fnos-aio", "install", http.StatusNotImplemented},
 		{"fnos-web", "drivers", http.StatusNotImplemented},
 		{"fnos-web", "scan", http.StatusNotImplemented},
+		{"docker-web", "drivers", http.StatusNotImplemented},
+		{"docker-web", "scan", http.StatusNotImplemented},
 	} {
 		t.Run(tc.mode+"/"+tc.feature, func(t *testing.T) {
 			t.Setenv("CUPS_WEB_DEPLOYMENT", tc.mode)
@@ -25,8 +27,12 @@ func TestFnOSDeploymentFeatures(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}, tc.feature)
 			handler(recorder, httptest.NewRequest("GET", "/", nil))
-			if recorder.Code != tc.want {
-				t.Fatalf("status = %d, want %d", recorder.Code, tc.want)
+			want := tc.want
+			if webLite {
+				want = http.StatusNotImplemented
+			}
+			if recorder.Code != want {
+				t.Fatalf("status = %d, want %d", recorder.Code, want)
 			}
 		})
 	}

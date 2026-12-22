@@ -1,0 +1,41 @@
+# The source tree follows dev. Release assets pin both services to the release tag.
+services:
+  cups:
+    image: ${CUPS_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-cups}
+    environment:
+      CUPSADMIN: ${CUPSADMIN:-print}
+      CUPSPASSWORD: ${CUPSPASSWORD:-print}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - cups-settings:/etc/cups
+      - cups-spool:/var/spool/cups
+      - cups-drivers:/opt/cups-drivers/data
+    healthcheck:
+      test: ["CMD-SHELL", "LC_ALL=C lpstat -h localhost:631 -r | grep -Fxq 'scheduler is running'"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
+    environment:
+      DOCX_SHARE_UPLOADED_FONTS: ${DOCX_SHARE_UPLOADED_FONTS:-false}
+      CUPS_HOST: cups:631
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${WEB_PORT:-1180}:8080"
+    volumes:
+      - web-data:/data
+      - web-uploads:/uploads
+    depends_on:
+      cups:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  cups-settings:
+  cups-spool:
+  cups-drivers:
+  web-data:
+  web-uploads:

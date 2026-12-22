@@ -18,7 +18,12 @@ func NewEmbeddedServer(efs embed.FS) http.Handler {
 		// fallback to root
 		sub, _ = fs.Sub(efs, "")
 	}
-	fileServer := http.FileServer(http.FS(sub))
+	return NewFrontendServer(sub)
+}
+
+// NewFrontendServer serves a frontend distribution with an SPA fallback.
+func NewFrontendServer(root fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(root))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// normalize path and remove leading '/'
@@ -28,13 +33,19 @@ func NewEmbeddedServer(efs embed.FS) http.Handler {
 		} else {
 			p = p[1:]
 		}
+		if serveDocumentAsset(w, r, root, p) {
+			return
+		}
 		// attempt to stat the file in the embedded fs
-		if _, err := fs.Stat(sub, p); err == nil {
+		if _, err := fs.Stat(root, p); err == nil {
+			if p == "index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 		// fallback to index.html
-		f, err := sub.Open("index.html")
+		f, err := root.Open("index.html")
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -44,7 +55,7 @@ func NewEmbeddedServer(efs embed.FS) http.Handler {
 		// Read file bytes and serve using a ReadSeeker (bytes.Reader)
 		data, err := io.ReadAll(f)
 		if err != nil {
-			http.Error(w, "failed to read embedded index.html", http.StatusInternalServerError)
+			http.Error(w, "failed to read index.html", http.StatusInternalServerError)
 			return
 		}
 
@@ -53,6 +64,7 @@ func NewEmbeddedServer(efs embed.FS) http.Handler {
 			modTime = fi.ModTime()
 		}
 
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", modTime, bytes.NewReader(data))
 	})
 }

@@ -14,11 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"cups-web/frontend"
 	"cups-web/internal/auth"
 	"cups-web/internal/ipp"
 	"cups-web/internal/middleware"
-	"cups-web/internal/server"
 	"cups-web/internal/store"
 
 	"github.com/gorilla/mux"
@@ -166,24 +164,24 @@ func main() {
 		json.NewEncoder(w).Encode(printers)
 	}).Methods("GET")
 	protected.HandleFunc("/print", printHandler).Methods("POST")
-	protected.HandleFunc("/convert", convertHandler).Methods("POST")
-	protected.HandleFunc("/compose", composeHandler).Methods("POST")
-	protected.HandleFunc("/estimate", estimateHandler).Methods("POST")
-	protected.HandleFunc("/preview-page", previewPageHandler).Methods("POST")
+	protected.HandleFunc("/convert", serverDocumentFeature(convertHandler)).Methods("POST")
+	protected.HandleFunc("/compose", serverDocumentFeature(composeHandler)).Methods("POST")
+	protected.HandleFunc("/estimate", serverDocumentFeature(estimateHandler)).Methods("POST")
+	protected.HandleFunc("/preview-page", serverDocumentFeature(previewPageHandler)).Methods("POST")
 	protected.HandleFunc("/print-records", printRecordsHandler).Methods("GET")
 	protected.HandleFunc("/print-records/{id:[0-9]+}/file", printRecordFileHandler).Methods("GET")
-	protected.HandleFunc("/print-records/{id:[0-9]+}/reprint", reprintHandler).Methods("POST")
+	protected.HandleFunc("/print-records/{id:[0-9]+}/reprint", serverDocumentFeature(reprintHandler)).Methods("POST")
 	protected.HandleFunc("/printer-info", printerInfoHandler).Methods("GET")
 	protected.HandleFunc("/printer-options", printerOptionsHandler).Methods("GET")
 	// 定时打印（issue #28）：用户上传文件 + 打印参数 + 触发策略，由后台调度器到点触发。
-	protected.HandleFunc("/scheduled-prints", scheduledListHandler).Methods("GET")
-	protected.HandleFunc("/scheduled-prints", scheduledCreateHandler).Methods("POST")
-	protected.HandleFunc("/scheduled-prints/bing/preview", bingWallpapers.previewHandler).Methods("GET")
-	protected.HandleFunc("/scheduled-prints/bing/image/{imageID}", bingWallpapers.imageHandler).Methods("GET")
-	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}", scheduledUpdateHandler).Methods("PUT")
-	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}", scheduledDeleteHandler).Methods("DELETE")
-	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}/run", scheduledRunNowHandler).Methods("POST")
-	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}/files/{index:[0-9]+}", scheduledThumbnailHandler).Methods("GET")
+	protected.HandleFunc("/scheduled-prints", serverDocumentFeature(scheduledListHandler)).Methods("GET")
+	protected.HandleFunc("/scheduled-prints", serverDocumentFeature(scheduledCreateHandler)).Methods("POST")
+	protected.HandleFunc("/scheduled-prints/bing/preview", serverDocumentFeature(bingWallpapers.previewHandler)).Methods("GET")
+	protected.HandleFunc("/scheduled-prints/bing/image/{imageID}", serverDocumentFeature(bingWallpapers.imageHandler)).Methods("GET")
+	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}", serverDocumentFeature(scheduledUpdateHandler)).Methods("PUT")
+	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}", serverDocumentFeature(scheduledDeleteHandler)).Methods("DELETE")
+	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}/run", serverDocumentFeature(scheduledRunNowHandler)).Methods("POST")
+	protected.HandleFunc("/scheduled-prints/{id:[0-9]+}/files/{index:[0-9]+}", serverDocumentFeature(scheduledThumbnailHandler)).Methods("GET")
 	// CUPS 任务列表 / 取消:任何登录用户可用,权限由 CUPS 按 owner 校验(issue #60)。
 	protected.HandleFunc("/cups-jobs", cupsJobsHandler).Methods("GET")
 	protected.HandleFunc("/cups-jobs/cancel", cupsCancelJobHandler).Methods("POST")
@@ -212,6 +210,8 @@ func main() {
 	protected.HandleFunc("/print-presets/{id:[0-9]+}", printPresetUpdateHandler).Methods("PUT")
 	protected.HandleFunc("/print-presets/{id:[0-9]+}", printPresetDeleteHandler).Methods("DELETE")
 	protected.HandleFunc("/print-default", printDefaultHandler).Methods("GET")
+	protected.HandleFunc("/document-fonts", documentFontsHandler).Methods("GET")
+	protected.HandleFunc("/document-fonts/{name}", documentFontsHandler).Methods("GET")
 
 	// API 密钥自服务（issue #113）：登录用户管理自己名下的密钥。创建 / 删除
 	// 已在 handler 内禁止 API Key 通道调用（避免密钥自繁殖）。
@@ -262,12 +262,12 @@ func main() {
 	admin.HandleFunc("/fonts/refresh", adminRefreshFontsHandler).Methods("POST")
 
 	// Static files (embedded) - register after API routes so /api/* is matched first
-	serverFS := server.NewEmbeddedServer(frontend.FS)
+	serverFS := documentFrontend()
 	r.PathPrefix("/").Handler(serverFS)
 
 	// 超时放宽：打印 / 转换接口需要在服务端处理大图（下采样 + gofpdf 合成）+
 	// 回传 PDF 到移动端，15s 在 4G 上传 10M+ 照片时很容易超时（Issue #22）。
-	// 为简化起见这里统一放到 2 分钟，业务上限比 Ghostscript 标准化管线的超时还要长一些。
+	// 为简化起见这里统一放到 2 分钟，覆盖大文件上传和服务端 PDF 处理。
 	srv := &http.Server{
 		Addr:         addr,
 		Handler:      r,
@@ -281,11 +281,15 @@ func main() {
 	}
 
 	startMaintenance(appStore, uploadDir)
-	startScheduler(appStore, uploadDir)
+	if !webLite {
+		startScheduler(appStore, uploadDir)
+	}
 	// 扫描设备发现缓存的启动预热(issue #111 复测反馈):避免第一位打开扫描页
 	// 的用户等 ~17s。缓存被 SCAN_DEVICES_CACHE_TTL<=0 关闭时自动跳过。
-	startScanPrewarm()
-	startScanAwaitSweeper()
+	if localDevicesAvailable() {
+		startScanPrewarm()
+		startScanAwaitSweeper()
+	}
 
 	fmt.Println("listening on", listener.Addr())
 	log.Fatal(srv.Serve(listener))

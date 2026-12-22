@@ -23,6 +23,7 @@ import (
 )
 
 func TestPrintSidesPipeline(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	for _, tc := range []struct {
 		name, sides, pageSet, want string

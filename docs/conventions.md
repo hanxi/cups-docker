@@ -1,6 +1,24 @@
 # 开发约定与常见任务
 
-> 本文档是 [AGENTS.md](../AGENTS.md) 的补充，收录常见开发任务的步骤模板、调试方法与代码风格约定。
+## 本地开发
+
+安装 Go 1.26 和 Bun，在仓库根目录构建。
+
+```bash
+make all
+```
+
+`make all` 先构建 WASM 和前端，再生成 `bin/cups-web`。联调时在根目录运行 `LISTEN_ADDR=:8090 go run ./cmd/server`，另开终端在 `frontend/` 运行 `bun run dev`。Vite 将 `/api` 代理到 8090 端口。
+
+### 联调文档转换库
+
+把 `cups-web`、`docconvert` 和 `docx2pdf-go` 放在同一个父目录。首次联调时，在该父目录创建工作区。
+
+```bash
+go work init ./cups-web ./docconvert ./docx2pdf-go
+```
+
+从 `cups-web` 根目录运行 `make test-docconvert-parity` 验证原生和 WASM 输出。用 `GOWORK=off` 验证发布时固定的模块版本。跨仓更新按 `docx2pdf-go`、`docconvert`、`cups-web` 的顺序推送，每一步在调用方用 `go get <模块>@<提交或标签>` 和 `go mod tidy` 更新版本与校验和。
 
 ## 常见开发任务
 
@@ -39,7 +57,7 @@
 
 1. **写安装脚本**：`scripts/driver/install-<name>.sh`。文件名里的 `<name>` 就是驱动的 canonical name，`Dockerfile` 的 `COPY scripts/driver/install-*.sh /opt/cups-drivers/scripts/` 会自动带上，无需改 Dockerfile。
 2. **遵守退出码约定**：`0` = 成功；**`3` = 当前架构不支持**（绝不能用 `exit 0` 糊过去，否则会写出 manifest、Web UI 假显示"已安装"）；其他非零 = 真失败。架构判断一律用 `dpkg --print-architecture`（**不要用 `dpkg-architecture`**，runtime 镜像没有 `dpkg-dev`）。
-3. **遵守单一 EXIT trap 约定**（只有需要现场编译 / 装编译依赖时才涉及）：整个脚本**只允许一个** `trap _cleanup EXIT`，临时目录清理和 `apt-get purge -y --auto-remove ${BUILD_DEPS}` 都写进 `_cleanup()` 的分支里；用 `CUPS_AIO` 环境变量（`driver-install` 会 `export CUPS_AIO=1`，Go 侧 `runDriverCommand` 也在 `cmd.Env` 里加了）区分"运行时容器内安装"与"构建期安装"。**AIO 模式下不要 `rm -rf /var/lib/apt/lists/*`**，否则装下一个驱动就没有 apt 索引了。
+3. **遵守单一 EXIT trap 约定**（只有需要现场编译 / 装编译依赖时才涉及）：整个脚本**只允许一个** `trap _cleanup EXIT`，临时目录清理和 `apt-get purge -y --auto-remove ${BUILD_DEPS}` 都写进 `_cleanup()` 的分支里；用 `CUPS_DRIVER_RUNTIME` 环境变量（`driver-install` 会 `export CUPS_DRIVER_RUNTIME=1`，Go 侧 `runDriverCommand` 也在 `cmd.Env` 里加了）区分"运行时容器内安装"与"构建期安装"。**CUPS runtime 模式下不要 `rm -rf /var/lib/apt/lists/*`**，否则装下一个驱动就没有 apt 索引了。
 4. **选对持久化通道**：
    - **deb 来源的驱动**（厂商 `.deb`、或 `apt-get install`）走**包级通道**：在下载成功之后、`dpkg -i` 之前加一行把 `.deb` 原件交接给 `driver-install` 归档 ——
      ```bash

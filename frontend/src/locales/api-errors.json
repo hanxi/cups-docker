@@ -92,24 +92,12 @@
     "pattern": "^未能为该打印机匹配到驱动。请在候选列表中手动选择，或确认建立 raw 队列（无驱动，将无法选择纸盒/双面，多数打印机会打出乱码）$"
   },
   {
-    "key": "api.libreoffice_is_not_installed_on_the_server_ask_an_administrator",
-    "pattern": "^服务器未安装 LibreOffice，无法转换 Office 文档。请联系管理员安装 LibreOffice。$"
-  },
-  {
     "key": "api.identity_card_mode_requires_exactly_2_files_front_and_back",
     "pattern": "^id card mode requires exactly 2 files \\(front and back\\)$"
   },
   {
     "key": "api.this_cups_installation_does_not_support_ipp_everywhere_no_everywhere",
     "pattern": "^当前 CUPS 不支持 IPP Everywhere（lpinfo -m 中无 everywhere 条目）$"
-  },
-  {
-    "key": "api.ghostscript_was_not_found_cannot_render_pdf_pages_as_images",
-    "pattern": "^ghostscript not found, cannot render PDF to images$"
-  },
-  {
-    "key": "api.ghostscript_pdfwrite_succeeded_with_font_errors",
-    "pattern": "^gs pdfwrite\\(([\\s\\S]*?)\\) succeeded but has font errors: ([\\s\\S]*?)$"
   },
   {
     "key": "api.the_original_file_was_not_found_it_may_have_been",
@@ -146,10 +134,6 @@
   {
     "key": "api.too_many_attempts_please_try_again_later",
     "pattern": "^too many attempts, please try again later$"
-  },
-  {
-    "key": "api.ghostscript_pdfwrite_produced_empty_output",
-    "pattern": "^gs pdfwrite\\(([\\s\\S]*?)\\) produced empty output: ([\\s\\S]*?)$"
   },
   {
     "key": "api.dpkg_i_failed_repairing_dependencies_with_apt_get_f_install",
@@ -208,10 +192,6 @@
     "pattern": "^lpoptions 报告 PPD 不存在——队列可能是 raw 模式$"
   },
   {
-    "key": "api.ghostscript_could_not_render_page",
-    "pattern": "^gs render page ([\\s\\S]*?) failed: ([\\s\\S]*?) - ([\\s\\S]*?)$"
-  },
-  {
     "key": "api.could_not_read_rendered_image",
     "pattern": "^failed to read rendered image: ([\\s\\S]*?)$"
   },
@@ -242,10 +222,6 @@
   {
     "key": "api.could_not_process_identity_card_files",
     "pattern": "^failed to process id card files$"
-  },
-  {
-    "key": "api.ghostscript_pdfwrite_failed",
-    "pattern": "^gs pdfwrite\\(([\\s\\S]*?)\\) failed: ([\\s\\S]*?) - ([\\s\\S]*?)$"
   },
   {
     "key": "api.mode_must_be_color_gray_or_lineart",
@@ -876,16 +852,8 @@
     "pattern": "^文件超出管理员设置的大小上限$"
   },
   {
-    "key": "api.libreoffice",
-    "pattern": "^libreoffice ([\\s\\S]*?)$"
-  },
-  {
     "key": "api.unknown_job_id",
     "pattern": "^unknown job id$"
-  },
-  {
-    "key": "api.ghostscript",
-    "pattern": "^ghostscript ([\\s\\S]*?)$"
   },
   {
     "key": "api.the_file_exceeds_the_administrator_s_page_limit",
@@ -1276,8 +1244,8 @@
     "pattern": "^invalid driver_options$"
   },
   {
-    "key": "api.img2pdf_could_not_compose_the_pdf",
-    "pattern": "^img2pdf 合成 PDF 失败: ([\\s\\S]*?)$"
+    "key": "api.scan_pdf_failed",
+    "pattern": "^(?:img2pdf 合成 PDF 失败|合成扫描 PDF 失败): ([\\s\\S]*?)$"
   },
   {
     "key": "api.the_file_and_files_fields_cannot_be_combined",
@@ -1474,5 +1442,89 @@
   {
     "key": "api.too_many_pending_requests",
     "pattern": "^too many pending requests$"
+  },
+  {
+    "key": "api.preprocess_requires_full",
+    "pattern": "^upload preprocessing is unavailable in Web Lite$"
+  },
+  {
+    "key": "api.print_prepared_without_preprocessing",
+    "pattern": "^Web Lite requires a prepared PDF without server preprocessing$"
+  },
+  {
+    "key": "api.invalid_preprocess_command",
+    "pattern": "^invalid uploadPreprocessCmd$"
+  },
+  {
+    "key": "api.preprocess_command_unavailable",
+    "pattern": "^uploadPreprocessCmd not accessible: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.preprocess_command_not_executable",
+    "pattern": "^uploadPreprocessCmd is not an executable file$"
+  },
+  {
+    "key": "api.invalid_preprocessing_timeout",
+    "pattern": "^invalid uploadPreprocessTimeoutSec$"
+  },
+  {
+    "key": "api.scan_device_in_use",
+    "pattern": "^该设备正在扫描,请稍后再试$"
+  },
+  {
+    "key": "api.scan_invalid_pages",
+    "pattern": "^pages 只支持 1\\.\\.([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_multipage_pdf_only",
+    "pattern": "^多页扫描只支持 PDF 输出$"
+  },
+  {
+    "key": "api.scan_output_dir_failed",
+    "pattern": "^创建临时页目录失败: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_page_missing",
+    "pattern": "^第 ([\\s\\S]*?) 页临时文件缺失: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_action_invalid",
+    "pattern": "^action 只支持 next / rescan / finish$"
+  },
+  {
+    "key": "api.scan_not_owner",
+    "pattern": "^无权操作该任务$"
+  },
+  {
+    "key": "api.scan_not_awaiting",
+    "pattern": "^任务当前不接受逐页指令$"
+  },
+  {
+    "key": "api.scan_action_expired",
+    "pattern": "^指令已过期,请刷新后重试$"
+  },
+  {
+    "key": "api.scan_maximum_reached",
+    "pattern": "^逐页扫描最多 ([\\s\\S]*?) 页，请完成当前任务$"
+  },
+  {
+    "key": "api.scan_action_unavailable",
+    "pattern": "^任务暂不可操作,请重试$"
+  },
+  {
+    "key": "api.scan_invalid_page",
+    "pattern": "^页码非法$"
+  },
+  {
+    "key": "api.scan_no_page_preview",
+    "pattern": "^该任务没有逐页预览$"
+  },
+  {
+    "key": "api.scan_page_not_ready",
+    "pattern": "^该页尚未扫描$"
+  },
+  {
+    "key": "api.scan_confirmation_timeout",
+    "pattern": "^等待换纸超时,任务已取消$"
   }
 ]

@@ -2,7 +2,7 @@
 
 简体中文 · [English](en/upload-preprocess.md)
 
-`/api/print`、`/api/convert`、`/api/preview-page` 都支持一个默认关闭的上传预处理：管理员填一个可执行脚本，请求带 `preprocess=true` 才在落盘后、类型识别前跑它，原地替换文件，再照原流程打印或回传字节。脚本没填、参数没带，行为跟现在完全一样。
+完整版支持管理员配置一个可执行脚本。在 `/api/print`、`/api/convert` 或 `/api/preview-page` 请求中传入 `preprocess=true` 时，服务端会在文件落盘后、识别类型前调用脚本，允许它在原路径替换文件。未配置脚本或未传入参数时沿用正常流程。
 
 > 第一版只支持一个脚本，不注册多个、不按编号选、不排队跑。参数值和状态字段都留了口子，以后扩展不用改调用方式，见文末「第一版和以后」。
 
@@ -55,15 +55,15 @@
 
 这里放了一个能直接用的单文件示例：[upload-preprocess-example.py](upload-preprocess-example.py)。它用 pikepdf 看「主图旁边有没有水印小图 + 留白 + /Link」，命中就把主图的原始 JPEG 不重编码地搬回原页、同目录临时文件加 `os.replace` 原子替换；认不出就一个字节不动、`exit 0`——0 只表示脚本正常结束，改没改由后端按前后字节数写日志。`chmod +x` 后把它的绝对路径填进 `upload_preprocess_cmd` 就行，不用 wrapper。后端传进来的唯一参数就是落盘文件的绝对路径。
 
-依赖 pikepdf 由部署方自己装好，本项目不带不装，`go.mod`、`Dockerfile` 都不为它改。Docker 官方镜像默认没有 pikepdf（AIO 镜像有 python3，仅 Web 镜像连 python3 都没有），用这个示例就基于官方镜像补装 `python3-pikepdf` 并把文件放进自己的镜像。缺依赖走 fail-open：照常打印、处理不生效，状态 `failed`。照着改自己的脚本时留好这几条：绝对路径、同目录唯一临时文件加清理、`os.replace` 原子替换、幂等、`MAX_PAGES` 保护；env 白名单、stderr、退出码、30 秒预算见上一节「脚本怎么被调用」。
+运行示例需要自行构建 **Web** 镜像，安装 Python 和 `python3-pikepdf`，并将可执行脚本放入镜像或以只读方式挂载到 Web 容器。脚本在 Web 进程所在环境运行。依赖缺失时状态为 `failed`，继续正常处理。请保留绝对路径、同目录唯一临时文件与清理逻辑、`os.replace` 原子替换、幂等处理及 `MAX_PAGES` 上限。环境变量、标准错误和超时规则见上一节。
 
 ## 三个调用点
 
 | 接口 | 位置 | 之后 |
 | --- | --- | --- |
 | `/api/print` | `saveUploadedFile` 落盘之后、`detectFileKind` 之前 | 正常识别类型、字体预检、转换并提交打印 |
-| `/api/convert` | `saveTempUpload` 之后、`detectFileKind` 之前 | PDF 默认原样回传（除非 `normalize=true`） |
-| `/api/preview-page` | `saveTempUpload` 之后、`fileHasPDFHeader` 之前 | gs 渲染单页 PNG |
+| `/api/convert` | `saveTempUpload` 之后、`detectFileKind` 之前 | 默认直接返回当前 PDF，按请求执行修复、水印、缩放或页面重排 |
+| `/api/preview-page` | `saveTempUpload` 之后、`fileHasPDFHeader` 之前 | Go 渲染单页 PNG |
 
 调用失败、超时、命令缺失都继续走原流程，预处理不新增 5xx 分支。
 
@@ -90,14 +90,13 @@
 
 ## 能不能用
 
-`GET /api/public-settings`（不用登录）返回布尔 `preprocessAvailable`：`upload_preprocess_cmd` 去空白后非空就是 `true`。响应不暴露脚本路径。客户端据此决定要不要显示「预处理」选项。以后做成多脚本时可以升级成列表，接口形状不变。
+公开接口 `GET /api/public-settings` 返回布尔值 `preprocessAvailable`。完整版配置了非空命令时返回 `true`，响应不包含脚本路径。Web Lite 固定返回 `false`，写入预处理设置返回 HTTP 501，打印时传入 `preprocess=true` 返回 HTTP 422。Lite 仅接收处理完的 PDF。
 
 ## 预览跟打印一致吗
 
-- 带参数的 `/api/convert`（或 `/api/preview-page`）拿回处理后的字节再渲染，就是所见即所得：脚本原地改临时文件，convert 的 PDF 分支 `outPath=inPath` 原样回传，preview 用同一份文件渲染。
-- 只给 `/api/print` 带 `preprocess=true` 不会改变任何预览：官方网页本地 `URL.createObjectURL` 预览服务端碰不到，预览是原件、打印是处理后的文件——服务端预处理都这样。要一致就得主动走 convert / preview 取回字节（官方「应用预处理」按钮就是这个模式）。
-- `/api/print-records/{id}/file` 下到的是处理后的文件（原地替换、路径不变）。
-- 「应用 GS 规范化」和「应用预处理」是两次独立转换，后点的那份会盖掉前一份的结果；两个按钮不用都点，要一起用就先规范化再去水印——规范化会重编码图像，可能破坏去水印脚本依赖的结构，所以别在去水印之后再用规范化。
+- 在完整版网页中，如需修复 PDF，请先修复。点击「应用预处理」并确认上传后，浏览器将当前 PDF（含已完成的修复）发送到 `/api/convert`。仅当响应头是 `X-Preprocess-Status: ok` 且收到非空 PDF 时才更新预览。超时、失败或结果未确认时保留当前 PDF。打印时提交预览用的 PDF，不再执行脚本。
+- API 调用方通过 `/api/preview-page` 只能得到单页 PNG。要保证预览和打印一致，请用 `/api/convert` 传入 `preprocess=true`，检查响应头，缓存返回的 PDF 供预览，再将这份 PDF 提交到 `/api/print` 并省略预处理参数。只在打印请求中启用预处理，浏览器本地预览不会随之更新。
+- `/api/print-records/{id}/file` 下载的是打印请求保存的文件。
 
 ## 大文件、超时怎么办
 

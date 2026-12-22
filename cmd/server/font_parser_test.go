@@ -10,15 +10,16 @@ import (
 	"unicode/utf16"
 )
 
-func TestParseFontMetadata_EmbeddedNotoSansSC(t *testing.T) {
-	if len(notoSansSCFont) == 0 {
-		t.Skip("embedded NotoSansSC font is empty")
+func TestParseFontMetadata_NotoSansSCAsset(t *testing.T) {
+	font, err := os.ReadFile(filepath.Join("assets", "fonts", "NotoSansSC.ttf"))
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	tmpDir := t.TempDir()
 	// 刻意命名为 1.ttf，模拟用户上传数字命名文件
 	fakeFilePath := filepath.Join(tmpDir, "1.ttf")
-	if err := os.WriteFile(fakeFilePath, notoSansSCFont, 0644); err != nil {
+	if err := os.WriteFile(fakeFilePath, font, 0644); err != nil {
 		t.Fatalf("failed to write test font file: %v", err)
 	}
 
@@ -33,6 +34,9 @@ func TestParseFontMetadata_EmbeddedNotoSansSC(t *testing.T) {
 	}
 	if meta.Format != "TTF" && meta.Format != "OTF" {
 		t.Errorf("expected format TTF or OTF, got %q", meta.Format)
+	}
+	if meta.PostScript != "NotoSansSC-Regular" {
+		t.Errorf("expected the bundled Regular face, got PostScript=%q", meta.PostScript)
 	}
 }
 

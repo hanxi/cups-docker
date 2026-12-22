@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hanxi/docconvert/photopdf"
 )
 
 // 用唯一颜色填充四个角，便于断言旋转后像素去了哪里。
@@ -100,7 +102,7 @@ func TestRotateRGBA180(t *testing.T) {
 func TestInvertRGBA(t *testing.T) {
 	m := image.NewRGBA(image.Rect(0, 0, 1, 1))
 	m.Pix[0], m.Pix[1], m.Pix[2], m.Pix[3] = 10, 20, 30, 255
-	invertRGBA(m)
+	photopdf.InvertRGBA(m)
 	if m.Pix[0] != 245 || m.Pix[1] != 235 || m.Pix[2] != 225 {
 		t.Errorf("invert = %d,%d,%d, want 245,235,225", m.Pix[0], m.Pix[1], m.Pix[2])
 	}

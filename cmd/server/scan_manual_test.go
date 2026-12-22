@@ -30,19 +30,18 @@ func TestIsAdfSource(t *testing.T) {
 // 起一个 goroutine 跑逐页流水线,主线程按步骤发 next/rescan/finish 指令。
 // 验证:页序、rescan 覆盖、finish 合成、确认态、临时目录清理。
 func TestManualScanPipelineNextRescanFinish(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	f := newFakeScanTools(t)
 	f.setOptions(t, "  --mode Color|Gray [Color]\n") // 不报 pdf,但逐页路径不依赖能力探测
 	out := filepath.Join(f.dir, "manual.pdf")
-	dir := out + ".tmp-" + "job123"
-	_ = dir
 
 	job := &scanJob{
-		id:         "job123",
-		logBuf:     &scanBuffer{},
-		status:     scanStatusRunning,
+		id:          "job123",
+		logBuf:      &scanBuffer{},
+		status:      scanStatusRunning,
 		manualPages: true,
-		token:      "init",
-		confirmCh:  make(chan pageCmd, 1),
+		token:       "init",
+		confirmCh:   make(chan string, 1),
 	}
 
 	type result struct {
@@ -96,19 +95,8 @@ func TestManualScanPipelineNextRescanFinish(t *testing.T) {
 	if n := strings.Count(calls, "--format=png"); n != 3 {
 		t.Fatalf("应扫 3 次(第1页+next第2页+rescan第2页), 实得 %d: %s", n, calls)
 	}
-	// img2pdf 参数顺序即页序,且只合成一次。
-	if n := strings.Count(calls, "img2pdf"); n != 1 {
-		t.Fatalf("应只合成一次, 实得 %d: %s", n, calls)
-	}
-	data := string(mustRead(t, out))
-	prev := -1
-	for i := 1; i <= 2; i++ {
-		at := strings.Index(data, "page-00"+string(rune('0'+i))+".png")
-		if at <= prev {
-			t.Fatalf("页序不对: %s", data)
-		}
-		prev = at
-	}
+	// 第 2 页被第三次采集的图像替换。
+	checkScannedPDF(t, mustRead(t, out), 36, 108)
 	// 临时目录已清理。
 	if _, err := os.Stat(job.pageDir); !os.IsNotExist(err) {
 		t.Fatalf("临时目录没清掉: %s", job.pageDir)
@@ -117,24 +105,32 @@ func TestManualScanPipelineNextRescanFinish(t *testing.T) {
 
 // 旧 token 发指令应被拒(handler 层逻辑由 token 换新保证;这里验证流水线不接受过期指令的入口约束)。
 func TestManualScanAwaitingFields(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	f := newFakeScanTools(t)
 	f.setOptions(t, "  --mode Color|Gray [Color]\n")
 	out := filepath.Join(f.dir, "one.pdf")
 	job := &scanJob{
 		id: "job456", logBuf: &scanBuffer{}, status: scanStatusRunning,
-		manualPages: true, token: "init", confirmCh: make(chan pageCmd, 1),
+		manualPages: true, token: "init", confirmCh: make(chan string, 1),
 	}
-	go runManualScanPipeline(context.Background(), job, "dev", "Color", 200, "Flatbed", 1, out)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runManualScanPipeline(t.Context(), job, "dev", "Color", 200, "Flatbed", 1, out)
+		done <- err
+	}()
 	waitStatus(t, job, scanStatusAwaiting)
 
+	scanJobsMu.Lock()
 	view := job.viewLocked()
+	scanJobsMu.Unlock()
 	if !view.ManualPages || view.Token == "" || view.PageCount != 1 || view.LeaseUntil == "" {
 		t.Fatalf("任务视图缺逐页字段: %+v", view)
 	}
 	// 清理:发 finish 让流水线退出。
 	sendCmd(t, job, "finish")
-	time.Sleep(200 * time.Millisecond)
-	_ = os.RemoveAll(job.pageDir)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // 设备互斥:同一设备只允许一个活动任务,第二个占位失败。
@@ -196,24 +192,17 @@ func waitStatus(t *testing.T, job *scanJob, want string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
 	t.Fatalf("等待状态 %q 超时,当前 %q", want, job.status)
 }
 
 func sendCmd(t *testing.T, job *scanJob, action string) {
 	t.Helper()
-	respCh := make(chan pageCmdResult, 1)
-	select {
-	case job.confirmCh <- pageCmd{action: action, respCh: respCh}:
-	case <-time.After(5 * time.Second):
-		t.Fatal("发指令超时")
-	}
-	select {
-	case res := <-respCh:
-		if !res.ok {
-			t.Fatalf("指令 %q 被拒: %s", action, res.message)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("等指令回执超时")
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	if !job.continueLocked(action) {
+		t.Fatalf("指令 %q 被拒，当前状态 %q", action, job.status)
 	}
 }
 
@@ -224,4 +213,43 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestManualScanLimitKeepsPagesAvailableForFinish(t *testing.T) {
+	job := &scanJob{
+		status: scanStatusAwaiting, pageCount: maxScanPages, token: "current",
+		confirmCh: make(chan string, 1),
+	}
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	if job.continueLocked("next") || job.status != scanStatusAwaiting || job.token != "current" {
+		t.Fatal("达到页数上限后应保留当前任务和令牌")
+	}
+	if !job.continueLocked("finish") || job.status != scanStatusFinalizing || job.token != "" {
+		t.Fatal("达到页数上限后仍应允许合成")
+	}
+	if job.continueLocked("finish") {
+		t.Fatal("不能重复合成")
+	}
+}
+
+func TestCancelManualScanWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job := &scanJob{
+		id: t.Name(), status: scanStatusAwaiting, token: "current",
+		leaseUntil: time.Now().Add(scanAwaitLease), cancel: cancel,
+	}
+	scanJobsMu.Lock()
+	scanJobs[job.id] = job
+	scanJobsMu.Unlock()
+	if !cancelScanJob(job.id) {
+		t.Error("等待换纸时应允许取消")
+	}
+	scanJobsMu.Lock()
+	defer scanJobsMu.Unlock()
+	delete(scanJobs, job.id)
+	if ctx.Err() == nil || job.status != scanStatusCancelled || job.token != "" || !job.leaseUntil.IsZero() {
+		t.Fatal("取消后应停止流水线、清除令牌和租约")
+	}
 }

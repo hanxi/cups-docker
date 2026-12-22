@@ -21,26 +21,8 @@ import (
 // 端到端(handler 层):走真实路由 + 假 scanimage,验证平板逐页确认的完整 HTTP 链路:
 // 提交 → 轮询 awaiting → next → finish → 下载,以及 token 幂等、设备互斥。
 func TestManualScanHTTPEndToEnd(t *testing.T) {
-	// 假 scanimage:-L 列出一台平板设备;-A 只报 mode(不报 pdf);扫描出 PNG。
+	requireNativeDocumentPreparation(t)
 	fake := newFakeScanTools(t)
-	fake.setOptions(t, "  --mode Color|Gray [Color]\n")
-	// 重写假 scanimage:支持 -L 列设备、-A 选项、正常扫描出 PNG。
-	// 设备行里的反引号用 shell printf 的 \140 生成,避免 Go 源码反引号冲突。
-	scanPath := filepath.Join(fake.dir, "scanimage")
-	script := "#!/bin/sh\n" +
-		"echo \"scanimage $@\" >> \"$CALL_LOG\"\n" +
-		"if [ \"$1\" = \"-L\" ]; then\n" +
-		"  printf \"device \\\\140fake:flatbed' is a Fake flatbed scanner\\n\"\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"if [ \"$1\" = \"-A\" ]; then cat \"$OPT_FILE\"; exit 0; fi\n" +
-		"out=\"\"\nprev=\"\"\n" +
-		"for a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\n" +
-		"[ -n \"$out\" ] || exit 1\n" +
-		"printf 'PNG-PAGE' > \"$out\"\n"
-	if err := os.WriteFile(scanPath, []byte(script), 0755); err != nil {
-		t.Fatal(err)
-	}
 
 	// 建 store + 注入 session。
 	s, user := scheduledTestStore(t)
@@ -111,13 +93,27 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 		t.Fatalf("错误 token 应 409, 得 %d", code)
 	}
 
+	code, data = do("GET", jobPath+"/pages/1/preview", "")
+	if code != http.StatusOK || !bytes.HasPrefix(data, []byte("\x89PNG")) {
+		t.Fatalf("第一页预览无效，状态 %d", code)
+	}
+
 	// 4. 用真 token 发 next → 第 2 页。
+	firstToken := view.Token
 	code, data = do("POST", jobPath+"/continue", `{"action":"next","token":"`+view.Token+`"}`)
 	if code != http.StatusOK {
 		t.Fatalf("next 应 200, 得 %d: %s", code, data)
 	}
+	var accepted scanJobView
+	if err := json.Unmarshal(data, &accepted); err != nil || accepted.Status != scanStatusRunning || accepted.Token != "" || accepted.LeaseUntil != "" {
+		t.Fatalf("接收 next 后应立即退出等待状态: %s", data)
+	}
+	code, _ = do("POST", jobPath+"/continue", `{"action":"next","token":"`+firstToken+`"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("已使用的 token 应返回 409, 得 %d", code)
+	}
 	waitHTTP(t, do, jobPath, "awaiting_page", &view)
-	if view.PageCount != 2 {
+	if view.PageCount != 2 || view.Token == "" || view.Token == firstToken {
 		t.Fatalf("next 后应 2 页, 实得 %d", view.PageCount)
 	}
 
@@ -126,6 +122,9 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("finish 应 200, 得 %d: %s", code, data)
 	}
+	if err := json.Unmarshal(data, &accepted); err != nil || accepted.Status != scanStatusFinalizing {
+		t.Fatalf("接收 finish 后应立即合成: %s", data)
+	}
 	waitHTTP(t, do, jobPath, "succeeded", &view)
 
 	// 6. 下载文件应为 PDF,且是 2 页合成产物。
@@ -133,13 +132,7 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 	if code != http.StatusOK || !bytes.Contains(data, []byte("%PDF")) {
 		t.Fatalf("下载应返回 PDF, 得 %d: %q", code, data)
 	}
-	// 假 img2pdf 把参数写进产物,应含 page-001 与 page-002,不含 page-003。
-	if !bytes.Contains(data, []byte("page-001.png")) || !bytes.Contains(data, []byte("page-002.png")) {
-		t.Fatalf("合成页不对: %q", data)
-	}
-	if bytes.Contains(data, []byte("page-003.png")) {
-		t.Fatalf("不该有第 3 页: %q", data)
-	}
+	checkScannedPDF(t, data, 36, 72)
 
 	// 6b. 实际页数应写回 scan_records,前端历史才能显示"N 页"。
 	err := s.WithTx(context.Background(), true, func(tx *sql.Tx) error {

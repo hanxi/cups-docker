@@ -5,7 +5,6 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strconv"
 	"testing"
 
@@ -45,9 +44,10 @@ func servePreview(t *testing.T, data []byte, page string) *httptest.ResponseReco
 }
 
 func TestPreviewPageRendersPNG(t *testing.T) {
-	if _, err := exec.LookPath("gs"); err != nil {
-		t.Skipf("gs not available: %v", err)
+	if webLite {
+		t.Skip("native preview is disabled in Web Lite")
 	}
+	t.Setenv("PATH", t.TempDir())
 	data := twoPagePDF(t)
 	for _, page := range []string{"", "2"} {
 		rec := servePreview(t, data, page)
@@ -71,6 +71,9 @@ func TestPreviewPageRendersPNG(t *testing.T) {
 }
 
 func TestPreviewPageRejectsInvalidInput(t *testing.T) {
+	if webLite {
+		t.Skip("native preview is disabled in Web Lite")
+	}
 	pdf := twoPagePDF(t)
 	cases := []struct {
 		name string

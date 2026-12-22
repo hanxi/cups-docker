@@ -91,13 +91,13 @@
             color="primary"
             icon="i-lucide-play"
             :loading="starting || currentJob?.status === 'running'"
-            :disabled="!form.device"
+            :disabled="!form.device || scanActive"
             @click="startScan"
           >
             {{ currentJob?.status === 'running' ? t('ui.scanning') : t('ui.start_scanning') }}
           </UButton>
           <UButton
-            v-if="currentJob?.status === 'running'"
+            v-if="currentJob?.status === 'running' || currentJob?.status === 'awaiting_page'"
             size="sm"
             color="error"
             variant="ghost"
@@ -243,6 +243,8 @@ const deviceProbes = ref({})
 const records = ref([])
 const loadingRecords = ref(false)
 const currentJob = ref(null)
+const isActiveScan = status => ['running', 'awaiting_page', 'finalizing'].includes(status)
+const scanActive = computed(() => isActiveScan(currentJob.value?.status))
 const starting = ref(false)
 const confirming = ref(false)
 const previewTick = ref(0)
@@ -493,6 +495,7 @@ async function loadRecords() {
 }
 
 async function startScan() {
+  if (starting.value || scanActive.value) return
   if (!form.value.device) { toast.add({ title: t('ui.select_a_device'), color: 'warning' }); return }
   // 自定义 dpi:与后端 parseResolution 相同区间校验,非法时阻止提交(issue #114)
   let resolution = form.value.resolution
@@ -559,11 +562,12 @@ function pollJob(jobId) {
       const resp = await apiFetch(`/api/scan/jobs/${jobId}`, {}, () => emit('logout'))
       if (resp.ok) {
         const view = await resp.json()
+        if (currentJob.value?.id !== jobId) return
         currentJob.value = view
         if (view.status === 'awaiting_page' && view.pageCount !== prevPageCount) previewTick.value++
         prevPageCount = view.pageCount
         // 只有终态才停轮询;awaiting_page / finalizing 都要继续。
-        const active = ['running', 'awaiting_page', 'finalizing'].includes(view.status)
+        const active = isActiveScan(view.status)
         if (!active) {
           clearTimer()
           localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
@@ -571,6 +575,7 @@ function pollJob(jobId) {
           return
         }
       } else if (resp.status === 404) {
+        currentJob.value = null
         clearTimer()
         localStorage.removeItem(ACTIVE_SCAN_JOB_KEY)
         return
@@ -587,7 +592,7 @@ let prevPageCount = 0
 
 // 发逐页确认指令(next/rescan/finish)。
 async function sendContinue(action) {
-  if (!currentJob.value || confirming.value) return
+  if (currentJob.value?.status !== 'awaiting_page' || confirming.value) return
   confirming.value = true
   try {
     const resp = await apiFetch(`/api/scan/jobs/${currentJob.value.id}/continue`, {
@@ -660,7 +665,7 @@ onMounted(async () => {
       const resp = await apiFetch(`/api/scan/jobs/${saved}`, {}, () => emit('logout'))
       if (resp.ok) {
         const view = await resp.json()
-        const active = ['running', 'awaiting_page', 'finalizing'].includes(view.status)
+        const active = isActiveScan(view.status)
         if (active) {
           currentJob.value = view
           prevPageCount = view.pageCount || 0

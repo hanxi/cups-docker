@@ -40,4 +40,4 @@ src/
 └── index.css            # 全局样式
 ```
 
-更详细的架构和 API 约定见仓库根目录的 [AGENTS.md](../AGENTS.md)。
+代码位置和开发约定见[开发约定](../docs/conventions.md)。

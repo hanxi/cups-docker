@@ -24,6 +24,7 @@ import (
 // Check the conversion response that the browser saves/previews and then uploads
 // as a PDF, rather than relying on a client-supplied flag about its layout.
 func TestConvertedPhotoFillPDF(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	s, _ := scheduledTestStore(t)
 	previous := appStore
 	appStore = s
@@ -166,6 +167,7 @@ func TestPhotoFillScalingFallback(t *testing.T) {
 }
 
 func TestAutoPhotoOrientation(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir
@@ -315,6 +317,7 @@ func TestAutoPhotoOrientation(t *testing.T) {
 }
 
 func TestConvertedPhotoPrintReprintAndSchedule(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	s, user := scheduledTestStore(t)
 	previousStore, previousDir := appStore, uploadDir

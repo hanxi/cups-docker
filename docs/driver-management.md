@@ -1,6 +1,6 @@
 # 驱动管理深度说明
 
-> 本文档是 [AGENTS.md](../AGENTS.md)「驱动管理」章节的深度补充，收录持久化原理、白名单翻车案例、EXIT trap 约定由来、架构探测历史、上传机制与 `lpinfo` 解析细节。规则速查（目录约定表、退出码表、ALLOW/DENY 速查）请回 AGENTS.md。
+> 本文介绍驱动持久化、安装与恢复、架构探测、上传和打印机发现。
 
 相关文件：`cmd/server/driver_handlers.go`、`cmd/server/driver_registry.go`、`scripts/driver/*.sh`、`frontend/src/views/DriversView.vue`（前端「驱动」页，路由 `/drivers`，仅 admin 可见）。
 
@@ -11,7 +11,7 @@
 **文件级通道**（非包来源的驱动：源码编译 / 手工 cp / unzip / 固件生成）：
 
 1. 安装前对 `MONITORED_DIRS` 做 `find \( -type f -o -type l \)` 快照（`/usr/lib/cups`、`/usr/share/cups`、`/usr/share/ppd`、`/lib/firmware`、`/usr/share/foomatic`，外加探测到的 multiarch 目录 `/usr/lib/<triplet>`），同时 `dpkg-query -W` 记录包名+版本
-2. 跑 `install-<name>.sh`（`export CUPS_AIO=1` + `export DRIVER_PKG_DIR=<交接目录>`）
+2. 跑 `install-<name>.sh`（`export CUPS_DRIVER_RUNTIME=1` + `export DRIVER_PKG_DIR=<交接目录>`）
 3. 安装后再快照，`comm -13` 求出新增文件；再把"本次新装的 dpkg 包"（`dpkg -L` 展开）里**通过白名单的**文件也并进来
 4. 路径白名单 + baseline 归属守卫过滤 → 减去被跳过的包所拥有的文件 → 减去已归档 `.deb` 覆盖的文件 → 逐个 `cp -aT` 到 `/opt/cups-drivers/data/<driver>/<绝对路径>` → 写 `manifest.txt` + `metadata.txt` → `ldconfig`
 5. 容器重启时 `entrypoint.sh` 第一步跑 `restore-drivers`，逐行读 manifest，`mkdir -p` 父目录后 `cp -aT --remove-destination` 回系统路径，最后 `ldconfig`
@@ -33,7 +33,7 @@ Layer A 是最可靠的：它拿到的是 apt **真正要装的那批 deb 文件
 >
 > 🚫 厂商脚本的交接行必须写成 `[ -n "${DRIVER_PKG_DIR:-}" ] && cp -a "$DEB" "$DRIVER_PKG_DIR/" 2>/dev/null || true` —— **不新增 `trap`**（不碰"只允许一个 EXIT trap"约定）、**`|| true`**（不改变 `0/3/其他` 的退出码语义）、变量未设置时行为与以前完全一致（构建期或手工执行仍可用）。
 
-**归档剪枝**用两个"天然正确"的条件，不需要遍历依赖闭包：① 包在 `install-*.sh` 退出后**仍处于 installed 状态**（AIO 编译型脚本会在自己的 EXIT trap 里 `apt-get purge --auto-remove` 掉工具链 → 自动被剪掉，无需维护列表）；② 包**不在 `baseline-packages.txt` 里**（绝不归档镜像自带组件，否则 restore 时会把系统组件降级）。再叠一层包名 DENY 作为"purge 失败时"的第二道保险。
+**归档剪枝**用两个"天然正确"的条件，不需要遍历依赖闭包：① 包在 `install-*.sh` 退出后**仍处于 installed 状态**（CUPS runtime 编译型脚本会在自己的 EXIT trap 里 `apt-get purge --auto-remove` 掉工具链 → 自动被剪掉，无需维护列表）；② 包**不在 `baseline-packages.txt` 里**（绝不归档镜像自带组件，否则 restore 时会把系统组件降级）。再叠一层包名 DENY 作为"purge 失败时"的第二道保险。
 
 ## ⚠️ 为什么 dpkg 来源必须走包级通道（9 个驱动的实测结果）
 
@@ -107,7 +107,7 @@ Layer A 是最可靠的：它拿到的是 apt **真正要装的那批 deb 文件
 
 ## ⚠️ manifest 白名单：为什么必须存在，且三处都要有
 
-老实现对 dpkg 来源的文件**完全没过滤**——AIO 模式下编译型驱动会现场 `apt-get install build-essential`，于是 `gcc` / `binutils` / `libc6-dev` 全被算作"新装包"，`/usr/bin/gcc`、`/usr/share/man/**`、`/etc/**` 一股脑写进 manifest。而 `driver-remove` 是**按 manifest 逐条 `rm -f`** 的：**卸载一次驱动就把系统 gcc/binutils 和一堆系统库删了，容器直接残废。** `restore-drivers` 同理会用几个月前的旧二进制 `cp -a` 覆盖系统当前文件。
+老实现对 dpkg 来源的文件**完全没过滤**——CUPS runtime 模式下编译型驱动会现场 `apt-get install build-essential`，于是 `gcc` / `binutils` / `libc6-dev` 全被算作"新装包"，`/usr/bin/gcc`、`/usr/share/man/**`、`/etc/**` 一股脑写进 manifest。而 `driver-remove` 是**按 manifest 逐条 `rm -f`** 的：**卸载一次驱动就把系统 gcc/binutils 和一堆系统库删了，容器直接残废。** `restore-drivers` 同理会用几个月前的旧二进制 `cp -a` 覆盖系统当前文件。
 
 现在 `driver-install.sh` / `driver-remove.sh` / `restore-drivers.sh` **三个脚本各有一份同样的白名单**（函数名分别是 `_is_monitored_path` / `_is_removable_path` / `_is_restorable_path`），规则完全一致：
 
@@ -120,16 +120,16 @@ Layer A 是最可靠的：它拿到的是 apt **真正要装的那批 deb 文件
 
 **🚫 不要因为"install 侧已经过滤了"就删掉 remove / restore 侧的守卫。** 跑过旧版本的用户手上已经存在**被污染的 `.drivers` 快照**，那些老 manifest 里就躺着 `/usr/bin/gcc`。remove/restore 两侧的守卫是给这批存量快照兜底的，必须**永久保留**；命中时的行为是**只告警并跳过，绝不 `rm` / 绝不 `cp`**，并在结尾汇总 `skipped_count`。
 
-## ⚠️ AIO 编译脚本的「单一 EXIT trap」约定
+## ⚠️ CUPS runtime 编译脚本的「单一 EXIT trap」约定
 
-bash 对同一信号**只保留最后一次注册的 handler**。老实现里编译型脚本注册了两个 `trap ... EXIT`（一个卸载 AIO 编译依赖、一个删临时构建目录），后注册的直接把前一个覆盖掉，两种翻车都真实发生过：
+bash 对同一信号**只保留最后一次注册的 handler**。老实现里编译型脚本注册了两个 `trap ... EXIT`（一个卸载运行时编译依赖、一个删临时构建目录），后注册的直接把前一个覆盖掉，两种翻车都真实发生过：
 
-- `install-canon-capt.sh` / `install-foo2zjs-firmware.sh`：**AIO 清理 trap 被覆盖** → `build-essential` / `gcc` 永不卸载 → 被 `driver-install` 当成"新装包"，整条工具链的文件（在加白名单之前）被写进 manifest → 卸载驱动时删掉系统 gcc
+- `install-canon-capt.sh` / `install-foo2zjs-firmware.sh`：**运行时依赖清理 trap 被覆盖** → `build-essential` / `gcc` 永不卸载 → 被 `driver-install` 当成"新装包"，整条工具链的文件（在加白名单之前）被写进 manifest → 卸载驱动时删掉系统 gcc
 - `install-escpr2.sh`：**删临时目录的 trap 被覆盖** → 几十 MB 的构建目录泄漏在容器 `/tmp`
 
-现在这三个脚本统一成**全局唯一一个** `trap _cleanup EXIT`，`_cleanup()` 内部按分支做所有清理（`rm -rf "${BUILD_DIR}"` + `_AIO_DEPS_INSTALLED=1` 时 `apt-get purge -y --auto-remove ${BUILD_DEPS}`），并且 `local rc=$?` / `return $rc` 保住原退出码。**新增编译型驱动脚本时必须遵守这条约定**：一个脚本只允许一个 EXIT trap，所有清理写进那个函数里。
+现在这三个脚本统一成**全局唯一一个** `trap _cleanup EXIT`，`_cleanup()` 内部按分支做所有清理（`rm -rf "${BUILD_DIR}"` + `_RUNTIME_DEPS_INSTALLED=1` 时 `apt-get purge -y --auto-remove ${BUILD_DEPS}`），并且 `local rc=$?` / `return $rc` 保住原退出码。**新增编译型驱动脚本时必须遵守这条约定**：一个脚本只允许一个 EXIT trap，所有清理写进那个函数里。
 
-另一条相关约定：`_cleanup` 里 AIO 模式下**只 `apt-get clean`，绝不 `rm -rf /var/lib/apt/lists/*`**。运行中的容器清掉 apt 索引后，紧接着装第二个驱动就会因为没有包索引而 `apt-get install` 失败（"连续装两个驱动直接翻车"）。各 `install-*.sh` 末尾清索引的语句也统一加了 `if [ "${CUPS_AIO:-0}" != "1" ]` 守卫——只有构建期才为省体积清。
+另一条相关约定：`_cleanup` 里 CUPS runtime 模式下**只 `apt-get clean`，绝不 `rm -rf /var/lib/apt/lists/*`**。运行中的容器清掉 apt 索引后，紧接着装第二个驱动就会因为没有包索引而 `apt-get install` 失败（"连续装两个驱动直接翻车"）。各 `install-*.sh` 末尾清索引的语句也统一加了 `if [ "${CUPS_DRIVER_RUNTIME:-0}" != "1" ]` 守卫——只有构建期才为省体积清。
 
 ## 退出码约定的由来
 

@@ -16,13 +16,13 @@ const (
 )
 
 const (
-	SettingRetentionDays  = "retention_days"
-	SettingSaveHistory    = "save_history"
-	SettingMaxPagesPerJob = "max_pages_per_job"
-	SettingMaxUploadBytes = "max_upload_bytes"
-	SettingCustomCSS      = "custom_css"
-	SettingGuestMode      = "guest_mode"
-	SettingAllowFontFallback = "allow_font_fallback"
+	SettingRetentionDays              = "retention_days"
+	SettingSaveHistory                = "save_history"
+	SettingMaxPagesPerJob             = "max_pages_per_job"
+	SettingMaxUploadBytes             = "max_upload_bytes"
+	SettingCustomCSS                  = "custom_css"
+	SettingGuestMode                  = "guest_mode"
+	SettingAllowFontFallback          = "allow_font_fallback"
 	SettingUploadPreprocessCmd        = "upload_preprocess_cmd"
 	SettingUploadPreprocessTimeoutSec = "upload_preprocess_timeout_sec"
 )

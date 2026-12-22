@@ -27,7 +27,7 @@ import (
 // (缺省 "scans")解析并 MkdirAll。所有下载 / 删除都通过 os.OpenInRoot 收敛在
 // 此目录内,阻挡路径穿越攻击(scan_registry.go 中声明为包级变量)。
 
-// 支持的输出格式白名单——枚举后既能防止用户注入奇怪值给 scanimage / gs,
+// 支持的输出格式白名单——枚举后既能防止用户注入奇怪值给 scanimage,
 // 又能一处修改统一 UI / 后端。
 var supportedScanFormats = map[string]bool{
 	"png":  true,
@@ -290,11 +290,14 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	job := registerScanJob(jobID, recordID, sess.UserID, device, mode, dpi, source, format, pages, outputPath, filename, manualPages, runFn)
 
+	scanJobsMu.Lock()
+	token := job.token
+	scanJobsMu.Unlock()
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{
 		"jobId":    job.id,
 		"recordId": recordID,
 		"filename": filename,
-		"token":    job.token,
+		"token":    token,
 		"manual":   manualPages,
 	})
 }
@@ -328,7 +331,7 @@ func runScanPipeline(ctx context.Context, logBuf *scanBuffer, device, mode strin
 //   - png / jpeg: 直接让 scanimage 一次出图。
 //   - pdf:       后端在 -A 里自报支持 --format=pdf 时一次调用直出(可含多页),
 //     这条路径不走循环以免断流;否则按 pages 发起多次独立 scanimage 调用出临时 PNG,
-//     再由 img2pdf 一次合成(参数顺序即页序),最后删临时 PNG。
+//     再由 Go 按页序和 DPI 合成 PDF，最后删除临时 PNG。
 func runScanPipelineWithPages(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string,
 	pages int, progress scanProgressFunc) (int64, error) {
 	if pages < 1 {
@@ -343,7 +346,7 @@ func runScanPipelineWithPages(ctx context.Context, logBuf *scanBuffer, device, m
 		// 能力探测驱动,不按设备名/来源做特例:后端不报 format 就沿用既有路径。
 		opts, _, optsErr := listScanOptions(ctx, device)
 		if optsErr != nil {
-			fmt.Fprintf(logBuf, "warn: 能力探测失败,回退 img2pdf: %v\n", optsErr)
+			fmt.Fprintf(logBuf, "warn: 能力探测失败,回退到 PNG 合成 PDF: %v\n", optsErr)
 		}
 		if optsErr == nil && scanSupportsNativeFormat(opts, "pdf") {
 			fmt.Fprintf(logBuf, "note: 后端支持 --format=pdf,一次调用直出\n")
@@ -378,7 +381,7 @@ func runScanPipelineWithPages(ctx context.Context, logBuf *scanBuffer, device, m
 				progress(i+1, pages)
 			}
 		}
-		if err := runImg2pdfPNGs2PDF(ctx, logBuf, tmpPNGs, outputPath); err != nil {
+		if err := writeScanPDF(ctx, tmpPNGs, outputPath, dpi); err != nil {
 			_ = os.Remove(outputPath)
 			return 0, err
 		}
@@ -423,7 +426,9 @@ func isAdfSource(source string) bool {
 func runManualScanPipeline(ctx context.Context, job *scanJob, device, mode string, dpi int, source string,
 	pages int, outputPath string) (int64, error) {
 	pageDir := fmt.Sprintf("%s.tmp-%s", outputPath, job.id)
+	scanJobsMu.Lock()
 	job.pageDir = pageDir
+	scanJobsMu.Unlock()
 	if err := os.MkdirAll(pageDir, 0o755); err != nil {
 		return 0, fmt.Errorf("创建临时页目录失败: %w", err)
 	}
@@ -444,70 +449,34 @@ func runManualScanPipeline(ctx context.Context, job *scanJob, device, mode strin
 		return nil
 	}
 
-	// 进入等待确认态:刷新 token、设置租约。
-	enterAwaiting := func() {
+	n := 1
+	for {
+		if err := scanOne(n); err != nil {
+			return 0, err
+		}
 		scanJobsMu.Lock()
+		if err := ctx.Err(); err != nil {
+			scanJobsMu.Unlock()
+			return 0, err
+		}
 		job.status = scanStatusAwaiting
 		job.token = randomToken()
 		job.leaseUntil = time.Now().Add(scanAwaitLease)
 		scanJobsMu.Unlock()
-		fmt.Fprintf(job.logBuf, "note: 第 %d 页已保存,请换好纸后点「下一页」,或点「完成」结束\n", job.pageCount)
-	}
+		fmt.Fprintf(job.logBuf, "note: 第 %d 页已保存,请换好纸后点「下一页」,或点「完成」结束\n", n)
 
-	// 等待用户指令。token 校验已由 continue handler 完成(并在发指令时换新)。
-	// 返回 action;ctx 取消/租约到期返回空串。
-	waitCmd := func() string {
+		var action string
 		select {
 		case <-ctx.Done():
-			return ""
-		case cmd := <-job.confirmCh:
-			cmd.respCh <- pageCmdResult{ok: true}
-			return cmd.action
-		}
-	}
-
-	n := 1
-	if err := scanOne(n); err != nil {
-		return 0, err
-	}
-	enterAwaiting()
-
-	for {
-		action := waitCmd()
-		if action == "" { // ctx 取消或超时
 			return 0, ctx.Err()
+		case action = <-job.confirmCh:
 		}
-
 		switch action {
 		case "next":
-			scanJobsMu.Lock()
-			job.status = scanStatusRunning
-			job.leaseUntil = time.Time{}
-			scanJobsMu.Unlock()
 			n++
-			if n > maxScanPages {
-				return 0, fmt.Errorf("逐页扫描最多 %d 页", maxScanPages)
-			}
-			if err := scanOne(n); err != nil {
-				return 0, err
-			}
-			enterAwaiting()
-
 		case "rescan":
-			scanJobsMu.Lock()
-			job.status = scanStatusRunning
-			job.leaseUntil = time.Time{}
-			scanJobsMu.Unlock()
-			if err := scanOne(n); err != nil { // 覆盖 pagePath(n)
-				return 0, err
-			}
-			enterAwaiting()
-
+			// 使用原页码，覆盖本页。
 		case "finish":
-			scanJobsMu.Lock()
-			job.status = scanStatusFinalizing
-			job.leaseUntil = time.Time{}
-			scanJobsMu.Unlock()
 			fmt.Fprintf(job.logBuf, "note: 正在合成 %d 页 PDF\n", n)
 
 			// 校验:页数非空、1..n 连续(文件都在)。
@@ -519,7 +488,8 @@ func runManualScanPipeline(ctx context.Context, job *scanJob, device, mode strin
 				}
 				paths = append(paths, p)
 			}
-			if err := runImg2pdfPNGs2PDF(ctx, job.logBuf, paths, outputPath); err != nil {
+			if err := writeScanPDF(ctx, paths, outputPath, dpi); err != nil {
+				_ = os.Remove(outputPath)
 				return 0, err
 			}
 			updateScanJobProgress(job, n, n)
@@ -655,32 +625,6 @@ func limitScanDimensionMM(opt ScanOption, limit float64) (string, bool) {
 	return strconv.FormatFloat(limit, 'f', -1, 64), true
 }
 
-// runImg2pdfPNG2PDF 用 img2pdf 把单张 PNG 无损嵌入 PDF 容器。
-//
-// 此前走 gs -sDEVICE=pdfwrite,但 Ghostscript 输入只支持 PostScript / PDF,
-// 读不了任何位图:PNG 二进制被按 PostScript 语法解析,必然报
-// "/syntaxerror in (binary token)" 并以 exit 1 结束(issue #114)。img2pdf
-// 是专为「图片 → PDF」设计的工具,不重新编码、无损嵌入。
-// MVP 阶段不做 OCR,产物为无文字层的光栅 PDF,与原设计意图一致。
-func runImg2pdfPNG2PDF(ctx context.Context, logBuf *scanBuffer, pngPath, pdfPath string) error {
-	return runImg2pdfPNGs2PDF(ctx, logBuf, []string{pngPath}, pdfPath)
-}
-
-// runImg2pdfPNGs2PDF 按传入顺序把多张 PNG 合成一个多页 PDF。img2pdf 的
-// 输入参数顺序就是页序,不按文件名排序。
-func runImg2pdfPNGs2PDF(ctx context.Context, logBuf *scanBuffer, pngPaths []string, pdfPath string) error {
-	args := append([]string{}, pngPaths...)
-	args = append(args, "-o", pdfPath)
-	cmd := exec.CommandContext(ctx, "img2pdf", args...)
-	cmd.Stdout = logBuf
-	cmd.Stderr = logBuf
-	fmt.Fprintf(logBuf, "$ img2pdf %s\n", strings.Join(args, " "))
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("img2pdf 合成 PDF 失败: %w", err)
-	}
-	return nil
-}
-
 // ------------------------------------------------------------------
 // GET /api/scan/jobs/{id}  —— 查询扫描任务状态(轮询)
 // ------------------------------------------------------------------
@@ -731,7 +675,7 @@ func scanContinueJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 在锁内校验 owner/状态/token,并换新 token 作废旧 token。
+	// 在锁内校验 owner/状态/token，并在响应前切换状态。
 	scanJobsMu.Lock()
 	job, ok := scanJobs[id]
 	if !ok {
@@ -754,37 +698,19 @@ func scanContinueJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "指令已过期,请刷新后重试")
 		return
 	}
-	oldToken := job.token
-	job.token = randomToken() // 立即作废旧 token,防重复提交
-	view := *job.viewLocked()
-	scanJobsMu.Unlock()
-
-	// 发指令给流水线并等回执。awaiting 态流水线一定在 select 上等,confirmCh 缓冲 1 不会阻塞。
-	respCh := make(chan pageCmdResult, 1)
-	cmd := pageCmd{action: req.Action, token: oldToken, respCh: respCh}
-	select {
-	case job.confirmCh <- cmd:
-	case <-time.After(5 * time.Second):
-		// 流水线没在等(异常),回滚 token 让状态可恢复。
-		scanJobsMu.Lock()
-		if job.token != oldToken {
-			job.token = oldToken
-		}
+	if req.Action == "next" && job.pageCount >= maxScanPages {
+		scanJobsMu.Unlock()
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("逐页扫描最多 %d 页，请完成当前任务", maxScanPages))
+		return
+	}
+	if !job.continueLocked(req.Action) {
 		scanJobsMu.Unlock()
 		writeJSONError(w, http.StatusConflict, "任务暂不可操作,请重试")
 		return
 	}
-
-	select {
-	case res := <-respCh:
-		if !res.ok {
-			writeJSONError(w, http.StatusConflict, res.message)
-			return
-		}
-		writeJSON(w, view)
-	case <-time.After(5 * time.Second):
-		writeJSONError(w, http.StatusGatewayTimeout, "处理超时,请查询任务状态")
-	}
+	view := job.viewLocked()
+	scanJobsMu.Unlock()
+	writeJSON(w, view)
 }
 
 // ------------------------------------------------------------------
@@ -805,20 +731,22 @@ func scanPagePreviewHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	scanJobsMu.Lock()
 	job, ok := scanJobs[id]
-	scanJobsMu.Unlock()
 	if !ok {
+		scanJobsMu.Unlock()
 		writeJSONError(w, http.StatusNotFound, "任务不存在或已过期")
 		return
 	}
-	if sess.Role != store.RoleAdmin && job.userID != sess.UserID {
+	pageDir, owner := job.pageDir, job.userID
+	scanJobsMu.Unlock()
+	if sess.Role != store.RoleAdmin && owner != sess.UserID {
 		writeJSONError(w, http.StatusForbidden, "无权访问该任务")
 		return
 	}
-	if job.pageDir == "" {
+	if pageDir == "" {
 		writeJSONError(w, http.StatusNotFound, "该任务没有逐页预览")
 		return
 	}
-	f, err := os.Open(filepath.Join(job.pageDir, fmt.Sprintf("page-%03d.png", n)))
+	f, err := os.OpenInRoot(pageDir, fmt.Sprintf("page-%03d.png", n))
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "该页尚未扫描")
 		return

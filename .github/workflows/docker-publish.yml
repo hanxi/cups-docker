@@ -20,21 +20,12 @@ env:
   PUBLISH_IMAGES: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && 'true' || 'false' }}
 
 jobs:
-  build:
-    name: Build and verify cups-web images
+  # ── Verification (runs in parallel with the smoke tests and each other) ──
+  test:
+    name: Test Go, frontend, and Compose deployments
     runs-on: ubuntu-latest
-    env:
-      DOCKERHUB_USERNAME: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
-      DOCKERHUB_TOKEN: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
+    timeout-minutes: 30
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force
-
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -100,6 +91,232 @@ jobs:
           GOTOOLCHAIN: local
         run: make test-docconvert-parity
 
+  # ── Smoke tests (amd64 images, no QEMU needed) ──
+  smoke-aio:
+    name: Smoke test AIO image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Resolve build metadata
+        id: meta
+        run: |
+          version=dev
+          channel=dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+            channel=stable
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Load AIO image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: aio-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:aio
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            BUILD_CHANNEL=${{ steps.meta.outputs.channel }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: |
+            type=gha,scope=cups-web-aio
+            type=gha,scope=cups-web-cups
+
+      - name: Verify AIO startup and hardware capabilities
+        run: |
+          id=$(docker run --rm -d -p 127.0.0.1::1180 cups-web-smoke:aio)
+          trap 'docker stop "$id" >/dev/null' EXIT
+          address=$(docker port "$id" 1180/tcp)
+          curl -fsS --retry 30 --retry-connrefused --retry-all-errors --retry-delay 1 "http://$address/api/auth/config" |
+            jq -e '.capabilities | .scanning and .driverManagement'
+          docker exec "$id" lpstat -r
+
+      - name: Remove local smoke test image
+        if: always()
+        run: docker image rm -f cups-web-smoke:aio || true
+
+  smoke-split:
+    name: Smoke test split images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Resolve build metadata
+        id: meta
+        run: |
+          version=dev
+          channel=dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+            channel=stable
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Load Web image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            BUILD_CHANNEL=${{ steps.meta.outputs.channel }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=cups-web-web
+
+      - name: Load CUPS image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: cups-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:cups
+          cache-from: |
+            type=gha,scope=cups-web-cups
+            type=gha,scope=cups-web-aio
+
+      - name: Load Web Lite image for Compose smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-lite-runtime
+          platforms: linux/amd64
+          load: true
+          tags: cups-web-smoke:web-lite
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            BUILD_CHANNEL=${{ steps.meta.outputs.channel }}
+            BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=cups-web-web-lite
+
+      - name: Verify Web and Web Lite against standalone CUPS
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+          PLAYWRIGHT_VERSION: '1.58.2'
+        run: |
+          test_dir="$RUNNER_TEMP/cups-web-playwright"
+          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          browser="codex-tmp-$RUN_ID-chromium"
+          trap 'docker rm -f "$browser" >/dev/null' EXIT
+          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
+            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
+            --mount "type=bind,src=$test_dir,dst=/smoke-tools,readonly" \
+            "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
+            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
+          endpoint=
+          for ((i = 0; i < 30; i++)); do
+            endpoint=$(docker logs "$browser" | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
+            if [[ -n "$endpoint" ]]; then break; fi
+            if [[ $(docker inspect -f '{{.State.Running}}' "$browser") != true ]]; then break; fi
+            sleep 1
+          done
+          if [[ -z "$endpoint" ]]; then
+            docker logs "$browser"
+            exit 1
+          fi
+          export SMOKE_PLAYWRIGHT="$test_dir/node_modules/playwright"
+          export SMOKE_PLAYWRIGHT_ENDPOINT="$endpoint"
+          bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
+      - name: Verify printing through the shared CUPS Unix socket
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          TMPDIR: ${{ runner.temp }}
+          SMOKE_CUPS_TRANSPORT: socket
+        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+
+      - name: Remove local smoke test images
+        if: always()
+        run: |
+          for variant in cups web web-lite; do
+            image="cups-web-smoke:$variant"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done
+
+  # ── Multi-arch builds: one job per variant, all running in parallel ──
+  build:
+    name: Build ${{ matrix.variant }} (multi-arch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs:
+      - test
+      - smoke-aio
+      - smoke-split
+    if: ${{ success() && (matrix.variant != 'web-lite' || github.ref_type != 'tag') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: aio
+            target: aio-runtime
+            # AIO and CUPS share the same cups-builder/cups-runtime stages, so each
+            # restores the other's cache scope to avoid recompiling CUPS under QEMU.
+            cache_from: |
+              type=gha,scope=cups-web-aio
+              type=gha,scope=cups-web-cups
+          - variant: web
+            target: web-runtime
+            cache_from: type=gha,scope=cups-web-web
+          - variant: cups
+            target: cups-runtime
+            cache_from: |
+              type=gha,scope=cups-web-cups
+              type=gha,scope=cups-web-aio
+          - variant: web-lite
+            target: web-lite-runtime
+            cache_from: type=gha,scope=cups-web-web-lite
+    env:
+      DOCKERHUB_USERNAME: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_USERNAME || '' }}
+      DOCKERHUB_TOKEN: ${{ ((github.event_name == 'push' && github.ref != 'refs/heads/feature/pure-go-document-conversion') || inputs.publish) && secrets.DOCKERHUB_TOKEN || '' }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -147,191 +364,42 @@ jobs:
             printf '%s' "$tags"
           }
 
+          case "${{ matrix.variant }}" in
+            aio) tags="$(tags_for -aio),$(tags_for '')" ;;
+            web) tags="$(tags_for -web)" ;;
+            cups) tags="$(tags_for -cups)" ;;
+            web-lite) tags="$(tags_for -web-lite)" ;;
+            *) echo "unknown variant: ${{ matrix.variant }}" >&2; exit 1 ;;
+          esac
+
           {
-            echo "aio_tags=$(tags_for -aio),$(tags_for '')"
-            echo "web_tags=$(tags_for -web)"
-            echo "web_lite_tags=$(tags_for -web-lite)"
-            echo "cups_tags=$(tags_for -cups)"
-            echo "version=${TAG_VER}"
+            echo "tags=$tags"
+            echo "version=$TAG_VER"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Load AIO image for Compose smoke test
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: aio-runtime
-          platforms: linux/amd64
-          load: true
-          tags: cups-web-smoke:aio
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=cups-web-aio
-
-      - name: Verify AIO startup and hardware capabilities
-        run: |
-          id=$(docker run --rm -d -p 127.0.0.1::1180 cups-web-smoke:aio)
-          trap 'docker stop "$id" >/dev/null' EXIT
-          address=$(docker port "$id" 1180/tcp)
-          curl -fsS --retry 30 --retry-connrefused --retry-all-errors --retry-delay 1 "http://$address/api/auth/config" |
-            jq -e '.capabilities | .scanning and .driverManagement'
-          docker exec "$id" lpstat -r
-
-      - name: Load Web image for Compose smoke test
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: web-runtime
-          platforms: linux/amd64
-          load: true
-          tags: cups-web-smoke:web
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=cups-web-web
-
-      - name: Load CUPS image for Compose smoke test
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: cups-runtime
-          platforms: linux/amd64
-          load: true
-          tags: cups-web-smoke:cups
-          cache-from: type=gha,scope=cups-web-cups
-
-      - name: Load Web Lite image for Compose smoke test
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: web-lite-runtime
-          platforms: linux/amd64
-          load: true
-          tags: cups-web-smoke:web-lite
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=cups-web-web-lite
-
-      - name: Verify Web and Web Lite against standalone CUPS
-        env:
-          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          TMPDIR: ${{ runner.temp }}
-          PLAYWRIGHT_VERSION: '1.58.2'
-        run: |
-          test_dir="$RUNNER_TEMP/cups-web-playwright"
-          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
-          browser="codex-tmp-$RUN_ID-chromium"
-          trap 'docker rm -f "$browser" >/dev/null' EXIT
-          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
-            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
-            --mount "type=bind,src=$test_dir,dst=/smoke-tools,readonly" \
-            "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
-            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
-          endpoint=
-          for ((i = 0; i < 30; i++)); do
-            endpoint=$(docker logs "$browser" | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
-            if [[ -n "$endpoint" ]]; then break; fi
-            if [[ $(docker inspect -f '{{.State.Running}}' "$browser") != true ]]; then break; fi
-            sleep 1
-          done
-          if [[ -z "$endpoint" ]]; then
-            docker logs "$browser"
-            exit 1
-          fi
-          export SMOKE_PLAYWRIGHT="$test_dir/node_modules/playwright"
-          export SMOKE_PLAYWRIGHT_ENDPOINT="$endpoint"
-          bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
-
-      - name: Verify printing through the shared CUPS Unix socket
-        env:
-          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          TMPDIR: ${{ runner.temp }}
-          SMOKE_CUPS_TRANSPORT: socket
-        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
-
-      - name: Remove local smoke test images
-        if: always()
-        run: |
-          for variant in aio cups web web-lite; do
-            image="cups-web-smoke:$variant"
-            if docker image inspect "$image" >/dev/null 2>&1; then
-              docker image rm "$image"
-            fi
-          done
-
-      - name: Build AIO (multi-arch)
+      - name: Build ${{ matrix.variant }} (multi-arch)
         uses: docker/build-push-action@v6
         with:
           context: ./
           file: ./Dockerfile
-          target: aio-runtime
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: ${{ env.PUBLISH_IMAGES == 'true' }}
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
             BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.tags.outputs.aio_tags }}
-          cache-from: |
-            type=gha,scope=cups-web-aio
-          cache-to: type=gha,scope=cups-web-aio,mode=max
-
-      - name: Build Web (multi-arch)
-        uses: docker/build-push-action@v6
-        with:
-          context: ./
-          file: ./Dockerfile
-          target: web-runtime
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: ${{ env.PUBLISH_IMAGES == 'true' }}
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.tags.outputs.web_tags }}
-          cache-from: |
-            type=gha,scope=cups-web-web
-          cache-to: type=gha,scope=cups-web-web,mode=max
-
-      - name: Build standalone CUPS (multi-arch)
-        uses: docker/build-push-action@v6
-        with:
-          context: ./
-          file: ./Dockerfile
-          target: cups-runtime
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: ${{ env.PUBLISH_IMAGES == 'true' }}
-          tags: ${{ steps.tags.outputs.cups_tags }}
-          cache-from: |
-            type=gha,scope=cups-web-cups
-          cache-to: type=gha,scope=cups-web-cups,mode=max
-
-      - name: Build Web Lite preview (multi-arch)
-        if: github.ref_type != 'tag'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./
-          file: ./Dockerfile
-          target: web-lite-runtime
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: ${{ env.PUBLISH_IMAGES == 'true' }}
-          build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
-            BUILD_CHANNEL=${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
-            BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.tags.outputs.web_lite_tags }}
-          cache-from: |
-            type=gha,scope=cups-web-web-lite
-          cache-to: type=gha,scope=cups-web-web-lite,mode=max
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: ${{ matrix.cache_from }}
+          cache-to: type=gha,scope=cups-web-${{ matrix.variant }},mode=max
 
   output:
     name: Report Docker build result
     runs-on: ubuntu-latest
     needs:
+      - test
+      - smoke-aio
+      - smoke-split
       - build
     steps:
       - name: Report Docker build result

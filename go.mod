@@ -2,6 +2,8 @@ module cups-web
 
 go 1.26.1
 
+toolchain go1.27.5
+
 require (
 	github.com/OpenPrinting/goipp v1.2.0
 	github.com/andybalholm/brotli v1.3.0
@@ -10,7 +12,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gorilla/mux v1.8.0
 	github.com/gorilla/securecookie v1.1.1
-	github.com/hanxi/docconvert v0.1.1-0.20261222024115-89ec968c5642
+	github.com/hanxi/docconvert v0.1.1-0.20261222052603-0fed9bea5856
 	github.com/phpdave11/gofpdf v1.4.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0

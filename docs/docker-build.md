@@ -71,7 +71,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 两条 workflow：
 
-- **`build-release.yml`**：push 到任何分支和 tag 时交叉编译 7 平台二进制（`linux/amd64`、`linux/arm64`、`linux/armv7`、`linux/loong64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`）。v* tag 推送时创建正式 Release；master 分支推送时创建滚动更新 `dev` prerelease（git 标签 `dev`，避免用分支名现 git 标签引来重名冲突）。CI 使用的 Go 版本（`setup-go` 的 `go-version`）与 `go.mod` 保持一致（当前 `1.26`），升级 `go.mod` 时请同步 CI。
+- **`build-release.yml`**：push 到任何分支和 tag 时交叉编译 7 平台二进制（`linux/amd64`、`linux/arm64`、`linux/armv7`、`linux/loong64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`）。v* tag 推送时创建正式 Release；master 分支推送时创建滚动更新 `dev` prerelease（git 标签 `dev`，避免用分支名现 git 标签引来重名冲突）。CI 和 Docker 构建使用 `go.mod` 中 `toolchain` 指定的 Go 1.27.5。升级工具链时请同步更新两个工作流和 Dockerfile。
 - **`docker-publish.yml`** 发布 amd64、arm64 和 arm/v7 的 Web 和 CUPS 镜像。开发版同时发布 Web Lite 预览。
 
 补充说明：
@@ -210,7 +210,7 @@ PDF 修复与缩放优先保留矢量和可搜索文字。无法安全修复时�
 
 运行 `make docconvert-wasm` 生成浏览器资源。发布前对 DOC/DOCX、XLS/XLSX、PPT/PPTX、OFD 和 TXT 样本验证原生 Go 与 WASM 的页面尺寸、可搜索文字和渲染一致性。当前实现范围和验收工具见下文。
 
-使用 Go 1.26 和 Node.js 22，可以对本地样本运行原生和 WASM 输出的一致性检查。命令在 Node.js 中加载前端实际使用的 worker，并逐页比较尺寸、可搜索文字和 72 DPI 渲染结果。它会列出带有可搜索文字的页数和原生转换警告。样本在本地读取。可传入 `-reference-dir`，将Go 结果与历史或已验收的 PDF 对照。参考文件名在源文件全名后加 `.pdf`，例如 `book.xls.pdf`。报告逐页列出尺寸、文字顺序和 72 DPI 渲染差异，并统计整份文档缺失和新增的可见字符，避免把重新分页误计为文字丢失。报告用于版式复核。原生 Go 与 WASM 不一致、参考文件缺失或不可读时，命令会失败。
+使用 Go 1.27.5 和 Node.js 22，可以对本地样本运行原生和 WASM 输出的一致性检查。命令在 Node.js 中加载前端实际使用的 worker，并逐页比较尺寸、可搜索文字和 72 DPI 渲染结果。它会列出带有可搜索文字的页数和原生转换警告。样本在本地读取。可传入 `-reference-dir`，将Go 结果与历史或已验收的 PDF 对照。参考文件名在源文件全名后加 `.pdf`，例如 `book.xls.pdf`。报告逐页列出尺寸、文字顺序和 72 DPI 渲染差异，并统计整份文档缺失和新增的可见字符，避免把重新分页误计为文字丢失。报告用于版式复核。原生 Go 与 WASM 不一致、参考文件缺失或不可读时，命令会失败。
 
 ```sh
 make docconvert-wasm

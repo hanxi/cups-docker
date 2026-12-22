@@ -6,7 +6,7 @@
 
 | Component | Version or purpose |
 | --- | --- |
-| Go | 1.26 (see `go.mod`) |
+| Go | 1.27.5 (build toolchain, minimum 1.26.1) |
 | HTTP routing | `github.com/gorilla/mux` |
 | Sessions | `github.com/gorilla/securecookie` |
 | Database | `modernc.org/sqlite` (pure Go, no CGO) |

@@ -6,7 +6,7 @@
 
 | 组件 | 版本 / 说明 |
 | --- | --- |
-| Go | 1.26（见 `go.mod`） |
+| Go | 1.27.5（构建工具链，最低支持 1.26.1） |
 | HTTP 路由 | `github.com/gorilla/mux` |
 | 会话管理 | `github.com/gorilla/securecookie` |
 | 数据库 | `modernc.org/sqlite`（纯 Go，无 CGO） |

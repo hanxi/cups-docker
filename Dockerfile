@@ -12,7 +12,7 @@ ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 
 # Build stages:
 #   1. frontend-build  — Node.js: npm ci + npm run build (Vite)
-#   2. builder         — Go 1.26: cups-web binary with embedded frontend
+#   2. builder         — Go 1.27.5: cups-web binary with embedded frontend
 #   3. cups-builder    — Debian: compile CUPS from OpenPrinting source
 #   4. document-fonts   — small fontconfig layer for Web document rendering
 #   5. font-runtime     — CUPS-only CJK print fonts and Ghostscript filters
@@ -28,7 +28,7 @@ WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund --prefer-offline
 COPY frontend ./
-FROM --platform=$BUILDPLATFORM golang:1.26 AS go-modules
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS go-modules
 ARG GOPROXY
 ENV GOPROXY=$GOPROXY GOWORK=off
 WORKDIR /src

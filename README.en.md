@@ -216,7 +216,7 @@ Automation scripts can upload a file to `POST /api/print` with `preset_name` to 
 
 ## 🛠️ Technology Stack
 
-- **Backend** uses Go 1.26, Gorilla Mux, and SQLite through the pure Go `modernc.org/sqlite` driver.
+- **Backend** uses Go 1.27.5, Gorilla Mux, and SQLite through the pure Go `modernc.org/sqlite` driver.
 - **Print protocol** uses IPP through [OpenPrinting/goipp](https://github.com/OpenPrinting/goipp).
 - **Frontend** uses Vue 3, Vite 7, [Nuxt UI v4](https://ui.nuxt.com/), Tailwind CSS v4, and Vue Router in hash mode.
 - **Document conversion** uses the pure Go [`docconvert`](https://github.com/hanxi/docconvert) library shared by native Go and browser WASM.

@@ -22,7 +22,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.1'
+          go-version: '1.27.5'
 
       - name: Test native document conversion and both Web editions
         env:
@@ -90,12 +90,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          # 固定到 1.26.1：1.26.2+ 在 runtime.osinit 中加入了严格的 kernel
-          # 版本解析（getKernelVersion / parseRelease），在部分 HiSilicon 等
-          # 嵌入式设备上 uname 返回的 release 字段会触发
-          # `fatal error: failed to parse kernel version from uname`
-          # 启动崩溃。详见 issue #49。
-          go-version: '1.26.1'
+          go-version: '1.27.5'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2

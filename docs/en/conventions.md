@@ -2,7 +2,7 @@
 
 ## Local Development
 
-Install Go 1.26 and Bun, then build from the repository root.
+Install Go 1.27.5 and Bun, then build from the repository root.
 
 ```bash
 make all

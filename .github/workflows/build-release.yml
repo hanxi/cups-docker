@@ -197,7 +197,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        variant: [cups, web]
+        variant: [cups, web, aio]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -261,7 +261,7 @@ jobs:
       - name: Verify candidate commits and checksums
         working-directory: fnos-candidate
         run: |
-          packages=(cups-web-fnos-{cups,web}-{amd64,arm64}.fpk)
+          packages=(cups-web-fnos-{cups,web,aio}-{amd64,arm64}.fpk)
           for package in "${packages[@]}"; do
             test -s "$package"
             cmp "$package.commit" <(printf '%s\n' "$GITHUB_SHA")
@@ -328,12 +328,12 @@ jobs:
       - name: Verify and checksum all fnOS packages
         working-directory: artifacts
         run: |
-          for variant in cups web; do
+          for variant in cups web aio; do
             for arch in amd64 arm64; do
               test -s "cups-web-fnos-$variant-$arch.fpk"
             done
           done
-          sha256sum cups-web-fnos-{cups,web}-{amd64,arm64}.fpk > cups-web-fnos-checksums.txt
+          sha256sum cups-web-fnos-{cups,web,aio}-{amd64,arm64}.fpk > cups-web-fnos-checksums.txt
 
       - name: Delete existing development release if it exists
         if: github.ref_type == 'branch'

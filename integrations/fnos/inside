@@ -3,7 +3,7 @@ set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export TMPDIR=/tmp
 
-if [[ "$1" == init || "$2" == web ]]; then
+if [[ "$1" == init || "$2" == web || "$2" == aio ]]; then
     export DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
     export FONTS_DIR=/data/fonts HOME=/data/home
 fi
@@ -39,8 +39,8 @@ cups_available() {
 }
 
 cups_owns_tcp_listener() {
-    local port_hex listeners
-    printf -v port_hex '%04X' "$port"
+    local ipp_port=$1 port_hex listeners
+    printf -v port_hex '%04X' "$ipp_port"
     # cupsd can keep serving its Unix socket when a different service owns the TCP port.
     listeners=$(awk -v port="$port_hex" '$2 ~ ":" port "$" && $4 == "0A" {
         print "socket:[" $10 "]"
@@ -50,6 +50,7 @@ cups_owns_tcp_listener() {
 }
 
 start_cups() {
+    local ipp_port=$1 sharing=off socket_only=false
     export CUPS_SERVER=/run/cups/cups.sock
     mkdir -p /run/cups /var/spool/cups/tmp /etc/cups/ssl
     chmod 0700 /etc/cups/ssl
@@ -85,14 +86,25 @@ start_cups() {
 
     cp /opt/fnos/cups-files.conf /run/cups-web/cups-files.conf
     cp /opt/fnos/cupsd.conf /run/cups-web/cupsd.conf
-    if [[ "$share" == true ]]; then
-        printf 'Port %s\n' "$port" >> /run/cups-web/cupsd.conf
+    if [[ "$variant" == aio ]] &&
+        awk '$2 ~ /:0277$/ && $4 == "0A" { used=1 } END { exit !used }' /proc/net/tcp /proc/net/tcp6; then
+        if [[ "$share" == true ]]; then
+            echo 'TCP 631 is occupied. Local Web printing is available; LAN sharing is off.' > /run/fnos/warning
+            sharing=port-conflict
+        else
+            echo 'TCP 631 is occupied. Local Web printing uses the Unix socket.' > /run/fnos/warning
+        fi
+        socket_only=true
+    elif [[ "$share" == true ]]; then
+        printf 'Port %s\n' "$ipp_port" >> /run/cups-web/cupsd.conf
         cat /opt/fnos/cups-sharing.conf >> /run/cups-web/cupsd.conf
+        sharing=on
         if [[ "$avahi_ready" == false ]]; then
             echo 'DNS-SD is unavailable. Direct LAN IPP is available; AirPrint discovery is off.' > /run/fnos/warning
+            sharing=ipp-only
         fi
     else
-        printf 'Listen 127.0.0.1:%s\n' "$port" >> /run/cups-web/cupsd.conf
+        printf 'Listen 127.0.0.1:%s\n' "$ipp_port" >> /run/cups-web/cupsd.conf
     fi
 
     /usr/sbin/cupsd -t -c /run/cups-web/cupsd.conf -s /run/cups-web/cups-files.conf
@@ -101,7 +113,12 @@ start_cups() {
     pids+=("$cups_pid")
     for ((i=0; i<70; i++)); do
         if ! kill -0 "$cups_pid" 2>/dev/null; then break; fi
-        if cups_owns_tcp_listener && cups_available "$CUPS_SERVER"; then
+        if cups_available "$CUPS_SERVER" &&
+            { [[ "$socket_only" == true ]] || cups_owns_tcp_listener "$ipp_port"; }; then
+            if [[ "$variant" == aio ]]; then
+                echo "$sharing" > /run/cups-web/sharing
+                chmod 0644 /run/cups-web/sharing
+            fi
             return 0
         fi
         sleep .2
@@ -111,20 +128,30 @@ start_cups() {
 }
 
 if [[ "$variant" == cups ]]; then
-    start_cups
+    start_cups "$port"
     touch /run/fnos/ready
     wait "$cups_pid"
     exit
 fi
+if [[ "$variant" == aio ]]; then
+    start_cups 631
+fi
 export CUPS_HOST=$6 CUPS_SOCKET_PATH=$7
-export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT=fnos-web SCAN_DEVICES_CACHE_TTL=0
+export LISTEN_ADDR=":$port" CUPS_WEB_DEPLOYMENT="fnos-$variant" SCAN_DEVICES_CACHE_TTL=0
 
 # Fontconfig uses the writable application directory for custom fonts.
 mkdir -p /data/home /data/fonts
-chown cups-web:cups-web /data/home /data/fonts
-exec_as_web=(setpriv --no-new-privs --reuid=cups-web --regid=cups-web --init-groups --)
-"${exec_as_web[@]}" /cups-web &
-web_pid=$!
+if [[ "$variant" == aio ]]; then
+    # The web process manages the local CUPS queue, drivers and scanner, so it
+    # runs as root inside the package chroot (matching the Docker AIO image).
+    /cups-web &
+    web_pid=$!
+else
+    chown cups-web:cups-web /data/home /data/fonts
+    exec_as_web=(setpriv --no-new-privs --reuid=cups-web --regid=cups-web --init-groups --)
+    "${exec_as_web[@]}" /cups-web &
+    web_pid=$!
+fi
 pids+=("$web_pid")
 for ((i=0; i<70; i++)); do
     if ! kill -0 "$web_pid" 2>/dev/null; then exit 1; fi
@@ -141,4 +168,8 @@ for ((i=0; i<70; i++)); do
     sleep .2
 done
 [[ -f /run/fnos/ready ]]
+if [[ "$variant" == aio ]]; then
+    wait -n "$web_pid" "$cups_pid"
+    exit 1
+fi
 wait "$web_pid"

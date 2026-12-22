@@ -19,7 +19,7 @@ FNPACK = {
     "x86_64": ("amd64", "f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269"),
     "aarch64": ("arm", "443a8020576e415f753f1e9ef672ab168b00c9de8530f50d25fd8707797190ce"),
 }
-PORTS = {"cups": "631", "web": "1181"}
+PORTS = {"cups": "631", "web": "1181", "aio": "1180"}
 
 
 def field(kind, name, title, default=None, required=False):
@@ -35,6 +35,12 @@ def wizard(variant, install):
     port_label = "IPP 端口 / IPP port" if variant == "cups" else "Web 端口 / Web port"
     items = [field("text", "port", port_label, PORTS[variant], True)]
     if variant == "cups":
+        sharing = field("radio", "share", "局域网 IPP 和 AirPrint / LAN IPP and AirPrint", "false")
+        sharing["options"] = [{"label": "关闭 / Off", "value": "false"}, {"label": "启用 / On", "value": "true"}]
+        items.append(sharing)
+    elif variant == "aio":
+        if install:
+            items.append(field("password", "password", "admin 密码 / Administrator password (8–72 bytes)", required=True))
         sharing = field("radio", "share", "局域网 IPP 和 AirPrint / LAN IPP and AirPrint", "false")
         sharing["options"] = [{"label": "关闭 / Off", "value": "false"}, {"label": "启用 / On", "value": "true"}]
         items.append(sharing)
@@ -66,6 +72,14 @@ def validate_runtime(archive, variant, arch):
             executable = "usr/sbin/cupsd"
             required = printing | {"usr/bin/dbus-daemon", "etc/cups/cupsd.conf", "usr/bin/gs"}
             forbidden = documents | {"cups-web"}
+        elif variant == "aio":
+            executable = "cups-web"
+            required = printing | {
+                "usr/bin/dbus-daemon", "etc/cups/cupsd.conf", "usr/bin/gs",
+                executable, "usr/bin/fc-cache", "usr/bin/scanimage",
+                "usr/lib/cups/backend/smb", "usr/local/bin/driver-install", "usr/local/bin/restore-drivers",
+            }
+            forbidden = documents
         else:
             executable = "cups-web"
             required = {executable, "usr/bin/fc-cache"}
@@ -88,7 +102,7 @@ def build(args):
         raise ValueError("FPK version must be numeric X.Y.Z")
     validate_runtime(args.runtime, args.variant, args.arch)
     name = f"cups-web-{args.variant}"
-    web = args.variant == "web"
+    has_web = args.variant in ("web", "aio")
     with tempfile.TemporaryDirectory(prefix="fnos-") as work:
         work = Path(work)
         stage = work / name
@@ -96,7 +110,7 @@ def build(args):
         for path in ("app", "cmd", "config", "wizard"):
             (stage / path).mkdir(parents=True)
         (app / "variant").write_text(args.variant + "\n")
-        files = ("inside",) if web else ("inside", "usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf")
+        files = ("inside",) if args.variant == "web" else ("inside", "usb-access.py", "cups-files.conf", "cupsd.conf", "cups-sharing.conf")
         for name_in in files:
             shutil.copy2(HERE / name_in, app / name_in)
         shutil.copy2(HERE / "service", stage / "cmd" / "service")
@@ -120,18 +134,18 @@ def build(args):
         command = f"{name}.Application"
         manifest = {
             "appname": name, "version": args.version, "platform": ARCH[args.arch][0],
-            "display_name": "CUPS Web" if web else "CUPS Print Server", "source": "thirdparty",
+            "display_name": "CUPS Print Server" if args.variant == "cups" else ("CUPS Web AIO" if args.variant == "aio" else "CUPS Web"), "source": "thirdparty",
             "maintainer": "hanxi", "maintainer_url": "https://github.com/hanxi/cups-web",
-            "desc": "网页打印管理 / Browser-based print management" if web else "打印服务 / IPP print server",
+            "desc": "打印服务 / IPP print server" if args.variant == "cups" else "网页打印管理 / Browser-based print management",
             "os_min_version": "1.2.1200", "ctl_stop": "true",
             "service_port": "${wizard_port}", "disable_authorization_path": "true",
         }
-        if web:
+        if has_web:
             manifest.update(desktop_uidir="ui", desktop_applaunchname=command)
         (stage / "manifest").write_text("".join(f"{key}={value}\n" for key, value in manifest.items()))
         write_json(stage / "config/privilege", {"defaults": {"run-as": "root"}, "username": name, "groupname": name})
         write_json(stage / "config/resource", {"data-share": {"shares": []}})
-        if web:
+        if has_web:
             (app / "ui/images").mkdir(parents=True)
             write_json(app / "ui/config", {".url": {command: {
                 "title": manifest["display_name"], "type": "url", "protocol": "http", "url": "/",
@@ -143,7 +157,7 @@ def build(args):
             subprocess.run(["convert", HERE.parents[1] / "website/logo.png", "-resize",
                             f"{size}x{size}", "-background", "none", "-gravity", "center",
                             "-extent", f"{size}x{size}", stage / icon], check=True)
-            if web:
+            if has_web:
                 shutil.copyfile(stage / icon, app / f"ui/images/icon_{size}.png")
         fnpack = args.fnpack
         if fnpack is None:

@@ -26,6 +26,8 @@ def check_config_hook(fpk, work, variant, defaults):
     if variant == "web":
         socket = {**defaults, "wizard_connection": "socket", "wizard_cups_socket": "/run/cups/cups.sock"}
         cases += [(socket, ""), ({**socket, "wizard_cups_socket": "cups.sock"}, "absolute CUPS socket path")]
+    elif variant == "aio":
+        cases.append(({**defaults, "wizard_share": "maybe"}, "Select whether to enable LAN printing."))
     for values, error in cases:
         result = subprocess.run([cmd / "config_init"], cwd=cmd, env={**env, **values},
                                 capture_output=True, text=True, timeout=10)
@@ -79,6 +81,12 @@ def check(path, variant, arch, version, check_upgrade=False):
             assert {"wizard_connection", "wizard_cups_host", "wizard_cups_socket"} <= items.keys()
             assert items["wizard_cups_host"]["initValue"] == f"localhost:{PORTS['cups']}"
             assert "wizard_share" not in items
+        elif variant == "aio":
+            assert items["wizard_password"]["type"] == "password"
+            assert not items["wizard_password"].get("initValue")
+            assert set(items) == {"wizard_port", "wizard_password", "wizard_share"}
+            assert items["wizard_share"]["initValue"] == "false"
+            assert fields.get("desktop_applaunchname")
         else:
             assert set(items) == {"wizard_port", "wizard_share"}
             assert items["wizard_share"]["initValue"] == "false"
@@ -109,12 +117,14 @@ def check(path, variant, arch, version, check_upgrade=False):
                         target.write_bytes(app.extractfile(member).read())
                         target.chmod(member.mode & 0o777)
                 assert {"variant", "inside", "runtime.tar"} <= found
-                if variant == "web":
+                if variant in ("web", "aio"):
                     assert {"ui/config", "ui/images/icon_64.png"} <= found
-                    assert not cups_files & found
                 else:
-                    assert cups_files <= found
                     assert not {"ui/config"} & found
+                if variant in ("cups", "aio"):
+                    assert cups_files <= found
+                else:
+                    assert not cups_files & found
             validate_runtime(runtime, variant, arch)
             if check_upgrade:
                 check_upgrade_hook(fpk, work, variant, runtime)

@@ -30,6 +30,17 @@ validate() {
         fi
         return 0
     fi
+    if [[ "$variant" == aio ]]; then
+        if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); then
+            message 'Web port must be between 1024 and 65535.'
+            return 1
+        fi
+        if [[ ${wizard_share:-false} != true && ${wizard_share:-false} != false ]]; then
+            message 'Select whether to enable LAN printing.'
+            return 1
+        fi
+        return 0
+    fi
     if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); then
         message 'Web port must be between 1024 and 65535.'
         return 1
@@ -83,7 +94,39 @@ if [[ "$action" == init || "$action" == run ]]; then
     cups_host=""
     cups_socket=""
     host_bus=false
-    if [[ "$variant" == cups ]]; then
+    if [[ "$variant" == aio ]]; then
+        mount --bind "$database" "$root/data"
+        for dir in uploads scans; do
+            mount --bind "$TRIM_PKGVAR/$dir" "$root/$dir"
+        done
+        mkdir -p "$root/data/home" "$database/fonts"
+        mount --bind "$TRIM_PKGVAR/home" "$root/data/home"
+        chown "$TRIM_UID:$TRIM_GID" "$root/usr/share/fonts/truetype/custom" "$database/fonts"
+        if [[ "$action" == init ]]; then
+            exec chroot --userspec="$TRIM_UID:$TRIM_GID" "$root" /opt/fnos/service init
+        fi
+        for pair in cups:etc/cups cups-spool:var/spool/cups cups-cache:var/cache/cups \
+                    ipp-usb:var/ipp-usb ppds:usr/share/cups/model/custom \
+                    drivers:opt/cups-drivers/data; do
+            mkdir -p "$root/${pair#*:}"
+            mount --bind "$TRIM_PKGVAR/${pair%:*}" "$root/${pair#*:}"
+        done
+        if [[ -d /dev/bus/usb ]]; then
+            mkdir -p "$root/dev/bus/usb"
+            mount --bind /dev/bus/usb "$root/dev/bus/usb"
+        fi
+        mount --bind /sys "$root/sys"
+        mount -o remount,bind,ro "$root/sys"
+        if [[ -S /run/dbus/system_bus_socket ]] && command -v busctl >/dev/null &&
+            timeout 3 busctl --system --no-pager --acquired list 2>/dev/null |
+                grep -q '^org.freedesktop.Avahi[[:space:]]'; then
+            mkdir -p "$root/run/dbus"
+            mount --bind /run/dbus "$root/run/dbus"
+            host_bus=true
+        fi
+        cups_host=localhost:631
+        cups_socket=/run/cups/cups.sock
+    elif [[ "$variant" == cups ]]; then
         for pair in cups:etc/cups cups-spool:var/spool/cups cups-cache:var/cache/cups \
                     ipp-usb:var/ipp-usb ppds:usr/share/cups/model/custom; do
             mkdir -p "$root/${pair#*:}"
@@ -163,9 +206,12 @@ populate_runtime() {
     tar -xzf "$TRIM_APPDEST/runtime.tar" -C "$stage" --numeric-owner || return
     mkdir -p "$stage"/{run,tmp,proc,sys,dev,opt/fnos,data,uploads,scans} || return
     cp "$TRIM_APPDEST/inside" "$stage/opt/fnos/service" || return
-    if [[ "$variant" == cups ]]; then
+    if [[ "$variant" == cups || "$variant" == aio ]]; then
         cp "$TRIM_APPDEST/usb-access.py" "$TRIM_APPDEST"/cups*.conf "$stage/opt/fnos/" || return
         sed -n '/^<Policy default>/,/^<\/Policy>/p' "$stage/etc/cups/cupsd.conf" >> "$stage/opt/fnos/cupsd.conf" || return
+        if [[ "$variant" == aio ]]; then
+            mkdir -p "$stage/usr/share/fonts/truetype/custom" "$stage/usr/share/cups/model/custom" "$stage/opt/cups-drivers/data" || return
+        fi
     else
         mkdir -p "$stage/usr/share/fonts/truetype/custom" || return
         # Keep package UIDs in sync with fnOS without changing host accounts.
@@ -188,7 +234,7 @@ setup_runtime() {
 
 prepare_data() {
     local dir
-    if [[ "$variant" == cups ]]; then
+    if [[ "$variant" == cups || "$variant" == aio ]]; then
         for dir in cups cups-spool cups-cache ipp-usb ppds; do
             install -d -m 0755 -o root -g root "$TRIM_PKGVAR/$dir"
         done
@@ -197,10 +243,14 @@ prepare_data() {
             install -d -m 0700 "$TRIM_PKGVAR/cups/ssl"
             touch "$TRIM_PKGVAR/cups/.initialized"
         fi
-    else
+    fi
+    if [[ "$variant" == web || "$variant" == aio ]]; then
         for dir in database uploads scans home; do
             install -d -m 0750 -o "$TRIM_UID" -g "$TRIM_GID" "$TRIM_PKGVAR/$dir"
         done
+    fi
+    if [[ "$variant" == aio ]]; then
+        install -d -m 0755 -o root -g root "$TRIM_PKGVAR/drivers"
     fi
 }
 
@@ -249,7 +299,7 @@ case "$action" in
         validate
         setup_runtime
         prepare_data
-        if [[ "$variant" == web ]]; then
+        if [[ "$variant" == web || "$variant" == aio ]]; then
             # The database bind mount must also be confined to a private namespace.
             printf %s "${wizard_password:-}" | env -u wizard_password unshare --mount --propagation private -- "$0" init
         fi

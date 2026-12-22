@@ -34,7 +34,7 @@ func convertTextToPDF(inputPath string, orientation string, paperSize string) (s
 	if orientation == "landscape" {
 		size.Wd, size.Ht = size.Ht, size.Wd
 	}
-	convertErr := docconvert.ConvertTextPDF(context.Background(), input, output, notoSansSCFont, size.Wd, size.Ht)
+	convertErr := docconvert.ConvertTextPDF(context.Background(), input, output, printFontBytes(), size.Wd, size.Ht)
 	if err := errors.Join(convertErr, output.Close()); err != nil {
 		cleanup()
 		return "", nil, err

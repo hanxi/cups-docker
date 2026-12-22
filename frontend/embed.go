@@ -4,5 +4,7 @@ package frontend
 
 import "embed"
 
-//go:embed dist/**
+// The native converter also needs this face in Go-only builds.
+//
+//go:embed dist/** dist/docconvert/NotoSansSC.ttf*
 var FS embed.FS

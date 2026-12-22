@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 
 	"github.com/hanxi/docconvert"
 )
@@ -31,7 +30,7 @@ func convertOFDWithGo(ctx context.Context, inputPath, outputPath string) error {
 	if err != nil {
 		return err
 	}
-	_, convertErr := docconvert.ConvertOFDWithFallbackFont(ctx, input, info.Size(), output, notoSansSCFont)
+	_, convertErr := docconvert.ConvertOFDWithFallbackFont(ctx, input, info.Size(), output, printFontBytes())
 	return errors.Join(convertErr, output.Close())
 }
 
@@ -92,39 +91,10 @@ func convertOfficeWithGo(ctx context.Context, inputPath, outputPath, format, fil
 	if err != nil {
 		return err
 	}
-	converter := docconvert.NewOfficeConverter(notoSansSCFont, "")
+	fonts := currentFonts()
+	converter := docconvert.NewOfficeConverter(fonts.regular(), "")
 	if format == "docx" {
-		if root, err := os.OpenRoot(fontDir); err == nil {
-			defer root.Close()
-			if fonts, err := documentFontCatalog(root); err == nil {
-				cache := make(map[string][]byte)
-				remaining := docconvert.MaxDOCXFontBytes
-				converter.WithDOCXFonts(func(family, style string) []byte {
-					for _, variant := range []string{style, "Regular"} {
-						for _, entry := range fonts {
-							if !slices.Contains(entry.Families, family) || docconvert.DOCXFontStyle(entry.Style) != variant {
-								continue
-							}
-							if data, ok := cache[entry.Name]; ok {
-								return data
-							}
-							if entry.Size <= int64(remaining) {
-								data := readDocumentFont(root, entry.Name)
-								if len(data) > 0 && len(data) <= remaining {
-									remaining -= len(data)
-									cache[entry.Name] = data
-									return data
-								}
-							}
-						}
-						if variant == "Regular" {
-							break
-						}
-					}
-					return nil
-				})
-			}
-		}
+		converter.WithDOCXFonts(fonts.resolver())
 	}
 	warnings, convertErr := converter.ConvertNamed(ctx, input, info.Size(), output, format, filename)
 	if err := errors.Join(convertErr, output.Close()); err != nil {
@@ -169,7 +139,7 @@ func repairPDFWithGo(ctx context.Context, inputPath, outputPath string, allowFon
 	}
 	var repairErr error
 	if allowFontFallback {
-		repairErr = docconvert.RepairPDFWithFontFallback(ctx, input, info.Size(), output, notoSansSCFont)
+		repairErr = docconvert.RepairPDFWithFontFallback(ctx, input, info.Size(), output, printFontBytes())
 	} else {
 		repairErr = docconvert.RepairPDF(ctx, input, output)
 	}

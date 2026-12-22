@@ -77,7 +77,7 @@
     "always_allow_substitute": "السماح بالاستبدال دائمًا (لا تسألني مرة أخرى)",
     "allow_font_fallback_short": "الاستبدال التلقائي للخطوط",
     "font_management": "إدارة الخطوط",
-    "font_management_desc": "أدِر الخطوط المخصصة للعرض الأصلي وطباعة الأعمال. تدعم صيغ .ttf و.ttc و.otf.",
+    "font_management_desc": "يمكنك رفع ملفات .ttf و.ttc و.otf. عند تحويل DOCX على الخادم، يبحث التطبيق في خطوط TrueType المرفوعة أولًا ثم في خطوط النظام. لا تتم مشاركة خطوط النظام مع المتصفح تلقائيًا.",
     "refresh_font_cache": "تحديث ذاكرة الخطوط المؤقتة",
     "upload_font": "رفع خط",
     "system_recognized_families": "عائلات الخطوط التي يتعرّف عليها النظام: {count}",

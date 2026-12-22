@@ -10,6 +10,8 @@ make all
 
 `make all` builds WASM and the frontend before compiling `bin/cups-web`. For local development, run `LISTEN_ADDR=:8090 go run ./cmd/server` from the repository root and `bun run dev` from `frontend/` in another terminal. Vite proxies `/api` to port 8090.
 
+Native Go and WASM builds use `scripts/build/compact-go.sh` to create a temporary Go workspace. In private module copies, the script compresses the go-pdf v0.6.0 CMap table for decoding on first use and switches ofd v0.2.1 to the standard JSON encoder for page cache size estimates. It preserves local replacements, skips other versions and removes the copies on exit. After upgrading either dependency, check the build log and binary size, then run `make test-docconvert` and `make test-docconvert-parity`.
+
 ### Develop the Document Conversion Libraries Together
 
 Keep `cups-web`, `docconvert`, and `docx2pdf-go` in the same parent directory and initialize a workspace there for local development.

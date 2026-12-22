@@ -77,7 +77,7 @@
     "always_allow_substitute": "Always allow substitution (don't ask again)",
     "allow_font_fallback_short": "Auto font substitution",
     "font_management": "Font Management",
-    "font_management_desc": "Manage custom fonts for native rendering and business printing. Supports .ttf, .ttc, and .otf formats.",
+    "font_management_desc": "Upload .ttf, .ttc or .otf files. Server-side DOCX conversion checks uploaded TrueType fonts before system fonts. System fonts are not automatically shared with browsers.",
     "refresh_font_cache": "Refresh Font Cache",
     "upload_font": "Upload Font",
     "system_recognized_families": "System Recognized Font Families: {count}",

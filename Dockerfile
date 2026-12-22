@@ -36,7 +36,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 FROM go-modules AS wasm-builder
-COPY scripts/build/docconvert-wasm.sh ./scripts/build/
+COPY scripts/build/docconvert-wasm.sh scripts/build/compact-go.sh ./scripts/build/
+COPY scripts/build/compact/ ./scripts/build/compact/
 COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./cmd/server/assets/fonts/
 RUN bash scripts/build/docconvert-wasm.sh /out
 
@@ -79,7 +80,7 @@ COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 
 # Build the Go binary (frontend must be built before this step in CI/local)
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
-    go build \
+    bash scripts/build/compact-go.sh build -tags minimal_fonts \
       -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
       -o /out/cups-web ./cmd/server
 

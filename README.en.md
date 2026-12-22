@@ -87,6 +87,8 @@ Missing fonts can change the line breaks and layout of Chinese government docume
 
 - **Mounted fonts and live refresh**. Put fonts in the host directory mapped to `/data/fonts`, normally `./.data/fonts`. Startup synchronizes them and refreshes the fontconfig cache. During operation, **Refresh font cache** reloads fonts without a container restart.
 - **Font management in the web UI**. Administrators can open **Fonts** or `/#/fonts`. Upload `.ttf`, `.ttc`, and `.otf` files, search by name, or delete fonts. The SFNT Name table supplies the real family, weight, and TTC faces, so a file called `1.ttf` can still display as Arial.
+- **DOCX font selection**. The native converter checks uploaded TrueType faces, then system fonts. Browsers can use locally selected fonts and, with `DOCX_SHARE_UPLOADED_FONTS=true`, fonts shared by the administrator. System fonts stay on the server.
+- **Chinese fallback**. Native conversion looks for common Chinese regular faces in uploads, then system directories, then uses a 9,566-character Noto Sans SC subset (SIL OFL 1.1). Rare or traditional characters may require an additional font. Set `PRINT_FONT_PATH` to an absolute server or container path to use a system TrueType fallback for native conversion. Restart after changes. Invalid files fall back to the embedded font.
 - **Preflight for missing fonts**. Before converting a `.docx` or a PDF without embedded fonts, the service checks the required families against installed fonts. If a required font is missing and fallback is disabled, the API returns `422`. The warning dialog offers **Cancel**, **Allow fallback this time**, and **Always allow fallback** so you can decide before submission.
 
 ### Printer Drivers
@@ -218,6 +220,7 @@ Automation scripts can upload a file to `POST /api/print` with `preset_name` to 
 - **Print protocol** uses IPP through [OpenPrinting/goipp](https://github.com/OpenPrinting/goipp).
 - **Frontend** uses Vue 3, Vite 7, [Nuxt UI v4](https://ui.nuxt.com/), Tailwind CSS v4, and Vue Router in hash mode.
 - **Document conversion** uses the pure Go [`docconvert`](https://github.com/hanxi/docconvert) library shared by native Go and browser WASM.
+- **Static assets** ship precompressed. Forward the browser’s `Accept-Encoding` through reverse proxies so the server can send precompressed WASM directly. See the [build and proxy notes](docs/en/docker-build.md#web).
 - **Print service** uses [CUPS](https://www.cups.org/) 2.4.x built from source over the apt version.
 
 ## 🚀 Quick Start

@@ -131,6 +131,9 @@ connect_web() {
   if [[ ${1:-$transport} == socket ]]; then
     [[ $printer == http://localhost:631/printers/SmokePDF ]]
   fi
+  headers=$("${request[@]}" --header 'Accept-Encoding: gzip, br' --dump-header - \
+    "$base/docconvert/docconvert.wasm" --output /dev/null)
+  grep -Eiq '^content-encoding:[[:space:]]*br[[:space:]]*$' <<< "$headers"
   content_type=$("${request[@]}" --header 'Accept-Encoding: gzip' --write-out '%{content_type}' \
     "$base/docconvert/docconvert.wasm" --output "$work/docconvert.wasm.gz")
   [[ $content_type == application/wasm ]]

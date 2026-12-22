@@ -88,3 +88,15 @@ test('a failed font plan stops the batch before registering partial font data', 
   await assert.rejects(load(bytes, [{ format: 'doc', bytes }]), /invalid document/)
   assert.equal(registered.length, 0)
 })
+
+test('minimal fonts use the mounted regular face and still resolve shared DOCX fonts', async () => {
+  const { load, loadBold, requests, registered } = createWorker({
+    cupsWebMinimalFonts: true,
+    cupsWebDOCXStyleFonts: undefined,
+    cupsWebDOCXFontPlan: () => ({ families: ['calibri'], substitutes: ['Carlito'] }),
+  }, [{ families: ['carlito'], name: 'custom.ttf', size: bytes.length }])
+  await load(bytes, [{ format: 'docx', bytes }], [bytes])
+  assert.equal(await new Promise(loadBold), null)
+  assert.deepEqual(requests, ['./api/document-fonts', './api/document-fonts/custom.ttf'])
+  assert.deepEqual(registered.map(fonts => fonts.length), [2, 0])
+})

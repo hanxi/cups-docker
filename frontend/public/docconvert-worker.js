@@ -57,6 +57,7 @@ async function loadOfficeFont() {
 // Only the renderer knows whether a bold run actually needs a CJK fallback.
 // WASM requests this once per job, including across mixed documents.
 self.cupsWebLoadCJKBold = async function (done) {
+  if (self.cupsWebMinimalFonts) return done(null)
   let bytes = null
   try {
     const response = await fetch(documentAsset('docx-fonts/NotoSansSC/Bold.ttf.gz'))
@@ -68,6 +69,8 @@ self.cupsWebLoadCJKBold = async function (done) {
 }
 
 async function mountDOCXFonts(regular) {
+  mountFont(regular, "/cups-web-office.ttf")
+  if (self.cupsWebMinimalFonts) return
   const response = await fetch(documentAsset('DejaVuSans.ttf'))
   if (!response.ok) throw new Error('Office fallback font is unavailable')
   const fallback = new Uint8Array(await response.arrayBuffer())
@@ -75,7 +78,6 @@ async function mountDOCXFonts(regular) {
     throw new Error('Office fallback font is invalid')
   }
   const { bold, italic } = self.cupsWebDOCXStyleFonts()
-  mountFont(regular, "/cups-web-office.ttf")
   mountFont(fallback, "/cups-web-fallback.ttf")
   mountFont(bold, "/cups-web-bold.ttf")
   mountFont(italic, "/cups-web-italic.ttf")
@@ -102,7 +104,7 @@ async function loadDocumentFonts(regular, files, localFiles = []) {
     if (plan.error) throw new Error(plan.error)
     if (format === 'docx') plan.families.forEach(name => families.add(name))
     plan.substitutes.forEach(name => {
-      substitutes.add(name)
+      if (!self.cupsWebMinimalFonts) substitutes.add(name)
       if (format === 'docx') families.add(name.toLowerCase())
     })
   }

@@ -31,9 +31,10 @@ jobs:
         run: |
           make test-docconvert
           # The Go server embeds the frontend even when this test only exercises its handlers.
-          mkdir -p frontend/dist
+          mkdir -p frontend/dist/docconvert
+          cp cmd/server/assets/fonts/NotoSansSC.ttf frontend/dist/docconvert/
           printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
-          go test -count=1 ./cmd/server
+          bash scripts/build/compact-go.sh test -count=1 -tags minimal_fonts ./cmd/server
           go test -count=1 -tags web_lite ./cmd/server
 
       - name: Set up Node.js
@@ -135,7 +136,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
         run: |
-          go build -ldflags="-s -w -X main.Version=${VERSION} -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$GITHUB_SHA" -o cups-web-${{ matrix.suffix }} ./cmd/server
+          bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags="-s -w -X main.Version=${VERSION} -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$GITHUB_SHA" -o cups-web-${{ matrix.suffix }} ./cmd/server
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

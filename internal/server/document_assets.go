@@ -6,23 +6,41 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
+
+	"github.com/andybalholm/brotli"
 )
 
-// serveDocumentAsset serves the precompressed form of a browser conversion
-// asset. An unpackaged frontend still uses the regular static file handler.
+// Keep uncompressed Vite builds and older gzip-only distributions usable.
 func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name string) bool {
 	var contentType string
+	encoding := "gzip"
+	var packed fs.File
+	var err error
 	switch name {
 	case "docconvert/docconvert.wasm":
 		contentType = "application/wasm"
+		packed, err = root.Open(name + ".br")
+		if err == nil {
+			encoding = "br"
+		}
 	case "docconvert/NotoSansSC.ttf", "docconvert/DejaVuSans.ttf":
 		contentType = "font/ttf"
 	default:
-		return false
+		switch path.Ext(name) {
+		case ".js", ".mjs":
+			contentType = "text/javascript; charset=utf-8"
+		case ".css":
+			contentType = "text/css; charset=utf-8"
+		default:
+			return false
+		}
 	}
-	packed, err := root.Open(name + ".gz")
+	if encoding == "gzip" && (err == nil || errors.Is(err, fs.ErrNotExist)) {
+		packed, err = root.Open(name + ".gz")
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
@@ -33,43 +51,59 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 	defer packed.Close()
 
 	w.Header().Add("Vary", "Accept-Encoding")
-	gzipWeight, identityWeight := documentEncodingWeights(r.Header.Values("Accept-Encoding"))
-	if gzipWeight > 0 && gzipWeight >= identityWeight {
+	brWeight, gzipWeight, identityWeight := documentEncodingWeights(r.Header.Values("Accept-Encoding"))
+	if encoding != "br" {
+		brWeight = 0
+	}
+	preferred := max(brWeight, gzipWeight, identityWeight)
+	if preferred == 0 {
+		http.Error(w, "no acceptable document asset encoding", http.StatusNotAcceptable)
+		return true
+	}
+	w.Header().Set("Content-Type", contentType)
+	if brWeight == preferred || encoding == "gzip" && gzipWeight == preferred {
 		info, err := packed.Stat()
 		src, ok := packed.(io.ReadSeeker)
 		if err != nil || !ok {
 			http.Error(w, "failed to read document asset", http.StatusInternalServerError)
 			return true
 		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Encoding", encoding)
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 		http.ServeContent(w, r, name, info.ModTime(), src)
 		return true
 	}
-	if identityWeight == 0 {
-		http.Error(w, "no acceptable document asset encoding", http.StatusNotAcceptable)
-		return true
-	}
 
-	// Decode into the response so a client requesting identity does not
-	// make the server retain the full uncompressed WASM in memory.
-	plain, err := gzip.NewReader(packed)
-	if err != nil {
-		http.Error(w, "failed to decode document asset", http.StatusInternalServerError)
-		return true
+	// Browsers on plain HTTP may only advertise gzip. Transcode as a stream
+	// so neither the binary nor the heap needs another complete WASM copy.
+	var plain io.Reader
+	if encoding == "br" {
+		plain = brotli.NewReader(packed)
+	} else {
+		reader, err := gzip.NewReader(packed)
+		if err != nil {
+			http.Error(w, "failed to decode document asset", http.StatusInternalServerError)
+			return true
+		}
+		defer reader.Close()
+		plain = reader
 	}
-	defer plain.Close()
-	w.Header().Set("Content-Type", contentType)
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
+	if gzipWeight == preferred {
+		w.Header().Set("Content-Encoding", "gzip")
+		if r.Method != http.MethodHead {
+			zipper, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			if _, err := io.Copy(zipper, plain); err == nil {
+				_ = zipper.Close()
+			}
+		}
+	} else if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, plain)
 	}
 	return true
 }
 
-func documentEncodingWeights(values []string) (gzipWeight, identityWeight float64) {
-	gzipWeight, identityWeight, wildcard := -1.0, -1.0, -1.0
+func documentEncodingWeights(values []string) (brWeight, gzipWeight, identityWeight float64) {
+	brWeight, gzipWeight, identityWeight, wildcard := -1.0, -1.0, -1.0, -1.0
 	for _, value := range values {
 		for item := range strings.SplitSeq(value, ",") {
 			name, params, _ := strings.Cut(item, ";")
@@ -86,6 +120,8 @@ func documentEncodingWeights(values []string) (gzipWeight, identityWeight float6
 				}
 			}
 			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "br":
+				brWeight = weight
 			case "gzip":
 				gzipWeight = weight
 			case "identity":
@@ -94,6 +130,9 @@ func documentEncodingWeights(values []string) (gzipWeight, identityWeight float6
 				wildcard = weight
 			}
 		}
+	}
+	if brWeight < 0 {
+		brWeight = max(0, wildcard)
 	}
 	if gzipWeight < 0 {
 		gzipWeight = max(0, wildcard)
@@ -104,5 +143,5 @@ func documentEncodingWeights(values []string) (gzipWeight, identityWeight float6
 			identityWeight = 0
 		}
 	}
-	return gzipWeight, identityWeight
+	return brWeight, gzipWeight, identityWeight
 }

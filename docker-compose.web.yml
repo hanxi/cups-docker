@@ -7,6 +7,7 @@ services:
       - "1180:8080"
     environment:
       DOCX_SHARE_UPLOADED_FONTS: ${DOCX_SHARE_UPLOADED_FONTS:-false}
+      PRINT_FONT_PATH: ${PRINT_FONT_PATH:-}
       # TCP 模式填写外部 CUPS 地址；Socket 模式使用下面的变量并挂载运行目录。
       CUPS_HOST: ${CUPS_HOST:-localhost:631}
       CUPS_SOCKET_PATH: ${CUPS_SOCKET_PATH:-}

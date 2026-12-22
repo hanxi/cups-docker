@@ -88,6 +88,8 @@ HP LaserJet Professional M1136 MFP 等机型通过 HPAIO 扫描时需要 HP HPLI
 
 - **外部字体挂载与热刷新**：支持将宿主机中文字体目录挂载至容器 `/data/fonts`（默认对应 `./.data/fonts`）。容器启动时自动同步字体并刷新 fontconfig 缓存；运行期间在 Web 界面点击「刷新字体缓存」即可热加载生效，无需重启容器。
 - **Web 可视化字体管理**：管理员登录后可直接访问导航栏「字体」（或 `/#/fonts`）。支持上传 `.ttf`、`.ttc`、`.otf` 格式字体，自动解析 SFNT 二进制 Name 表提取真实字体名、字重及 TTC 子字体集合（即使上传的文件被命名为 `1.ttf`，也能准确识别并展示为 `Arial`），支持按名称快速搜索与安全删除。
+- **DOCX 字体选择**。服务端先匹配上传的 TrueType 字体，再查找系统字体。浏览器可选用本机字体文件，也可在管理员开启 `DOCX_SHARE_UPLOADED_FONTS=true` 后使用共享的上传字体。系统字体不会自动分发到浏览器。
+- **中文兜底字体**。原生转换依次查找上传目录和系统目录中的常用中文常规字体，最后使用覆盖 9,566 个字符的 Noto Sans SC 子集（SIL OFL 1.1）。繁体字和生僻字可能需要另装字体。设置 `PRINT_FONT_PATH` 为服务器或容器内的 TrueType 字体绝对路径，可指定原生转换的系统兜底字体。修改后重启生效，文件无效时回退到内置字体。
 - **未安装字体预检阻断（Preflight）**：在对 `.docx` 或未内嵌字体的 `.pdf` 执行打印转换前，系统自动提取所需字体并比对系统字库。若检测到字体缺失且未启用替换，接口返回 `422` 并在前端弹出缺失字体警告框，提供「取消」「本次允许替换」与「始终允许替换」选项，杜绝静默打出格式错误的废纸。
 
 ### 打印机驱动
@@ -219,6 +221,7 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - **打印协议**：[OpenPrinting/goipp](https://github.com/OpenPrinting/goipp)（IPP）
 - **前端**：Vue 3 · Vite 7 · [Nuxt UI v4](https://ui.nuxt.com/) · Tailwind CSS v4 · Vue Router（hash 模式）
 - **文档转换**：纯 Go [`docconvert`](https://github.com/hanxi/docconvert) 库（原生 Go 与浏览器 WASM 共用）
+- **静态资源**随包预压缩。反向代理应保留浏览器的 `Accept-Encoding`，让服务端直接发送压缩的 WASM。[构建与代理说明](docs/docker-build.md#web)
 - **打印服务**：[CUPS](https://www.cups.org/)（源码编译 2.4.x，覆盖 apt 版本）
 
 ## 🚀 快速开始

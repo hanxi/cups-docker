@@ -35,6 +35,8 @@ func writeScanPDF(context.Context, []string, string, int) error {
 	return errLiteNativeConversion
 }
 
+func resetNativeFonts() {}
+
 func printFontBytes() []byte { return nil }
 
 func applyWatermarkToPDF(context.Context, string, string) (string, func(), error) {

@@ -10,6 +10,8 @@ make all
 
 `make all` 先构建 WASM 和前端，再生成 `bin/cups-web`。联调时在根目录运行 `LISTEN_ADDR=:8090 go run ./cmd/server`，另开终端在 `frontend/` 运行 `bun run dev`。Vite 将 `/api` 代理到 8090 端口。
 
+原生 Go 和 WASM 构建都通过 `scripts/build/compact-go.sh` 创建临时 Go 工作区。在工作区副本中，构建脚本压缩 go-pdf v0.6.0 的 CMap 映射表，首次使用时解压，并将 ofd v0.2.1 估算页面缓存大小所用的 JSON 编码器换为标准库。脚本保留本地替换，跳过其他版本，退出时清理副本。升级这两个依赖后，检查构建日志和包体大小，再运行 `make test-docconvert` 和 `make test-docconvert-parity`。
+
 ### 联调文档转换库
 
 把 `cups-web`、`docconvert` 和 `docx2pdf-go` 放在同一个父目录。首次联调时，在该父目录创建工作区。

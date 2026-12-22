@@ -236,6 +236,7 @@ func getSystemFontFamilies(ctx context.Context) map[string]struct{} {
 func InvalidateSystemFontCache() {
 	systemFontsMutex.Lock()
 	systemFontsCached = nil
+	resetNativeFonts()
 	systemFontsExpires = time.Time{}
 	systemFontsMutex.Unlock()
 }

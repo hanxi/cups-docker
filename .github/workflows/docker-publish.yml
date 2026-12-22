@@ -74,9 +74,10 @@ jobs:
         run: |
           make test-docconvert
           # The full server embeds the frontend even in Go-only tests.
-          mkdir -p frontend/dist
+          mkdir -p frontend/dist/docconvert
+          cp cmd/server/assets/fonts/NotoSansSC.ttf frontend/dist/docconvert/
           printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
-          go test -count=1 ./cmd/server
+          bash scripts/build/compact-go.sh test -count=1 -tags minimal_fonts ./cmd/server
           go test -count=1 -tags web_lite ./cmd/server
 
       - name: Set up Node.js

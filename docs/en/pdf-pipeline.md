@@ -8,9 +8,11 @@
 
 When a DOCX table defines all column widths and omits the overall table width and layout mode, conversion preserves those column widths. Oversized tables can still shrink to fit. Check line wrapping and repeated headers in the preview before printing a multi-page table.
 
-The browser loads Carlito for the Calibri family and Caladea for Cambria as needed. DOC, XLS, PPT, XLSX and PPTX use the packaged substitutes. Only DOCX uses user-selected fonts and the server font catalog. Separate font lists prevent name collisions in mixed print jobs. The shared converter preserves supported numbering, charts, master content and searchable text. A layout warning calls for checking page breaks, fonts, pictures and charts, especially in wide worksheets and older documents with missing fonts.
+Native DOCX conversion checks uploaded fonts in `FONTS_DIR` before scanning system directories. It matches family and style, then tries the regular face of the same family. Only TTF or OTF files with TrueType outlines are eligible. The combined limit is 24 MiB per conversion. On Linux the system directories are `/usr/local/share/fonts` and `/usr/share/fonts`, on macOS they are `/Library/Fonts` and `/System/Library/Fonts`, and on Windows the converter checks `%WINDIR%\Fonts`.
 
-When the selected font lacks bold CJK glyphs, the browser loads Noto Sans SC Bold on demand. If the asset is unavailable, the browser retains regular text and displays a layout warning.
+Browser DOCX conversion can use local files and administrator uploads shared with signed-in users via `DOCX_SHARE_UPLOADED_FONTS=true`. It cannot read the server's system directories. Other document formats do not use this catalog. The `minimal_fonts` build shares a single Noto Sans SC Regular fallback between native Go and the browser. If fonts are missing, bold or italic text can appear regular and line breaks can change. Review the preview. For identical output across machines, supply a PDF with embedded fonts. Missing-font checks still apply.
+
+Native conversion looks for common Chinese regular faces in uploads, then system directories, then uses a 9,566-character Noto Sans SC subset (SIL OFL 1.1). Rare or traditional characters may require an additional font. Set `PRINT_FONT_PATH` to an absolute server or container path to use a system TrueType fallback for native conversion. Restart after changes. Invalid files fall back to the embedded font.
 
 ## PDF repair and scaling
 

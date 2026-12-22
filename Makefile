@@ -24,7 +24,7 @@ frontend: docconvert-wasm
 
 build:
 	@echo "Building Go binary (version=$(VERSION))..."
-	go build -ldflags='$(LDFLAGS)' -o $(BINARY) ./cmd/server
+	bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags='$(LDFLAGS)' -o $(BINARY) ./cmd/server
 
 clean:
 	rm -f $(BINARY)
@@ -45,12 +45,12 @@ docker-build-web-lite:
 	docker build --target web-lite-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web-lite .
 
 test-docconvert:
-	go test github.com/hanxi/docconvert/...
+	bash scripts/build/compact-go.sh test github.com/F31/go-pdf/internal/font github.com/hanxi/docconvert/...
 
 test-office-print:
-	CUPS_WEB_TEST_OFFICE_CORPUS=1 go test -count=1 -v -run '^TestNativeDocumentsThroughConvertAPIAndScheduledPrinting$$' ./cmd/server
+	CUPS_WEB_TEST_OFFICE_CORPUS=1 bash scripts/build/compact-go.sh test -tags minimal_fonts -count=1 -v -run '^TestNativeDocumentsThroughConvertAPIAndScheduledPrinting$$' ./cmd/server
 
-DOCCONVERT_PARITY := go run github.com/hanxi/docconvert/cmd/check-parity -worker $(FRONTEND_DIR)/public/docconvert-worker.js -assets $(FRONTEND_DIR)/public/docconvert
+DOCCONVERT_PARITY := bash scripts/build/compact-go.sh run -tags minimal_fonts github.com/hanxi/docconvert/cmd/check-parity -worker $(FRONTEND_DIR)/public/docconvert-worker.js -assets $(FRONTEND_DIR)/public/docconvert
 
 test-docconvert-parity: docconvert-wasm
 	fixtures="$$(go list -f '{{.Dir}}' github.com/hanxi/docconvert)/testdata" && \

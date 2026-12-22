@@ -4,15 +4,22 @@ set -euo pipefail
 output=${1:?Usage: bash scripts/build/docconvert-wasm.sh OUTPUT_DIR}
 module_dir=$(go list -f '{{.Dir}}' github.com/hanxi/docconvert)
 docx_module_dir=$(go list -f '{{.Dir}}' github.com/hanxi/docx2pdf-go)
-symbol_font_dir=$(go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)
 mkdir -p "$output"
 
-GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' \
+GOOS=js GOARCH=wasm bash scripts/build/compact-go.sh build -tags minimal_fonts -trimpath -ldflags='-s -w' \
   -o "$output/docconvert.wasm" github.com/hanxi/docconvert/cmd/wasm
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$symbol_font_dir/DejaVuSans.ttf" "$output/"
+cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$output/"
 cp cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt "$output/"
 cp "$docx_module_dir/LICENSE" "$output/LICENSE-docx2pdf-go.txt"
-cp -R "$module_dir/assets/docx-fonts" "$output/"
+# Older pinned converters still require the full browser font set.
+if [[ -f "$module_dir/office_fonts_minimal.go" ]]; then
+  rm -f "$output/DejaVuSans.ttf" "$output/docx-fonts/NotoSansSC/Bold.ttf.gz"
+  rm -f "$output"/docx-fonts/{Carlito,Caladea}/{Regular,Bold,Italic,BoldItalic}.ttf
+else
+  symbol_font_dir=$(go list -f '{{.Dir}}' github.com/go-fonts/dejavu/dejavusans)
+  cp "$symbol_font_dir/DejaVuSans.ttf" "$output/"
+  cp -R "$module_dir/assets/docx-fonts" "$output/"
+fi
 
 licenses=(
   LICENSE-Adobe-CMap.txt LICENSE-ARPL-UKai.txt LICENSE-DejaVu.txt

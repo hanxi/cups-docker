@@ -38,6 +38,7 @@ services:
     image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
     environment:
       - DOCX_SHARE_UPLOADED_FONTS=${DOCX_SHARE_UPLOADED_FONTS:-false}
+      - PRINT_FONT_PATH=${PRINT_FONT_PATH:-}
       - CUPS_SOCKET_PATH=/run/cups/cups.sock
       - TZ=${TZ:-Asia/Shanghai}
       # Passkey 登录（需要 HTTPS + 域名），详见 docs/passkey.md。

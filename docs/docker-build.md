@@ -23,6 +23,8 @@ WEB_IMAGE=cups-web:web CUPS_IMAGE=cups-web:cups docker compose up -d
 
 浏览器 WASM 优先处理文档预览和打印 PDF，API 与定时任务由 Go 服务端处理。Web 镜像不包含 LibreOffice、Java、OFD JAR 或 Ghostscript。独立 CUPS 服务保留部分打印过滤器需要的 Ghostscript。
 
+Web 和 Web Lite 构建时用 gzip 压缩 JavaScript 和 CSS，用 Brotli 压缩 WASM。反向代理应转发请求头 `Accept-Encoding`，保留响应头 `Content-Encoding` 和 `Vary`。浏览器支持 Brotli 时，服务端直接发送压缩文件。仅接受 gzip 或未压缩内容时，服务端流式转码或解压，会额外消耗 CPU。
+
 ### Web Lite
 
 `web-lite-runtime` 用 `web_lite` 标签编译服务端，省去原生转换模块和嵌入字体。Vite 的 Lite 构建将浏览器 WASM 单独放在静态目录，镜像通过 `FRONTEND_DIR` 读取，构建时限制 Go 可执行文件不超过 20 MiB。开发工作流使用 `dev-web-lite` 标签，浏览器格式覆盖通过验收后再纳入正式发行。
@@ -101,7 +103,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 候选提交 `c761cec` 重建了 Web、Web Lite 和 CUPS 的 amd64 镜像，使用 Chromium 145 通过桥接 TCP 和共享 Unix Socket 的完整打印联调。两种连接都验证了八份样本的 14 页可搜索 PDF 与预览一致、完整版回退前的上传确认、Lite 历史重打和本地翻页兜底，以及矢量修复和图像版确认。Web 和 Lite 均未包含 LibreOffice、Java、OFD JAR 或 Ghostscript。Lite 的可执行文件为 15,667,362 字节。该批镜像生成的 amd64 Web 和 CUPS FPK 均通过结构及 SHA-256 校验。
 
-推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 gzip 压缩 WASM 资源、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
+推送镜像前，`docker-publish.yml` 用 amd64 镜像运行 `scripts/release/smoke-split.sh`。分别验证桥接网络的 TCP 连接，以及默认部署通过共享卷连接 CUPS Unix Socket 的方式。两次均检查 Web 和 Web Lite 的 Brotli 和 gzip 两种 WASM 响应、Web 转换文本并提交 PDF、Lite 拒绝原文档并提交成品 PDF。Socket 联调使用隔离网络和临时卷。USB 和 AirPrint 由真机验收覆盖。
 
 联调也检查运行镜像的依赖分工。三种镜像均排除 LibreOffice、Java 和 OFD JAR。Web 与 Web Lite 运行 Go 服务，CUPS 镜像运行 cupsd，并保留打印过滤器需要的 Ghostscript。
 
@@ -237,6 +239,8 @@ Go/WASM 发布回归也会用实际浏览器 worker 对照 PDF 普通修复与�
 新增的 13 份 Apache POI 旧版 Office 样例覆盖 Word 分节、合并表格、脚注和浮动图片，Excel 多图表、散点图和数组公式，以及 PowerPoint 母版、背景和表格。这 13 份均已纳入发布前 Go/WASM 回归。旧版 XLS 图表支持从单一系列名称生成文档标记的自动标题。独立图表页读取保存的纸张、方向和页边距。散点图样例在 Go 和 WASM 均输出 2 页，包含工作表上的嵌入图表和独立图表页。LibreOffice 26.8.3.1 将嵌入图表最右侧的两个刻度排到额外一页，自动散点图的 X 轴（0–1.2）和 Y 轴（0–1.6）刻度与参考一致。XLS 和 XLSX 的数值轴也会应用文档保存的主刻度间隔，刻度文字仍可搜索。Word 2.0 样例 `word2.doc` 的样式表末尾缺少两条继承记录，转换器仍可使用样式自身的段落和字符格式。该样例的 Go、WASM 和 LibreOffice 参考均输出 4 页。可见非空白字符的数量一致，文字顺序和渲染仍有差异。混合字体 PPT 样例中的增补平面汉字 `𠮟` 在两端生成的 PDF 中均可搜索。[样例来源与复测命令](https://github.com/hanxi/docconvert/blob/v0.1.0/testdata/legacy/SOURCES.md)
 
 对照数科版式阅读器导出的 PDF，`hello.ofd`、`ano.ofd`、`999.ofd`、`intro.ofd` 和 `zsbk.ofd` 共 53 页，页数一致，逐页宽高差均在 0.5 pt 以内。用 MuPDF 独立复核参考页，确认 `intro.ofd` 第 18 页的参考 PDF 为纯黑背景，Go 输出保留了源文件声明的背景图片。`999.ofd` 的两份 PDF 首页均显示红色印章，Go 输出可多提取 21 个字符。`hello.ofd` 和 `999.ofd` 的部分参考字体未嵌入，MuPDF 可用替代字体显示 Go 验收渲染器漏画的中文，因此判断实际版式差异时还要核对字体和渲染器。[OFD 样例与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
+
+`minimal_fonts` 构建只打包一份压缩的中文兜底字体，网页与原生转换共用。字体以 Noto Sans SC 常规字重为基础，选取 GB 2312 常用字、标点、数字和常用符号，补充少量繁体字、生僻字与演示文稿箭头。字体按 SIL OFL 1.1 分发，版权与许可文件随包保留。安装 fontTools 后可运行 `python3 scripts/build/fallback-font.py ../docconvert cmd/server/assets/fonts/NotoSansSC.ttf` 重新生成。下文 Office 和 OFD 字体对照记录采用完整字库，精简构建的字重和分页可能不同。
 
 默认 Noto Sans SC 使用原有可变字体在字重 400 生成的静态 Regular 实例。原生 Go 和 WASM 使用同一份字体，保留全部 30,890 个 Unicode 字符映射，未嵌入字体的 OFD 文档使用常规字重。用 FontTools 4.65.0 执行 `python -m fontTools.varLib.instancer <source-font> wght=400 --update-name-table --output NotoSansSC.ttf` 可以重建。[原始字体](https://github.com/hanxi/cups-web/blob/3cc4c1f0888e67ca7dac2e238ae8eda57dd06909/cmd/server/assets/fonts/NotoSansSC.ttf) · [字体许可](../cmd/server/assets/fonts/NotoSansSC-OFL.txt)
 

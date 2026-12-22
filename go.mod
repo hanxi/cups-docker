@@ -4,6 +4,7 @@ go 1.26.1
 
 require (
 	github.com/OpenPrinting/goipp v1.2.0
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-webauthn/webauthn v0.18.2
@@ -30,7 +31,6 @@ require (
 	github.com/F31/go-pdf v0.6.0 // indirect
 	github.com/HoLu-Labs/fuzzy_dirstat/pagination v0.1.1 // indirect
 	github.com/LaPingvino/inquire v0.25.0 // indirect
-	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/benoitkugler/textlayout v0.3.2 // indirect
 	github.com/benoitkugler/textprocessing v0.0.6 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect

@@ -21,7 +21,7 @@ function documentAssetRevision() {
       const bytes = readFileSync(new URL(`./public/${asset}`, import.meta.url))
       hash.update(`${asset}:${bytes.length}:`).update(bytes)
     } catch (error) {
-      if (asset === boldCJK && error.code === 'ENOENT') continue
+      if ((asset === boldCJK || asset === 'docconvert/DejaVuSans.ttf' || docxFonts.includes(asset)) && error.code === 'ENOENT') continue
       // Vite can also start without the generated assets for UI development.
       if (error.code === 'ENOENT') return ''
       throw error

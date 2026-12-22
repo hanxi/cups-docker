@@ -77,7 +77,7 @@
     "always_allow_substitute": "始终允许替换（不再提示）",
     "allow_font_fallback_short": "允许字体自动替换",
     "font_management": "字体管理",
-    "font_management_desc": "管理用于原生渲染与公文/商用打印的自定义字体。支持 .ttf、.ttc、.otf 格式。",
+    "font_management_desc": "支持上传 .ttf、.ttc 和 .otf。服务端转换 DOCX 时优先匹配上传的 TrueType 字体，再查找系统字体。系统字体不会自动共享给浏览器。",
     "refresh_font_cache": "刷新字体缓存",
     "upload_font": "上传字体",
     "system_recognized_families": "系统已识别字体族：{count} 个",

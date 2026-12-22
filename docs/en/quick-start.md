@@ -58,7 +58,7 @@ CUPS_HOST=localhost:631 ./cups-web-linux-amd64 -addr :8080
 
 ## First print
 
-Open `http://server:1180` (port `8080` for the binary). Sign in with `admin` / `admin` and change the password immediately. Select a printer and print a one-page PDF. If the list is empty, see the [FAQ](faq.md).
+Open `http://server:1180` (port `8080` for the binary). Sign in with `admin` / `admin` and change the password immediately. Choose a printer, preview a one-page PDF and [print it](usage.md). If the list is empty, see the [FAQ](faq.md).
 
 ## Web Lite
 

@@ -44,7 +44,7 @@ docker compose up -d
 The default AIO container runs Web, CUPS and CUPS Agent with [driver management](docs/en/driver-management.md), scanning and [Windows shared printers](docs/en/windows-shared-printer.md). Stable tags `latest` and `latest-aio` refer to the same image. See [Quick Start](docs/en/quick-start.md) for split deployments and upgrades.
 
 1. Open [CUPS administration](http://localhost:631/admin). Sign in as `print` with your chosen password, then add and share a printer.
-2. Open [CUPS Web](http://localhost:1180), sign in with `admin` / `admin` and change the password immediately. Upload a PDF, preview it and print.
+2. Open [CUPS Web](http://localhost:1180), sign in with `admin` / `admin` and change the password immediately. Choose a printer, preview a one-page PDF and [print it](docs/en/usage.md).
 
 From another device, replace `localhost` with the server’s LAN address.
 

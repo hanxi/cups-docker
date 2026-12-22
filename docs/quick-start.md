@@ -58,7 +58,7 @@ CUPS_HOST=localhost:631 ./cups-web-linux-amd64 -addr :8080
 
 ## 首次打印
 
-打开 `http://服务器地址:1180`（二进制默认为 `8080`）。首次用 `admin` / `admin` 登录并立即修改密码。选择打印机，上传一页 PDF 并打印。若列表为空，见[常见问题](faq.md)。
+打开 `http://服务器地址:1180`（二进制默认为 `8080`）。首次用 `admin` / `admin` 登录并立即修改密码。选择打印机，上传一页 PDF，预览后[打印](usage.md)。若列表为空，见[常见问题](faq.md)。
 
 ## Web Lite
 

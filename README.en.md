@@ -66,12 +66,12 @@ The print screen, reprint dialog, and scheduled jobs load driver options from th
 
 ### Scanning ([Issue #111](https://github.com/hanxi/cups-web/issues/111))
 
-Scanning requires a local installation with `scanimage` and the appropriate SANE backend. The standalone fnOS Web FPK does not expose **Scan**.
+Scanning requires the full server running locally with `scanimage` and the appropriate SANE backend. The separate Docker Web service and the standalone fnOS Web FPK omit the scanning and local driver management screens.
 
-- **Single-page flatbed scanning** supports one capture per job. ADF batch scanning and duplex scanning are pending.
-- **Output formats** include lossless PNG, smaller JPEG, and PDF. The Go PDF writer embeds the captured PNG losslessly.
+- **Multi-page PDFs** support up to 50 pages. On a flatbed, review each page, rescan it, continue, cancel, or finish the PDF. Document feeders use automatic capture according to the backend’s capabilities.
+- **Output formats** include PNG, JPEG, and PDF. Supported backends can produce PDF directly. For manual capture or when direct PDF output is unavailable, Go combines the PNGs in scan order at the selected resolution.
 - **Options** include Color, Gray, or Lineart mode, a resolution of 75–600 dpi, and Flatbed or ADF sources where the device reports support.
-- **Background jobs and live logs**. Submission immediately returns a `jobId`. The page polls every 1.5 seconds and displays output from `scanimage`. The hard timeout is five minutes.
+- **Background jobs and live logs** show progress every 1.5 seconds. The page confirmation window lasts 15 minutes. Job time limits depend on the page count and are capped at 30 minutes.
 - **Persistent history**. Scan files go to `SCAN_DIR`. Metadata goes to `scan_records`. Each regular user sees their own records. Administrators see all records.
 - **Availability check**. `scanimage -L` may report multiple backends such as `hpaio:`, `hpljm1005:`, and `escl:` for one device. Some HP multifunction printers, including the M1005, return SANE's input/output error when opened through `hpaio:`. The UI checks each newly selected device once through `/api/scan/devices/probe`. If it cannot open the device, try `hpljm1005:` or `escl:`.
 - **Discovery cache**. `scanimage -L` can take around 17 seconds as the SANE backends run in sequence. `SCAN_DEVICES_CACHE_TTL` defaults to `60s`. Use a longer value such as `24h` for fixed hardware. After connecting a different scanner, click **Refresh** to re-enumerate with `?force=1`.
@@ -250,13 +250,17 @@ Using the official CUPS Web quick start (https://github.com/hanxi/cups-web/blob/
 - Docker and Docker Compose
 - A USB printer if you are connecting a printer directly
 
-### 1. Use the repository Compose file
+### 1. Choose a Compose file
+
+For production, use the `docker-compose.yml` asset from a [stable release](https://github.com/hanxi/cups-web/releases/latest) with split images. The file pins CUPS and Web to that release. If the latest release still uses the combined image, keep its own [v0.2.34 Compose file](https://github.com/hanxi/cups-web/blob/v0.2.34/docker-compose.yml) until the split images are published.
+
+The following **development** configuration tracks `master` and uses `dev-cups` and `dev-web`. Wait for the Docker workflow to publish both images before starting it.
 
 ```bash
 wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 ```
 
-Compose runs two services. CUPS uses host networking for AirPrint and LAN discovery. Web connects over a shared Unix socket and publishes port `1180` by default. Set `WEB_PORT` to use a different host port. Use `CUPS_IMAGE` and `WEB_IMAGE` to select image tags.
+Compose runs two services. CUPS uses host networking for AirPrint and LAN discovery. Web connects over a shared Unix socket and publishes port `1180` by default. Set `WEB_PORT` to use a different host port. Set `CUPS_WEB_TAG` in `.env` to choose a published split version for both services. Explicit `CUPS_IMAGE` and `WEB_IMAGE` settings take precedence. Check the pair with `docker compose config --images`.
 
 To verify a branch before its images are published, build and start the services from that branch's source directory:
 
@@ -267,7 +271,9 @@ CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
 
 #### Migrating from the combined Docker image
 
-If you recently created or changed a print queue, first check that CUPS has written the latest configuration to `./.etc/printers.conf`. Stop the old deployment and back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads` before replacing the Compose file. Run the new file from the same directory to keep the queues, drivers, users, and print history. Retain `./.scans` separately if it contains scans. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
+If you recently created or changed a print queue, first check that CUPS has written the latest configuration to `./.etc/printers.conf`. Stop the old deployment and back up `./.etc`, `./.drivers`, `./.data`, and `./.uploads` before replacing the Compose file. Run the new file from the same directory to keep the queues, drivers, users, and print history. Back up `./.scans` separately. The split Web container has no local scanning or driver management screen. Keep the existing installation if you need local scanning until you have set up the full binary with SANE. Install drivers in the CUPS service. A deployment that previously customized `LISTEN_ADDR` can set the corresponding host port via `WEB_PORT`.
+
+The full edition supports [optional upload preprocessing](docs/en/upload-preprocess.md). If you need PDF repair, run it first. The page asks before uploading the current PDF to the administrator’s script. Preview and printing then use the same result.
 
 ### 2. Set Environment Variables (Optional)
 
@@ -335,7 +341,7 @@ docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
   -f docker-compose.web.lite.yml up -d
 ```
 
-Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. The Lite server accepts prepared PDFs only. Photo printing mode and scheduled jobs use the full edition.
+Web Lite is available on the development channel only. Use the override with the development Compose files. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. The Lite server accepts prepared PDFs only. Photo printing mode and scheduled jobs use the full edition.
 
 ## Web-Only Image (External CUPS)
 
@@ -493,7 +499,7 @@ Open <http://localhost:8080> and sign in with `admin/admin`.
 | `PASSKEY_RP_NAME` | Passkey display name | `CUPS Web` |
 | `PRINTER_HOST_ALLOWLIST` | Comma-separated printer URI host allowlist for SSRF protection | Empty (no allowlist) |
 | `PRINTER_BLOCK_PRIVATE` | Reject printer URIs that resolve to private addresses when `true` | `false` |
-| `SCAN_DIR` | Scan output directory, backed by `./.scans` in Compose | `scans` |
+| `SCAN_DIR` | Output directory for local scanning | `scans` |
 | `SCAN_DEVICES_CACHE_TTL` | Scanner discovery cache lifetime as a Go duration, such as `60s` or `24h`. `scanimage -L` can take around 17 seconds. A longer lifetime keeps page transitions fast, and **Refresh** sends `?force=1` to rediscover connected devices. Values of zero or less disable caching | `60s` |
 | `FONTS_DIR` | Custom font directory. The container uses `/data/fonts`, backed by `./.data/fonts` | `/data/fonts` in the container or `data/fonts` on the host |
 

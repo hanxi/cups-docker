@@ -1,3 +1,4 @@
+# Web Lite is published on the development channel only.
 services:
   web:
     image: ${WEB_LITE_IMAGE:-hanxi/cups-web:dev-web-lite}

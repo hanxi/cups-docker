@@ -10,6 +10,10 @@ CUPS runs as root for USB printer access and driver installation. Compose runs t
 
 ### Web
 
+The Compose files in the source tree use `dev-cups` and `dev-web`. The Docker workflow publishes this pair from the default branch after verification. A version tag publishes the matching `vX.Y.Z-cups` and `vX.Y.Z-web` images and updates their `latest` aliases. The release workflow runs `scripts/release/package-compose.sh` to pin the Compose assets to that version. Wait for the Docker workflow to finish before pulling the images.
+
+Set `CUPS_WEB_TAG` once to select a published pair. A service-specific `CUPS_IMAGE` or `WEB_IMAGE` takes precedence. Run `docker compose config --images` to check the result. The Lite override uses `dev-web-lite` or an explicit `WEB_LITE_IMAGE`. Stable releases omit it.
+
 Run `docker compose up -d` to start the published images. To verify a local build, point Compose at the two local tags.
 
 ```sh
@@ -85,9 +89,9 @@ Local verification has covered cross-architecture builds for all three images, a
 
 ### Handoff summary
 
-- The code is on `feature/pure-go-document-conversion`. Compose deploys Web and CUPS separately, with Web Lite available as an alternative Web image. fnOS has separate Web and CUPS FPKs. Full Web uses native Go for APIs and scheduled jobs. The browser prepares one PDF for preview and printing. Lite accepts prepared PDFs only, and the tested executable for each of its three architectures is under 20 MiB.
+- Compose deploys Web and CUPS separately, with Web Lite available as an alternative Web image. fnOS has separate Web and CUPS FPKs. Full Web uses native Go for APIs and scheduled jobs. The browser prepares one PDF for preview and printing. Lite accepts prepared PDFs only, and the tested executable for each of its three architectures is under 20 MiB.
 - Local amd64 checks covered browser-to-CUPS printing over TCP and a shared Unix socket, along with migration from the old all-in-one Docker deployment. Both actual amd64 FPKs reported a damaged runtime archive, recovered on retry, and retained persistent data. Release acceptance still requires image and FPK workflow results for the same candidate commit and checks on amd64 and arm64 fnOS hardware for signing, installation, upgrades, USB printing, LAN IPP, and AirPrint. [fnOS installation and builds](fnos.md)
-- Web Lite remains in preview pending independent layout acceptance. Legacy Office compatibility is tracked separately. Searchable-text acceptance for the OFD standards fixture uses characters with Unicode mappings in the source. Native Go and WASM preserve all 4,045 mappable characters and render another 5,144 glyphs as outlines.
+- Web Lite remains in preview pending independent layout acceptance. The 82 legacy and modern Office fixtures cover 422 pages and include Chinese in all six formats. See the [per-file checks and reference differences](https://github.com/hanxi/docconvert/blob/main/docs/en/office-audit.md). Searchable-text acceptance for the OFD standards fixture uses characters with Unicode mappings in the source. Native Go and WASM preserve all 4,045 mappable characters and render another 5,144 glyphs as outlines.
 
 Candidate commit `c761cec` rebuilt Web, Web Lite and CUPS on amd64 and passed end-to-end Chromium 145 printing over bridged TCP and the shared Unix socket. Both runs verified that the searchable PDF matched the preview across 14 pages from eight fixtures, along with upload consent in full Web, Lite history reprints and local page-rendering fallback, vector repair, and image-only confirmation. Neither Web image included LibreOffice, Java, the OFD JAR or Ghostscript. The Lite executable measured 15,667,362 bytes. The amd64 Web and CUPS FPKs built from those images passed structure and SHA-256 checks.
 

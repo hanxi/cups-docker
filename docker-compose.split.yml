@@ -1,6 +1,7 @@
+# The source tree follows dev. Release assets pin both services to the release tag.
 services:
   cups:
-    image: ${CUPS_IMAGE:-hanxi/cups-web:latest-cups}
+    image: ${CUPS_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-cups}
     environment:
       CUPSADMIN: ${CUPSADMIN:-print}
       CUPSPASSWORD: ${CUPSPASSWORD:-print}
@@ -17,7 +18,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ${WEB_IMAGE:-hanxi/cups-web:latest-web}
+    image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
     environment:
       DOCX_SHARE_UPLOADED_FONTS: ${DOCX_SHARE_UPLOADED_FONTS:-false}
       CUPS_HOST: cups:631

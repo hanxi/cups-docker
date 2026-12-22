@@ -277,6 +277,11 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Package Compose files with matching image tags
+        env:
+          IMAGE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: bash scripts/release/package-compose.sh "$IMAGE_TAG" artifacts
+
       - name: Verify and checksum all fnOS packages
         working-directory: artifacts
         run: |

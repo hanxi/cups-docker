@@ -67,12 +67,12 @@
 
 ### 扫描能力（[Issue #111](https://github.com/hanxi/cups-web/issues/111)）
 
-以下扫描功能需要本机部署并配置 `scanimage` 和对应的 SANE 后端。飞牛的独立 Web FPK 不提供「扫描」入口。
+扫描需要在本机运行完整版服务，安装 `scanimage` 和对应的 SANE 后端。分体式 Docker 的 Web 容器和飞牛独立 Web FPK 均不提供本地扫描与驱动管理入口。
 
-- **单页平板扫描**：MVP 支持单张扫描；ADF / 双面暂未接入
-- **输出格式**：PNG（无损）/ JPEG（较小）/ PDF（Go 将扫描得到的 PNG 无损嵌入）
+- **多页 PDF** 支持最多 50 页。平板扫描时可以逐页预览、重扫当前页、继续换纸、取消或完成合成。自动送稿器按设备后端能力连续采集。
+- **输出格式** 支持 PNG、JPEG 和 PDF。设备后端支持时可以直接输出 PDF。手动逐页确认或后端不能直接输出 PDF 时，Go 按页序和所选分辨率合成扫描图像。
 - **可选参数**：模式（Color / Gray / Lineart）、分辨率（75–600 dpi）、来源（Flatbed / ADF，按设备实际能力显示）
-- **异步任务 + 实时日志**：提交后立即返回 `jobId`，页面每 1.5 秒轮询进度并展示 `scanimage` 的实时输出；硬超时 5 分钟
+- **异步任务与实时日志** 每 1.5 秒更新进度。每次换纸最多等待 15 分钟，整个任务的超时按页数计算，最长 30 分钟。
 - **历史记录持久化**：扫描件默认存到 `SCAN_DIR`，元数据落 `scan_records` 表，普通用户只看得到自己的记录，管理员可看全站
 - **设备可用性探测**：`scanimage -L` 会同时列出 `hpaio:` 与 `hpljm1005:` / `escl:` 等多个后端，但 `hpaio:` 在部分 HP 一体机（如 M1005）上打开就报 SANE `Error during device I/O`。选中设备后前端会异步调 `/api/scan/devices/probe` 探测一次；打不开时给出红字提示，请换 `hpljm1005:` / `escl:` 等零配置后端再试
 - **设备发现缓存**：`scanimage -L` 需约 17 秒（多个 SANE 后端串行发现累加），结果按 `SCAN_DEVICES_CACHE_TTL`（默认 `60s`）缓存，避免频繁切页重复等待。设备固定时可调大（如 `24h`）；插拔或更换扫描仪后点页面上的「刷新」，前端会带 `?force=1` 强制重新枚举。
@@ -251,13 +251,17 @@ curl -H "Authorization: Bearer cw_XXXXXXXX" https://your-host/api/printers
 - Docker 与 Docker Compose
 - USB 打印机（若使用本地打印机）
 
-### 1. 使用仓库的 Compose 文件
+### 1. 选择 Compose 文件
+
+生产环境请从提供分体镜像的[正式版 Release](https://github.com/hanxi/cups-web/releases/latest) 下载附件 `docker-compose.yml`。其中的 CUPS 和 Web 镜像固定为同一发行版本。若最新正式版仍为一体化部署，请先沿用 [v0.2.34 的 Compose 文件](https://github.com/hanxi/cups-web/blob/v0.2.34/docker-compose.yml)，等分体镜像发布后再迁移。
+
+以下是跟随 `master` 的**开发版**配置，默认使用 `dev-cups` 与 `dev-web`。请等 Docker 工作流成功发布两个镜像后再启动。
 
 ```bash
 wget https://raw.githubusercontent.com/hanxi/cups-web/master/docker-compose.yml
 ```
 
-Compose 启动两个服务。CUPS 使用宿主网络支持 AirPrint 和局域网发现。Web 通过共享 Unix Socket 连接 CUPS，默认发布宿主端口 `1180`。可用 `WEB_PORT` 调整端口，通过 `CUPS_IMAGE` 和 `WEB_IMAGE` 选择镜像标签。
+Compose 启动两个服务。CUPS 使用宿主网络支持 AirPrint 和局域网发现。Web 通过共享 Unix Socket 连接 CUPS，默认发布宿主端口 `1180`。可用 `WEB_PORT` 调整端口。在 `.env` 设置 `CUPS_WEB_TAG` 可同时指定两个服务使用的已发布分体版本。单独指定的 `CUPS_IMAGE` 和 `WEB_IMAGE` 优先。启动前运行 `docker compose config --images` 核对版本。
 
 若正在验收尚未发布镜像的分支，在该分支的源码目录构建并启动：
 
@@ -268,7 +272,9 @@ CUPS_IMAGE=cups-web:cups WEB_IMAGE=cups-web:web docker compose up -d
 
 #### 从旧版一体化 Docker 镜像迁移
 
-刚创建或修改过打印队列时，请先确认旧 CUPS 已将最新配置写入 `./.etc/printers.conf`。停止旧部署并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`，再替换 Compose 文件。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。如有扫描件，请单独保留 `./.scans`。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
+刚创建或修改过打印队列时，请先确认旧 CUPS 已将最新配置写入 `./.etc/printers.conf`。停止旧部署并备份 `./.etc`、`./.drivers`、`./.data` 和 `./.uploads`，再替换 Compose 文件。在同一目录启动新版即可沿用队列、驱动、账号和打印记录。请单独备份 `./.scans`。分体式 Web 容器不提供本地扫描和驱动管理入口。依赖本机扫描时，请先保留原部署，待完整版二进制与 SANE 配置完成后再迁移。驱动在 CUPS 服务中安装。若原部署通过 `LISTEN_ADDR` 修改了 Web 端口，迁移后请改用 `WEB_PORT` 设置对应的宿主端口。
+
+完整版支持[可选的上传预处理](docs/upload-preprocess.md)。如需修复 PDF，请先修复。网页会在把当前 PDF 上传给管理员配置的脚本前征求确认，预览与打印共用处理结果。
 
 ### 2. 配置环境变量（可选）
 
@@ -341,7 +347,7 @@ docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
   -f docker-compose.web.lite.yml up -d
 ```
 
-本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 服务端只接收成品 PDF。照片打印模式和定时任务使用完整版。
+Web Lite 目前仅提供开发版，请配合开发版 Compose 使用。可在本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 服务端只接收成品 PDF。照片打印模式和定时任务使用完整版。
 
 ## 仅 Web 镜像（外部 CUPS）
 
@@ -501,7 +507,7 @@ export LISTEN_ADDR=:8080
 | `PASSKEY_RP_NAME` | Passkey 展示名 | `CUPS Web` |
 | `PRINTER_HOST_ALLOWLIST` | 打印机 URI 的主机白名单，逗号分隔。收紧 SSRF 面 | 空（不限制） |
 | `PRINTER_BLOCK_PRIVATE` | `true` 时拒绝指向私网地址的打印机 URI | `false` |
-| `SCAN_DIR` | 扫描件输出目录，Docker 内挂到 `./.scans` | `scans` |
+| `SCAN_DIR` | 本机部署的扫描件输出目录 | `scans` |
 | `SCAN_DEVICES_CACHE_TTL` | 扫描设备发现缓存有效期（Go duration 格式，如 `60s` / `24h`）。`scanimage -L` 需约 17s（多个 SANE 后端串行发现累加），调大可减少切页等待；插拔设备后前端「刷新」会带 `?force=1` 打穿缓存。`<=0` 禁用缓存 | `60s` |
 | `FONTS_DIR` | 自定义字体存储目录，Docker 镜像内通常落在 `/data/fonts`，对应挂载卷 `./.data/fonts` | `/data/fonts`（容器）/ `data/fonts`（宿主） |
 

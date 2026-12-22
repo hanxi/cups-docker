@@ -10,6 +10,10 @@ CUPS 使用 root 访问 USB 打印机及安装驱动。Compose 将 Web 放在独
 
 ### Web
 
+源码中的 Compose 默认使用 `dev-cups` 和 `dev-web`。主分支通过验证后，Docker 工作流发布这对开发镜像。推送版本标签后，Docker 工作流发布同版本的 `vX.Y.Z-cups`、`vX.Y.Z-web` 并更新对应的 `latest` 标签。Release 工作流通过 `scripts/release/package-compose.sh` 将附件中的镜像固定到该版本。请等 Docker 工作流完成后再拉取镜像。
+
+设置 `CUPS_WEB_TAG` 可一次选择两个服务的已发布版本，单独设置的 `CUPS_IMAGE`、`WEB_IMAGE` 优先。用 `docker compose config --images` 核对结果。Lite 覆盖文件使用 `dev-web-lite` 或单独指定的 `WEB_LITE_IMAGE`，仅随开发版提供。
+
 使用 `docker compose up -d` 启动发布镜像。要验证本地构建，使用以下命令让 Compose 指向刚生成的两个本地标签。
 
 ```sh
@@ -91,9 +95,9 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 ### 交接摘要
 
-- 代码在 `feature/pure-go-document-conversion`。Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF，三个架构的已测可执行文件均低于 20 MiB。
+- Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF，三个架构的已测可执行文件均低于 20 MiB。
 - amd64 已通过浏览器到 CUPS 的 TCP 和 Unix Socket 打印联调，并完成旧版一体化 Docker 部署升级演练。飞牛本地已验证 amd64 的两个实际 FPK 遇到损坏归档时能报错、可以重试并保留数据。正式验收仍需将同一候选提交的镜像与 FPK 工作流结果汇总，并在 amd64、arm64 飞牛真机确认签名与安装、升级、USB 打印、局域网 IPP 和 AirPrint。 [飞牛安装与构建](fnos.md)
-- Web Lite 保持预览，等待独立版式验收。旧 Office 格式兼容性另行跟进。国标 OFD 样本的文字验收按源文件中有 Unicode 对应关系的字符计数。原生 Go 和 WASM 保留全部 4,045 个可映射字符，另有 5,144 个字形以轮廓输出。
+- Web Lite 保持预览，等待独立版式验收。新旧 Office 共 82 份样本、422 页，六种格式均含中文。详见[逐份核对记录与参考差异](https://github.com/hanxi/docconvert/blob/main/docs/office-audit.md)。国标 OFD 样本的文字验收按源文件中有 Unicode 对应关系的字符计数。原生 Go 和 WASM 保留全部 4,045 个可映射字符，另有 5,144 个字形以轮廓输出。
 
 候选提交 `c761cec` 重建了 Web、Web Lite 和 CUPS 的 amd64 镜像，使用 Chromium 145 通过桥接 TCP 和共享 Unix Socket 的完整打印联调。两种连接都验证了八份样本的 14 页可搜索 PDF 与预览一致、完整版回退前的上传确认、Lite 历史重打和本地翻页兜底，以及矢量修复和图像版确认。Web 和 Lite 均未包含 LibreOffice、Java、OFD JAR 或 Ghostscript。Lite 的可执行文件为 15,667,362 字节。该批镜像生成的 amd64 Web 和 CUPS FPK 均通过结构及 SHA-256 校验。
 

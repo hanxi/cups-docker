@@ -48,6 +48,20 @@ jobs:
           docker compose -f docker-compose.web.yml -f docker-compose.web.lite.yml config --quiet
           docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml -f docker-compose.web.lite.yml config --quiet
 
+          # Exercise the same defaults as a tagged release, without publishing images.
+          release_dir="$RUNNER_TEMP/compose-release"
+          bash scripts/release/package-compose.sh v0.0.1 "$release_dir"
+          test ! -e "$release_dir/docker-compose.web.lite.yml"
+          diff -u <(printf 'hanxi/cups-web:dev-%s\n' cups web-lite) \
+            <(docker compose -f docker-compose.yml -f docker-compose.web.lite.yml config --images | sort)
+          cd "$release_dir"
+          for file in docker-compose.yml docker-compose.split.yml; do
+            diff -u <(printf 'hanxi/cups-web:v0.0.1-%s\n' cups web) <(docker compose -f "$file" config --images | sort)
+          done
+          diff -u <(printf 'hanxi/cups-web:dev-%s\n' cups web) \
+            <(CUPS_WEB_TAG=dev docker compose -f docker-compose.yml config --images | sort)
+          test "$(WEB_IMAGE=local:test docker compose -f docker-compose.web.yml config --images)" = local:test
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:

@@ -42,7 +42,7 @@ docker compose logs --tail=100
 
 AIO 和配套分体部署通过 CUPS Agent 扫描。运行 `docker compose exec cups scanimage -L` 检查设备。完整版二进制可调用本机 SANE。单独运行 Web 镜像或 Lite 时没有扫描功能。
 
-平板扫描前先勾选[逐页确认](usage.md)。若后端无法直接输出 PDF，网页自动扫描每次只采集一张图片。多页文档可改用平板逐页合成。
+平板扫描前先勾选[逐页确认](usage.md)。送稿器选择 PDF 后，若显示「页数」，将默认值 1 改为实际装纸量。未显示时请检查设备来源和后端的多页 PDF 支持。
 
 ## 登录失败
 

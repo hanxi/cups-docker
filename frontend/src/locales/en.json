@@ -449,6 +449,7 @@
     "scan_manual_pages_help": "With PDF selected, scan one page at a time and confirm before the next; tap Finish anytime to merge all pages into one PDF. ADF sources scan all pages automatically.",
     "scan_pages_progress": "Scanned {p0}/{p1} pages",
     "scan_pages_count": "{p0} pages",
+    "scan_adf_pages_help": "Enter the number of sheets in the feeder (1–50). Running out of paper fails the scan.",
     "scan_pages_invalid": "Enter a whole number from 1 to 50",
     "scan_source_adf": "Document feeder (ADF)",
     "scan_source_flatbed": "Flatbed",

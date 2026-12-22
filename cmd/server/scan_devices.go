@@ -227,6 +227,17 @@ func parseScanOptionBody(name, body string) ScanOption {
 		return opt
 	}
 
+	// 来源名可含空格，只有送稿器的设备也可能只列出一个值。
+	if name == "source" && body != "" && !strings.HasPrefix(body, "[") {
+		opt.Type = "list"
+		for _, value := range strings.Split(body, "|") {
+			if v := strings.TrimSpace(value); v != "" {
+				opt.Values = append(opt.Values, v)
+			}
+		}
+		return opt
+	}
+
 	// 枚举形式: "Color|Gray|Lineart" 或 "75|150|300dpi"
 	if strings.Contains(body, "|") {
 		// 去掉末尾单位(如 "dpi")

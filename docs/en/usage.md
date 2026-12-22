@@ -26,7 +26,7 @@ Add up to 100 JPG, PNG or GIF images. Drag to reorder, then choose daily, weekly
 Select a device, resolution and PDF output. For a single image, choose PNG or JPEG.
 
 - **Flatbed** — Select **Confirm each page manually (change paper)** and start scanning. Use **Rescan this page** if needed. Change sheets and select **Next page**. After the last sheet, select **Finish & merge**.
-- **Document feeder (ADF)** — Select the feeder if a source menu appears. Multipage output depends on the scanner backend. Test with two sheets and check the downloaded page count.
+- **Document feeder (ADF)** — Select the feeder if a source menu appears. If **Pages** appears, enter the number of sheets loaded (1–50). Native PDF backends control feeding directly. Check the downloaded page count.
 
 Download the file from scan history. See the [FAQ](faq.md) for missing devices or incomplete scans.
 

@@ -87,6 +87,25 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 		t.Fatalf("awaiting 视图不对: %+v", view)
 	}
 
+	// 平板等待换页期间，同一设备互斥，另一台设备可完成同名任务。
+	code, _ = do("POST", "/api/scan/jobs", `{"device":"fake:flatbed","mode":"Color","resolution":"200","format":"pdf"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("busy scanner returned %d", code)
+	}
+	code, data = do("POST", "/api/scan/jobs", `{"device":"fake:feeder","mode":"Color","resolution":"200","source":"Automatic Document Feeder","format":"pdf","pages":3}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("另一台设备应可扫描, 得 %d: %s", code, data)
+	}
+	var second struct {
+		JobID    string `json:"jobId"`
+		RecordID int64  `json:"recordId"`
+	}
+	if err := json.Unmarshal(data, &second); err != nil {
+		t.Fatal(err)
+	}
+	secondView := view
+	waitHTTP(t, do, "/api/scan/jobs/"+second.JobID, "succeeded", &secondView)
+
 	// 3. 旧 token 发 next 应被拒(409),token 不变。
 	code, _ = do("POST", jobPath+"/continue", `{"action":"next","token":"bogus"}`)
 	if code != http.StatusConflict {
@@ -127,6 +146,13 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 	}
 	waitHTTP(t, do, jobPath, "succeeded", &view)
 
+	// 完成后同一设备应能再次获取锁。
+	id, acquired := tryAcquireScanDevice("fake:flatbed")
+	if !acquired {
+		t.Fatal("平板扫描完成后仍被占用")
+	}
+	releaseScanDeviceByID("fake:flatbed", id)
+
 	// 6. 下载文件应为 PDF,且是 2 页合成产物。
 	code, data = do("GET", "/api/scan/records/"+strconv.FormatInt(created.RecordID, 10)+"/file", "")
 	if code != http.StatusOK || !bytes.Contains(data, []byte("%PDF")) {
@@ -140,6 +166,9 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		if rec.StoredPath != created.JobID+".pdf" || rec.Filename == rec.StoredPath {
+			t.Errorf("unexpected stored path %q for %q", rec.StoredPath, rec.Filename)
+		}
 		if rec.Pages != 2 {
 			t.Errorf("历史页数应为 2, 实得 %d", rec.Pages)
 		}
@@ -149,22 +178,16 @@ func TestManualScanHTTPEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 7. 设备锁应已释放:第二次提交能成功。
-	code, data = do("POST", "/api/scan/jobs", `{"device":"fake:flatbed","mode":"Color","resolution":"200","source":"Flatbed","format":"pdf","pages":1}`)
-	if code != http.StatusAccepted {
-		t.Fatalf("任务结束后设备锁应释放, 得 %d: %s", code, data)
+	for _, tc := range []struct {
+		id     int64
+		widths []float64
+	}{{created.RecordID, []float64{36, 72}}, {second.RecordID, []float64{36, 72, 108}}} {
+		code, data := do("GET", "/api/scan/records/"+strconv.FormatInt(tc.id, 10)+"/file", "")
+		if code != http.StatusOK {
+			t.Fatalf("download %d: %d", tc.id, code)
+		}
+		checkScannedPDF(t, data, tc.widths...)
 	}
-	// 等第二个任务也完成,避免后台 goroutine 在测试 cleanup 置空 appStore 后写库 panic。
-	var second struct {
-		JobID string `json:"jobId"`
-	}
-	json.Unmarshal(data, &second)
-	var secondView struct {
-		Status    string `json:"status"`
-		Token     string `json:"token"`
-		PageCount int    `json:"pageCount"`
-	}
-	waitHTTP(t, do, "/api/scan/jobs/"+second.JobID, "succeeded", &secondView)
 }
 
 func waitHTTP(t *testing.T, do func(string, string, string) (int, []byte), path, want string, out *struct {

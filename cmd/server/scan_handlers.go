@@ -244,6 +244,8 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		ext = "jpg"
 	}
 	filename := fmt.Sprintf("%s-%s.%s", base, stamp, ext)
+	// 不同设备可同时提交同名任务。磁盘路径按任务隔离，下载仍使用原文件名。
+	storedPath := jobID + "." + ext
 
 	// 落库先建 running 记录,再启动后台 job;job 结束时更新记录。
 	nowStr := time.Now().UTC().Format(time.RFC3339)
@@ -256,7 +258,7 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		Format:     format,
 		Pages:      pages,
 		Filename:   filename,
-		StoredPath: filename, // 相对 scanDir
+		StoredPath: storedPath, // 相对 scanDir
 		Status:     scanStatusRunning,
 		CreatedAt:  nowStr,
 	}
@@ -275,7 +277,7 @@ func scanCreateJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	outputPath := filepath.Join(scanDir, filename)
+	outputPath := filepath.Join(scanDir, storedPath)
 
 	// 逐页确认路径:显式 manual 标志(或 API 兼容的 pages>1)+ PDF + 来源非 ADF。
 	// 网页勾选「逐页确认」传 manual=true,与页数无关;ADF 多页仍走一次调用收 N 页。

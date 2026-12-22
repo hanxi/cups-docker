@@ -80,6 +80,10 @@
           <template #hint>{{ t('ui.scan_manual_pages_help') }}</template>
         </UFormField>
 
+        <UFormField v-if="needsPageCount" :label="t('ui.scan_pages')" :hint="t('ui.scan_adf_pages_help')">
+          <UInput v-model.number="form.pages" type="number" :min="1" :max="50" step="1" />
+        </UFormField>
+
         <UFormField :label="t('ui.filename_optional')">
           <UInput v-model="form.filename" :placeholder="t('ui.scan_generated_automatically_if_blank')" />
           <template #hint>{{ t('ui.scan_filename_help') }}</template>
@@ -91,7 +95,7 @@
             color="primary"
             icon="i-lucide-play"
             :loading="starting || currentJob?.status === 'running'"
-            :disabled="!form.device || scanActive"
+            :disabled="!form.device || loadingOptions || scanActive"
             @click="startScan"
           >
             {{ currentJob?.status === 'running' ? t('ui.scanning') : t('ui.start_scanning') }}
@@ -260,6 +264,7 @@ const form = ref({
   source: '',
   format: 'png',
   manualPages: false,
+  pages: 1,
   filename: ''
 })
 
@@ -317,6 +322,10 @@ const sourceIsAdf = computed(() => {
   const s = String(form.value.source || '').toLowerCase()
   return s.includes('adf') || s.includes('feeder')
 })
+
+const loadingOptions = ref(false)
+const nativePDF = ref(false)
+const needsPageCount = computed(() => form.value.format === 'pdf' && sourceIsAdf.value && !nativePDF.value)
 
 function formatSize(bytes) {
   if (!bytes) return ''
@@ -385,8 +394,9 @@ async function loadDevices(force = false) {
     if (!resp.ok) throw new Error(await readError(resp))
     const data = await resp.json()
     devices.value = data.devices || []
-    if (devices.value.length && !form.value.device) {
-      form.value.device = devices.value[0].name
+    if (!devices.value.some(d => d.name === form.value.device)) {
+      form.value.device = devices.value[0]?.name || ''
+    } else if (force) {
       await loadOptions(form.value.device)
       probeDevice(form.value.device)
     }
@@ -431,20 +441,31 @@ async function probeDevice(device) {
   }
 }
 
+let optionsRequest = 0
 async function loadOptions(device) {
+  const request = ++optionsRequest
+  deviceSources.value = []
+  deviceResolutionItems.value = null
+  if (!resolutionSelectItems.value.some(item => item.value === form.value.resolution)) {
+    form.value.resolution = '300'
+  }
+  nativePDF.value = false
+  form.value.source = ''
+  form.value.pages = 1
+  loadingOptions.value = !!device
   if (!device) return
   try {
     const resp = await apiFetch(`/api/scan/options?device=${encodeURIComponent(device)}`, {}, () => emit('logout'))
     if (!resp.ok) return
     const data = await resp.json()
+    if (request !== optionsRequest) return
     const opts = data.options || {}
-    // source 只有该设备真的有多种(如平板 + 送稿器)时才展示,否则保持默认单项。
-    if (opts.source && opts.source.type === 'list' && opts.source.values?.length > 1) {
+    nativePDF.value = opts.format?.type === 'list' &&
+      !!opts.format.values?.some(v => v.trim().toLowerCase() === 'pdf')
+    if (opts.source?.type === 'list' && opts.source.values?.length) {
       deviceSources.value = opts.source.values
-      form.value.source = opts.source.default || opts.source.values[0]
-    } else {
-      deviceSources.value = []
-      form.value.source = ''
+      form.value.source = opts.source.values.includes(opts.source.default)
+        ? opts.source.default : opts.source.values[0]
     }
     // 分辨率用设备上报档位(issue #114):list 型直接用枚举值,range 型取
     // min/default/常用值/max 生成;拿不到或解析失败时回落默认档位。
@@ -476,7 +497,9 @@ async function loadOptions(device) {
       form.value.resolution = (ro && values.includes(String(ro.default))) ? String(ro.default) : values[0]
     }
   } catch (e) {
-    // 参数加载属可降级,静默失败即可
+    // 获取失败时保留默认选项。
+  } finally {
+    if (request === optionsRequest) loadingOptions.value = false
   }
 }
 
@@ -495,7 +518,12 @@ async function loadRecords() {
 }
 
 async function startScan() {
-  if (starting.value || scanActive.value) return
+  if (starting.value || loadingOptions.value || scanActive.value) return
+  const pages = needsPageCount.value ? form.value.pages : 1
+  if (!Number.isInteger(pages) || pages < 1 || pages > 50) {
+    toast.add({ title: t('ui.scan_pages_invalid'), color: 'warning' })
+    return
+  }
   if (!form.value.device) { toast.add({ title: t('ui.select_a_device'), color: 'warning' }); return }
   // 自定义 dpi:与后端 parseResolution 相同区间校验,非法时阻止提交(issue #114)
   let resolution = form.value.resolution
@@ -516,6 +544,7 @@ async function startScan() {
         mode: form.value.mode,
         resolution,
         source: form.value.source,
+        pages,
         format: form.value.format,
         manual: form.value.format === 'pdf' && form.value.manualPages && !sourceIsAdf.value,
         filename: form.value.filename
@@ -654,7 +683,7 @@ async function confirmDelete(rec) {
 watch(() => form.value.device, (dev) => {
   loadOptions(dev)
   probeDevice(dev)
-})
+}, { flush: 'sync' })
 
 onMounted(async () => {
   await Promise.all([loadDevices(), loadRecords()])

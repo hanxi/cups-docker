@@ -42,7 +42,7 @@ Compare the submitted count with CUPS jobs and printed sheets before resuming. *
 
 AIO and paired split deployments use CUPS Agent. Run `docker compose exec cups scanimage -L` to check device discovery. The full binary can use local SANE. Standalone Web images and Lite omit scanning.
 
-For flatbeds, enable [manual confirmation](usage.md) before scanning. If the backend lacks native PDF output, the web form requests only one image per automatic scan. Use manual flatbed scanning for multiple pages.
+For flatbeds, enable [manual confirmation](usage.md) before scanning. For a feeder, select PDF. If **Pages** appears, change the default of 1 to the number of sheets loaded. Otherwise check the source and backend support for multipage PDF.
 
 ## Sign-in fails
 

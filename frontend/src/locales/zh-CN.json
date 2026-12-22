@@ -449,6 +449,7 @@
     "scan_manual_pages_help": "选 PDF 后逐页扫描、每页确认再扫下一页，随时点「完成」合成一个多页 PDF；ADF 送稿器来源自动连扫，无需逐页确认。",
     "scan_pages_progress": "已扫 {p0}/{p1} 页",
     "scan_pages_count": "{p0} 页",
+    "scan_adf_pages_help": "填写实际放入送稿器的页数（1–50）。缺纸会导致本次扫描失败。",
     "scan_pages_invalid": "页数请填 1 到 50 的整数",
     "scan_source_adf": "送稿器",
     "scan_source_flatbed": "平板",

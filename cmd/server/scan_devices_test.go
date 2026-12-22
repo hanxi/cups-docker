@@ -203,3 +203,12 @@ func TestIsNumericScanValue(t *testing.T) {
 		}
 	}
 }
+
+func TestScanFeederSources(t *testing.T) {
+	for _, body := range []string{"ADF [ADF]", "Flatbed|Automatic Document Feeder [Flatbed]", "Flatbed|ADF Front [ADF Front]"} {
+		opt := parseScanOptionBody("source", body)
+		if opt.Type != "list" || len(opt.Values) == 0 || !isAdfSource(opt.Values[len(opt.Values)-1]) {
+			t.Fatalf("%s: %+v", body, opt)
+		}
+	}
+}

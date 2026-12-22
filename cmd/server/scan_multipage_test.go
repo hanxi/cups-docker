@@ -48,6 +48,7 @@ func newFakeScanTools(t *testing.T) *fakeScanTools {
 echo "scanimage $@" >> "$CALL_LOG"
 if [ "$1" = "-L" ]; then
   printf "device \140fake:flatbed' is a Fake flatbed scanner\n"
+  printf "device \140fake:feeder' is a Fake sheet feeder\n"
   exit 0
 fi
 if [ "$1" = "-A" ]; then
@@ -61,6 +62,9 @@ for a in "$@"; do
   prev="$a"
 done
 [ -n "$out" ] || exit 1
+case " $* " in
+  *" fake:feeder "*) SCAN_COUNT="$SCAN_COUNT.feeder" ;;
+esac
 n=$(cat "$SCAN_COUNT" 2>/dev/null || echo 0)
 n=$((n+1))
 echo "$n" > "$SCAN_COUNT"

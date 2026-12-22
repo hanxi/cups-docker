@@ -66,6 +66,15 @@ const error = ref(false)
 const currentPage = ref(1)
 const totalPages = ref(0)
 let pdfDoc = null
+let loadingTask = null
+
+function releasePDF() {
+  pdfDoc = null
+  const task = loadingTask
+  loadingTask = null
+  if (task) task.destroy().catch(err => console.warn('PDF.js cleanup failed', err))
+}
+
 let renderTask = null
 let pageRenderID = 0
 let resizeObserver = null
@@ -306,12 +315,8 @@ async function renderPdf() {
       renderTask.cancel()
       renderTask = null
     }
-    if (pdfDoc) {
-      pdfDoc.destroy()
-      pdfDoc = null
-    }
-
-    const doc = await pdfjsLib.getDocument({
+    releasePDF()
+    loadingTask = pdfjsLib.getDocument({
       url: props.src,
       cMapUrl: '/pdfjs/cmaps/',
       cMapPacked: true,
@@ -319,13 +324,9 @@ async function renderPdf() {
       disableFontFace: false,
       useSystemFonts: true,
       isEvalSupported: false
-    }).promise
-
-    // 加载过程中又被更新的请求超车了（如父组件很快换了 src），直接丢弃当前结果
-    if (myToken !== requestToken) {
-      doc.destroy()
-      return
-    }
+    })
+    const doc = await loadingTask.promise
+    if (myToken !== requestToken) return
 
     pdfDoc = doc
     totalPages.value = pdfDoc.numPages
@@ -471,10 +472,7 @@ onUnmounted(() => {
     renderTask.cancel()
     renderTask = null
   }
-  if (pdfDoc) {
-    pdfDoc.destroy()
-    pdfDoc = null
-  }
+  releasePDF()
   // 让仍在进行中的兜底请求作废，避免卸载后再写入状态或泄漏 object URL
   requestToken++
   resetFallback()

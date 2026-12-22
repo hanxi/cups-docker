@@ -50,7 +50,7 @@ test('PDF preview tries WASM and uploads only each approved PDF in full Web', as
     const state = setupComponent('./PdfCanvas.vue', props, {
       capabilities: { nativeConversion: !lite },
       pdfjsWorker: '',
-      pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error('PDF.js failed')) }) },
+      pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error('PDF.js failed')), async destroy() {} }) },
       fetch: async src => new Response(src),
       renderPDFPageLocally: async (pdf, page) => {
         renders.push(page)
@@ -147,4 +147,35 @@ test('a later PDF.js page failure previews that page through the consent-gated f
       state.resetFallback()
     }
   }
+})
+
+test('PDF.js releases loading tasks on source changes and unmount, even before loading finishes', async () => {
+  const destroyed = []
+  let unmount
+  const pending = Promise.withResolvers()
+  const props = { src: 'first', startPage: 1, contentScale: 1 }
+  const doc = { numPages: 1, getPage: async () => ({ getViewport: () => ({ width: 10, height: 10 }) }) }
+  const state = setupComponent('./PdfCanvas.vue', props, {
+    pdfjsWorker: '',
+    pdfjsLib: {
+      GlobalWorkerOptions: {},
+      getDocument: ({ url }) => ({
+        promise: url === 'first' ? pending.promise : Promise.resolve(doc),
+        async destroy() { destroyed.push(url) }
+      })
+    },
+    requestAnimationFrame: cb => cb(),
+    onUnmounted: cb => { unmount = cb }
+  }, () => {})
+  state.canvas.value = {}
+  const first = state.renderPdf()
+  props.src = 'second'
+  await state.renderPdf()
+  pending.resolve(doc)
+  await first
+  assert.deepEqual(destroyed, ['first'])
+  props.src = 'third'
+  await state.renderPdf()
+  unmount()
+  assert.deepEqual(destroyed, ['first', 'second', 'third'])
 })

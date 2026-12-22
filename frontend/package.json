@@ -12,11 +12,11 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@nuxt/ui": "latest",
+    "@nuxt/ui": "^4.13.3",
     "@simplewebauthn/browser": "^14.0.0",
     "cropperjs": "1",
     "heic2any": "^0.0.4",
-    "pdfjs-dist": "^5.6.205",
+    "pdfjs-dist": "^6.5.438",
     "vue": "^3.5.26",
     "vue-i18n": "^11.4.16",
     "vue-router": "latest"

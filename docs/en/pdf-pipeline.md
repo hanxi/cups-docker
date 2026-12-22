@@ -6,6 +6,8 @@
 
 `docconvert` is shared by native Go and browser WASM builds. It handles DOC/DOCX, XLS/XLSX, PPT/PPTX, and OFD. The browser prepares one PDF for preview and printing; APIs and scheduled jobs use native Go. Web Lite accepts only browser-prepared PDFs.
 
+When a DOCX table defines all column widths and omits the overall table width and layout mode, conversion preserves those column widths. Oversized tables can still shrink to fit. Check line wrapping and repeated headers in the preview before printing a multi-page table.
+
 The browser loads Carlito for the Calibri family and Caladea for Cambria as needed. DOC, XLS, PPT, XLSX and PPTX use the packaged substitutes. Only DOCX uses user-selected fonts and the server font catalog. Separate font lists prevent name collisions in mixed print jobs. The shared converter preserves supported numbering, charts, master content and searchable text. A layout warning calls for checking page breaks, fonts, pictures and charts, especially in wide worksheets and older documents with missing fonts.
 
 When the selected font lacks bold CJK glyphs, the browser loads Noto Sans SC Bold on demand. If the asset is unavailable, the browser retains regular text and displays a layout warning.

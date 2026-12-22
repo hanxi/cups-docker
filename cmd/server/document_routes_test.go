@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"cups-web/internal/auth"
@@ -277,7 +276,7 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(uploads, name), data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			var submissions atomic.Int32
+			submissions := make(chan []byte, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request goipp.Message
 				if err := request.Decode(r.Body); err != nil {
@@ -301,16 +300,12 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				submissions.Add(1)
-				submitted := fixture.checkPDF(t, pdf)
-				if len(submitted) != len(preview) {
-					t.Errorf("IPP PDF has %d pages, API PDF has %d", len(submitted), len(preview))
-				} else {
-					for i, hash := range submitted {
-						if hash != preview[i] {
-							t.Errorf("IPP page %d differs from the API PDF", i+1)
-						}
-					}
+				// Acknowledge the complete job before rasterizing it. Verifying
+				// a large slide deck can exceed the IPP response timeout in CI.
+				select {
+				case submissions <- pdf:
+				default:
+					t.Error("received more than one IPP submission")
 				}
 				response := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, request.RequestID)
 				response.Job.Add(goipp.MakeAttribute("job-id", goipp.TagInteger, goipp.Integer(17)))
@@ -327,8 +322,17 @@ func TestNativeDocumentsThroughConvertAPIAndScheduledPrinting(t *testing.T) {
 			if status, err := executeScheduled(s, uploads, task); err != nil || status != "printed" {
 				t.Fatalf("scheduled print status = %q, err = %v", status, err)
 			}
-			if count := submissions.Load(); count != 1 {
-				t.Errorf("IPP submissions = %d, want one", count)
+			if len(submissions) != 1 {
+				t.Fatal("expected one IPP submission")
+			}
+			submitted := fixture.checkPDF(t, <-submissions)
+			if len(submitted) != len(preview) {
+				t.Fatalf("IPP PDF has %d pages, API PDF has %d", len(submitted), len(preview))
+			}
+			for i, hash := range submitted {
+				if hash != preview[i] {
+					t.Errorf("IPP page %d differs from the API PDF", i+1)
+				}
 			}
 		})
 	}

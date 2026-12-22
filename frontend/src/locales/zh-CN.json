@@ -339,7 +339,7 @@
     "local_conversion_unavailable_confirm_upload": "浏览器无法在本地转换此文件。是否上传原文件并由服务端转换？",
     "pdf_repair_confirm_upload": "是否上传原始 PDF，由服务端尝试保留文字和矢量进行修复？",
     "pdf_font_replacement_confirm": "原 PDF 缺少字体程序。是否在浏览器中嵌入替代字体？文字仍可搜索，字形外观可能变化。",
-    "office_local_layout_changed": "转换可能改变页面排版。是否继续使用生成的 PDF？",
+    "office_local_layout_changed": "转换可能改变排版。打印前请核对分页、表格列宽和图片位置。是否继续使用生成的 PDF？",
     "prepare_pdf_for_print": "修复打印 PDF",
     "pdf_image_fallback_confirm": "是否改为在浏览器中生成图像版 PDF？文字将无法搜索，矢量图形也会转为图像。",
     "ofd_documents_cannot_be_previewed_directly_select_convert_to_pdf": "OFD文件（开放版式文档）无法直接预览。点击\"转换为PDF\"生成预览。",

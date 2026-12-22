@@ -9,7 +9,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gorilla/mux v1.8.0
 	github.com/gorilla/securecookie v1.1.1
-	github.com/hanxi/docconvert v0.1.1-0.20261222003216-8b7e9483c5b4
+	github.com/hanxi/docconvert v0.1.1-0.20261222024115-89ec968c5642
 	github.com/phpdave11/gofpdf v1.4.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0
@@ -49,7 +49,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gpdf-dev/gpdf v1.0.20 // indirect
 	github.com/h2non/filetype v1.1.3 // indirect
-	github.com/hanxi/docx2pdf-go v0.0.0-20261221230058-c8c3955a2d3b // indirect
+	github.com/hanxi/docx2pdf-go v0.0.0-20261222023422-6e2f81884c0a // indirect
 	github.com/hhrutter/tiff v1.0.8 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/kovidgoyal/go-parallel v1.1.1 // indirect

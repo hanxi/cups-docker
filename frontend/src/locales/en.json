@@ -339,7 +339,7 @@
     "local_conversion_unavailable_confirm_upload": "Browser conversion is unavailable for this file. Upload the original to convert it on the server?",
     "pdf_repair_confirm_upload": "Upload the original PDF so the server can try to repair it while preserving text and vectors?",
     "pdf_font_replacement_confirm": "The PDF is missing a font program. Embed a replacement font in the browser? Text will stay searchable, but glyphs may look different.",
-    "office_local_layout_changed": "The page layout may change during conversion. Continue with the generated PDF?",
+    "office_local_layout_changed": "Conversion may change the layout. Check page breaks, table column widths and image placement before printing. Continue with the generated PDF?",
     "prepare_pdf_for_print": "Prepare PDF for printing",
     "pdf_image_fallback_confirm": "Create an image-only PDF in the browser? Text will no longer be searchable and vectors will become images.",
     "ofd_documents_cannot_be_previewed_directly_select_convert_to_pdf": "OFD documents cannot be previewed directly. Select \"Convert to PDF\" to generate a preview.",

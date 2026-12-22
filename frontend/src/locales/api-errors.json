@@ -1244,8 +1244,8 @@
     "pattern": "^invalid driver_options$"
   },
   {
-    "key": "api.img2pdf_could_not_compose_the_pdf",
-    "pattern": "^img2pdf 合成 PDF 失败: ([\\s\\S]*?)$"
+    "key": "api.scan_pdf_failed",
+    "pattern": "^(?:img2pdf 合成 PDF 失败|合成扫描 PDF 失败): ([\\s\\S]*?)$"
   },
   {
     "key": "api.the_file_and_files_fields_cannot_be_combined",
@@ -1442,5 +1442,89 @@
   {
     "key": "api.too_many_pending_requests",
     "pattern": "^too many pending requests$"
+  },
+  {
+    "key": "api.preprocess_requires_full",
+    "pattern": "^upload preprocessing is unavailable in Web Lite$"
+  },
+  {
+    "key": "api.print_prepared_without_preprocessing",
+    "pattern": "^Web Lite requires a prepared PDF without server preprocessing$"
+  },
+  {
+    "key": "api.invalid_preprocess_command",
+    "pattern": "^invalid uploadPreprocessCmd$"
+  },
+  {
+    "key": "api.preprocess_command_unavailable",
+    "pattern": "^uploadPreprocessCmd not accessible: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.preprocess_command_not_executable",
+    "pattern": "^uploadPreprocessCmd is not an executable file$"
+  },
+  {
+    "key": "api.invalid_preprocessing_timeout",
+    "pattern": "^invalid uploadPreprocessTimeoutSec$"
+  },
+  {
+    "key": "api.scan_device_in_use",
+    "pattern": "^该设备正在扫描,请稍后再试$"
+  },
+  {
+    "key": "api.scan_invalid_pages",
+    "pattern": "^pages 只支持 1\\.\\.([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_multipage_pdf_only",
+    "pattern": "^多页扫描只支持 PDF 输出$"
+  },
+  {
+    "key": "api.scan_output_dir_failed",
+    "pattern": "^创建临时页目录失败: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_page_missing",
+    "pattern": "^第 ([\\s\\S]*?) 页临时文件缺失: ([\\s\\S]*?)$"
+  },
+  {
+    "key": "api.scan_action_invalid",
+    "pattern": "^action 只支持 next / rescan / finish$"
+  },
+  {
+    "key": "api.scan_not_owner",
+    "pattern": "^无权操作该任务$"
+  },
+  {
+    "key": "api.scan_not_awaiting",
+    "pattern": "^任务当前不接受逐页指令$"
+  },
+  {
+    "key": "api.scan_action_expired",
+    "pattern": "^指令已过期,请刷新后重试$"
+  },
+  {
+    "key": "api.scan_maximum_reached",
+    "pattern": "^逐页扫描最多 ([\\s\\S]*?) 页，请完成当前任务$"
+  },
+  {
+    "key": "api.scan_action_unavailable",
+    "pattern": "^任务暂不可操作,请重试$"
+  },
+  {
+    "key": "api.scan_invalid_page",
+    "pattern": "^页码非法$"
+  },
+  {
+    "key": "api.scan_no_page_preview",
+    "pattern": "^该任务没有逐页预览$"
+  },
+  {
+    "key": "api.scan_page_not_ready",
+    "pattern": "^该页尚未扫描$"
+  },
+  {
+    "key": "api.scan_confirmation_timeout",
+    "pattern": "^等待换纸超时,任务已取消$"
   }
 ]

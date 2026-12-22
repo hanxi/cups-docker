@@ -24,7 +24,8 @@
 - `sides` 优先于旧 `duplex`，旧记录用 `is_duplex` 回退。奇偶页手动双面强制单面，以重排前的 `page_set` 判断。数值缩放在 Go 中预处理 PDF，IPP 发送 `print-scaling=none`。见[打印表单字段](docs/print-preset-api.md#apiprint-表单字段)。
 - 驱动选项只接受当前队列上报的属性值，换打印机时清除旧选项。重打与定时任务保留参数快照，照片重打从原图重新生成。新增预置字段时同步 `sanitizePrintSettings` 与 `DEFAULT_PRINT_SETTINGS`。网页的全站默认预置仅用于表单。见[打印机选项](docs/printer-options.md)和[预置 API](docs/print-preset-api.md)。
 - 定时任务的执行、编辑、删除共用互斥。照片队列提交前持久化为暂停，每张成功后保存进度。提交结果不确定时保持暂停，防止重打。Bing 每日背景图按北京时间取当天图。
-- 扫描使用异步 `scanimage`。设备名从发现列表校验，参数按白名单传入。eSCL 后端显式设置扫描区域，设备发现复用 TTL 缓存。
+- 上传预处理默认关闭，只在显式请求时执行。预处理已修复的 PDF 时使用当前预览内容。见[上传预处理](docs/upload-preprocess.md)。
+- 扫描使用异步 `scanimage`，同一设备的任务互斥。保留后端 PDF 能力探测与平板逐页确认，扫描图像按页序和 DPI 用 Go 合成 PDF。设备名从发现列表校验，参数按白名单传入。eSCL 后端显式设置扫描区域，设备发现复用 TTL 缓存。
 
 ## CUPS 与驱动
 

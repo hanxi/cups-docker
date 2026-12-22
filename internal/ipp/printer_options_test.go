@@ -71,6 +71,35 @@ func TestPhotoDriverChoicesAndValidation(t *testing.T) {
 	}
 }
 
+// brlaser 这类驱动同时暴露 Resolution（真实 dpi 档位）和一个名为
+// brlaserPrintQuality 的 Draft/Normal 布尔开关。后者不能顶掉前者，
+// 否则前端只剩打印质量、dpi 档位消失。
+func TestPPDResolutionWinsOverPrintQualitySwitch(t *testing.T) {
+	ppd := `*PPD-Adobe: "4.3"
+*OpenUI *Resolution/Resolution: PickOne
+*DefaultResolution: 600dpi
+*Resolution 600dpi/600 DPI: "code"
+*Resolution 1200x600dpi/HQ1200: "code"
+*Resolution 300dpi/300 DPI: "code"
+*OpenUI *brlaserPrintQuality/Print Quality: Boolean
+*DefaultbrlaserPrintQuality: False
+*brlaserPrintQuality False/Normal: "code"
+*brlaserPrintQuality True/Draft: "code"
+`
+	opts := parsePrinterPPD([]byte(ppd))
+	if len(opts.Qualities) != 3 {
+		t.Fatalf("want 3 resolution choices, got %+v", opts.Qualities)
+	}
+	for _, q := range opts.Qualities {
+		if q.Attribute != "Resolution" {
+			t.Fatalf("quality choice leaked from print-quality switch: %+v", q)
+		}
+	}
+	if opts.Defaults.Quality == nil || opts.Defaults.Quality.Value != "600dpi" {
+		t.Fatalf("wrong default quality: %+v", opts.Defaults.Quality)
+	}
+}
+
 func TestPPDFullBleedImageableArea(t *testing.T) {
 	for _, area := range []struct {
 		bounds     string

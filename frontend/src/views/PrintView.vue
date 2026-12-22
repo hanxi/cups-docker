@@ -95,6 +95,9 @@
           :total-size="multiImageTotalSize"
           :pdf-repairing="pdfRepairing"
           :pdf-repaired="pdfRepaired"
+          :preprocess-applying="preprocessApplying"
+          :preprocess-applied="preprocessApplied"
+          :preprocess-available="preprocessAvailable"
           @file-selected="processFile"
           @files-selected="processMultipleImages"
           @files-batch-selected="processBatchFiles"
@@ -102,6 +105,7 @@
           @clear="clearFile"
           @convert="convertToPdf"
           @repair-pdf="repairPDF"
+          @apply-preprocess="applyPreprocess"
           @print="uploadAndPrint"
         />
 
@@ -464,6 +468,9 @@ const displayName = computed(() => typeof fileDisplayName.value === 'string' ? f
 // 是否已修复当前 PDF（仅 PDF 上传后由用户显式触发）
 const pdfRepairing = ref(false)
 const pdfRepaired = ref(false)
+const preprocessApplying = ref(false)
+const preprocessApplied = ref(false)
+const preprocessAvailable = ref(false)
 
 // ─── 批量打印 ────────────────────────────────────────────
 const batchFiles = ref([])
@@ -794,7 +801,7 @@ watch([paperSize, orientation, () => driverOptions.value.pageSize?.borderless, (
   previewType.value = 'text'
 }, { flush: 'sync' })
 const canPrint = computed(() => {
-  if (initializing.value || !printer.value || !litePhotosReady.value) return false
+  if (initializing.value || !printer.value || !litePhotosReady.value || pdfRepairing.value || preprocessApplying.value) return false
   if (printMode.value === 'standard') {
     return !!pdfBlob.value || !!selectedFile.value || isMultiImage.value || batchFiles.value.length > 0
   }
@@ -1103,7 +1110,21 @@ function clearFile() {
   fileDisplayName.value = ''
   pdfRepairing.value = false
   pdfRepaired.value = false
+  preprocessApplying.value = false
+  preprocessApplied.value = false
   batchFiles.value = []
+}
+
+async function loadPreprocessAvailability() {
+  if (webLite) return
+  try {
+    const resp = await fetch('/api/public-settings')
+    if (!resp.ok) return
+    const data = await resp.json()
+    preprocessAvailable.value = data?.preprocessAvailable === true
+  } catch (e) {
+    preprocessAvailable.value = false
+  }
 }
 
 function processFile(f) {
@@ -1719,7 +1740,8 @@ async function repairPDFOnServer(file, forceAllowFallback, signal) {
 async function repairPDF(forceAllowFallback = false, approvedOriginal = null) {
   const file = selectedFile.value
   if (!file || isSourceDocument(file) || (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name))) return
-  if (pdfRepairing.value || pdfRepaired.value || (localConversion && !localConversion.signal.aborted)) return
+  if (printing.value || preprocessApplying.value || preprocessApplied.value || pdfRepairing.value || pdfRepaired.value) return
+  if (localConversion && !localConversion.signal.aborted) return
   const controller = new AbortController()
   const { signal } = controller
   const active = () => !signal.aborted && selectedFile.value === file
@@ -1774,9 +1796,62 @@ async function repairPDF(forceAllowFallback = false, approvedOriginal = null) {
   }
 }
 
+// 上传当前 PDF（包括已确认的修复），只在脚本成功时替换预览和打印共用的内容。
+async function applyPreprocess() {
+  const file = selectedFile.value
+  const source = pdfBlob.value
+  if (webLite || !preprocessAvailable.value || !source || !file || isSourceDocument(file)) return
+  if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) return
+  if (printing.value || pdfRepairing.value || preprocessApplying.value || preprocessApplied.value) return
+  if (localConversion && !localConversion.signal.aborted) return
+  if (!window.confirm(t('ui.preprocess_confirm_upload'))) return
+
+  const controller = new AbortController()
+  const { signal } = controller
+  const active = () => !signal.aborted && selectedFile.value === file && pdfBlob.value === source
+  localConversion = controller
+  preprocessApplying.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', source, file.name)
+    fd.append('preprocess', 'true')
+    const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
+    if (!active()) return
+    if (!resp.ok) throw new Error(await readError(resp))
+    const status = (resp.headers.get('X-Preprocess-Status') || '').trim()
+    if (status !== 'ok') {
+      const warning = {
+        timeout: 'ui.preprocess_timeout',
+        failed: 'ui.preprocess_failed',
+        unchanged: 'ui.preprocess_unchanged',
+        disabled: 'ui.preprocess_disabled'
+      }
+      const key = Object.hasOwn(warning, status) ? warning[status] : 'ui.preprocess_result_unconfirmed'
+      toast.add({ title: t(key), color: 'warning', icon: 'i-lucide-alert-triangle' })
+      return
+    }
+    const blob = await resp.blob()
+    if (!active()) return
+    if (!blob.size || blob.type !== 'application/pdf') throw new Error(t('ui.preprocess_result_unconfirmed'))
+    clearPreviewUrl()
+    previewUrl.value = URL.createObjectURL(blob)
+    previewType.value = 'pdf'
+    pdfBlob.value = blob
+    preprocessApplied.value = true
+    toast.add({ title: t('ui.preprocess_applied'), color: 'success', icon: 'i-lucide-check-circle' })
+  } catch (e) {
+    if (active()) toast.add({ title: t('ui.preprocess_request_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
+  } finally {
+    if (localConversion === controller) {
+      localConversion = undefined
+      preprocessApplying.value = false
+    }
+  }
+}
+
 // ─── 打印 ─────────────────────────────────────────────────
 async function uploadAndPrint(forceAllowFallback = false) {
-  if (printing.value) return
+  if (printing.value || pdfRepairing.value || preprocessApplying.value) return
   if (!printer.value) { toast.add({ title: t('ui.select_a_printer_2'), color: 'warning' }); return }
   if (batchFiles.value.length > 0) {
     await uploadAndPrintBatch(forceAllowFallback)
@@ -2329,7 +2404,7 @@ let unmounted = false
 
 // ─── 生命周期 ─────────────────────────────────────────────
 onMounted(async () => {
-  await Promise.all([loadPrinters(), loadDefaultPreset()])
+  await Promise.all([loadPrinters(), loadDefaultPreset(), loadPreprocessAvailability()])
   if (unmounted) return
   if (printMode.value === 'standard') {
     applyPrintSettings(readLastPrintSettings())

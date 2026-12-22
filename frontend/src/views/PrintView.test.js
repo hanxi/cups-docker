@@ -956,3 +956,103 @@ test('custom scaling submits the scaled preview once and confirms server fallbac
     }
   }
 })
+
+test('PDF preprocessing needs consent and only a successful current request can change the printed PDF', async () => {
+  const { descriptor } = parse(readFileSync(new URL('./PrintView.vue', import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'print-pdf-preprocess-test' }).content
+  for (const scenario of ['ok', 'original', 'failed', 'timeout', 'disabled', 'unchanged', 'missing-header', 'invalid', 'declined', 'lite', 'reselected']) {
+    const lite = scenario === 'lite'
+    const original = new File(['%PDF original'], '原始文件.PDF')
+    const repaired = new Blob(['%PDF repaired'], { type: 'application/pdf' })
+    const processed = new Blob(['%PDF processed'], { type: 'application/pdf' })
+    const uploads = []
+    let availabilityChecks = 0
+    let prompts = 0
+    let repairs = 0
+    let finishRequest
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
+      useI18n: () => i18n.global,
+      readPreference: () => null, writePreference: () => {}, translateError: value => value,
+      File, Blob, FormData, URL, AbortController,
+      appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings,
+      useToast: () => ({ add: () => {} }),
+      __CUPS_WEB_LITE__: lite, __CUPS_GO_PDF_REPAIR__: true,
+      preparePDFLocally: async () => { repairs++; return repaired },
+      window: { confirm: () => { prompts++; return scenario !== 'declined' } },
+      fetch: async () => {
+        availabilityChecks++
+        return { ok: true, json: async () => ({ preprocessAvailable: true }) }
+      },
+      apiFetch: async (url, options) => {
+        uploads.push({ url, options })
+        if (url !== '/api/convert') return { ok: true, json: async () => url === '/api/print-records' ? [] : { jobId: 1, pages: 1 } }
+        const status = ['original', 'invalid', 'reselected'].includes(scenario) ? 'ok' : scenario
+        return {
+          ok: true,
+          headers: new Headers(scenario === 'missing-header' ? {} : { 'X-Preprocess-Status': status }),
+          blob: async () => {
+            if (scenario === 'reselected') await new Promise(resolve => { finishRequest = resolve })
+            return scenario === 'invalid' ? new Blob(['error'], { type: 'text/html' }) : processed
+          }
+        }
+      },
+      readError: async () => 'error', paperDimensions: () => ({ width: 210, height: 297 }),
+      ...printComponentStubs
+    })
+    const scope = effectScope()
+    const state = scope.run(() => setupPrintView(component))
+    try {
+      state.printer.value = 'ipp://localhost/printers/test'
+      state.processFile(original)
+      await state.loadPreprocessAvailability()
+      assert.equal(availabilityChecks, lite ? 0 : 1, scenario)
+      assert.equal(state.preprocessAvailable.value, !lite, scenario)
+      if (lite) state.preprocessAvailable.value = true
+      const skipRepair = ['original', 'reselected'].includes(scenario)
+      if (!skipRepair) await state.repairPDF()
+      const source = skipRepair ? original : repaired
+      const pending = state.applyPreprocess()
+      if (scenario === 'reselected') {
+        await nextTick()
+        assert.equal(state.preprocessApplying.value, true)
+        await state.uploadAndPrint()
+        await state.repairPDF()
+        assert.equal(repairs, 0)
+        assert.equal(uploads.length, 1)
+        state.processFile(original)
+        assert.equal(uploads[0].options.signal.aborted, true)
+        finishRequest()
+      }
+      await pending
+      const success = ['ok', 'original'].includes(scenario)
+      assert.equal(state.preprocessApplying.value, false, scenario)
+      assert.equal(state.preprocessApplied.value, success, scenario)
+      if (success) {
+        await state.applyPreprocess()
+        await state.repairPDF()
+      }
+      assert.equal(repairs, skipRepair ? 0 : 1, scenario)
+      assert.equal(prompts, lite ? 0 : 1, scenario)
+      const conversions = uploads.filter(r => r.url === '/api/convert')
+      assert.equal(conversions.length, lite || scenario === 'declined' ? 0 : 1, scenario)
+      if (conversions.length) {
+        const body = conversions[0].options.body
+        assert.equal(body.get('preprocess'), 'true')
+        assert.equal(body.get('file').name, original.name)
+        assert.equal(await body.get('file').text(), await source.text())
+      }
+      const expected = success ? processed : source
+      assert.equal(state.pdfBlob.value, expected, scenario)
+      await nextTick()
+      await state.uploadAndPrint()
+      const prints = uploads.filter(r => r.url === '/api/print')
+      assert.equal(prints.length, 1, scenario)
+      assert.equal(prints[0].options.body.has('preprocess'), false)
+      assert.equal(await prints[0].options.body.get('file').text(), await expected.text(), scenario)
+    } finally {
+      state.clearFile()
+      scope.stop()
+    }
+  }
+})

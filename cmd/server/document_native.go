@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 
@@ -34,24 +35,28 @@ func convertOFDWithGo(ctx context.Context, inputPath, outputPath string) error {
 	return errors.Join(convertErr, output.Close())
 }
 
-func writeScanPDF(ctx context.Context, pngPath, pdfPath string, dpi int) error {
-	input, err := os.Open(pngPath)
-	if err != nil {
-		return err
+func writeScanPDF(ctx context.Context, pngPaths []string, pdfPath string, dpi int) error {
+	inputs := make([]io.ReadSeeker, 0, len(pngPaths))
+	for _, path := range pngPaths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		input, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		inputs = append(inputs, input)
 	}
-	defer input.Close()
-	info, err := input.Stat()
-	if err != nil {
-		return err
-	}
-
 	output, err := os.Create(pdfPath)
 	if err != nil {
 		return err
 	}
-	convertErr := docconvert.ScanPNGToPDF(ctx, input, info.Size(), output, dpi)
-	closeErr := output.Close()
-	return errors.Join(convertErr, closeErr)
+	convertErr := docconvert.ScanPNGsToPDF(ctx, inputs, output, dpi)
+	if err := errors.Join(convertErr, output.Close()); err != nil {
+		return fmt.Errorf("合成扫描 PDF 失败: %w", err)
+	}
+	return nil
 }
 
 func renderPDFPageWithGo(ctx context.Context, path string, page int) ([]byte, int, error) {

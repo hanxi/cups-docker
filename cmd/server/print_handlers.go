@@ -18,13 +18,14 @@ import (
 )
 
 type printResp struct {
-	JobID    string `json:"jobId,omitempty"`
-	OK       bool   `json:"ok"`
-	Pages    int    `json:"pages"`
-	Sides    string `json:"sides"`
-	IsDuplex bool   `json:"isDuplex"`
-	IsColor  bool   `json:"isColor"`
-	Copies   int    `json:"copies"`
+	JobID            string `json:"jobId,omitempty"`
+	OK               bool   `json:"ok"`
+	Pages            int    `json:"pages"`
+	Sides            string `json:"sides"`
+	IsDuplex         bool   `json:"isDuplex"`
+	IsColor          bool   `json:"isColor"`
+	Copies           int    `json:"copies"`
+	PreprocessStatus string `json:"preprocessStatus,omitempty"`
 }
 
 func printJobOrientation(orientation string, kind fileKind) string {
@@ -48,6 +49,11 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
+	preprocess := parsePreprocessValue(r.FormValue("preprocess"))
+	if webLite && preprocess {
+		writeJSONError(w, http.StatusUnprocessableEntity, "Web Lite requires a prepared PDF without server preprocessing")
+		return
+	}
 	headers := r.MultipartForm.File["file"]
 	multiInput := len(r.MultipartForm.File["files"]) > 0
 	if multiInput {
@@ -147,6 +153,14 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var preprocessState preprocessStatus
+	if preprocess {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			preprocessState = runUploadPreprocess(r.Context(), storedAbs, timeoutSec)
+		}
+	}
+
 	var photoLayout store.PhotoLayout
 	var renderedRel string
 	pendingPaths := []string{storedRel, convertedRelPath(storedRel)}
@@ -190,9 +204,9 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case kind == fileKindPDF:
-		// 默认不再对上传 PDF 走 gs 规范化，直接打印原始字节。
+		// 打印预览已确认的 PDF，不再自动修复。
 		// 如客户端有需要（例如 CJK 字体乱码），可先调用 /api/convert?normalize=true
-		// 拿到规范化后的字节再回传到本接口。
+		// 拿到修复后的字节再回传到本接口。
 		var cerr error
 		pages, cerr = countPDFPages(storedAbs)
 		if cerr != nil {
@@ -544,12 +558,13 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(printResp{
-		JobID:    job,
-		OK:       true,
-		Pages:    pages,
-		Sides:    sides,
-		IsDuplex: isDuplex,
-		IsColor:  isColor,
-		Copies:   copies,
+		JobID:            job,
+		OK:               true,
+		Pages:            pages,
+		Sides:            sides,
+		IsDuplex:         isDuplex,
+		IsColor:          isColor,
+		Copies:           copies,
+		PreprocessStatus: string(preprocessState),
 	})
 }

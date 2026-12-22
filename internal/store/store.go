@@ -16,13 +16,15 @@ const (
 )
 
 const (
-	SettingRetentionDays  = "retention_days"
-	SettingSaveHistory    = "save_history"
-	SettingMaxPagesPerJob = "max_pages_per_job"
-	SettingMaxUploadBytes = "max_upload_bytes"
-	SettingCustomCSS      = "custom_css"
-	SettingGuestMode      = "guest_mode"
-	SettingAllowFontFallback = "allow_font_fallback"
+	SettingRetentionDays              = "retention_days"
+	SettingSaveHistory                = "save_history"
+	SettingMaxPagesPerJob             = "max_pages_per_job"
+	SettingMaxUploadBytes             = "max_upload_bytes"
+	SettingCustomCSS                  = "custom_css"
+	SettingGuestMode                  = "guest_mode"
+	SettingAllowFontFallback          = "allow_font_fallback"
+	SettingUploadPreprocessCmd        = "upload_preprocess_cmd"
+	SettingUploadPreprocessTimeoutSec = "upload_preprocess_timeout_sec"
 )
 
 type Store struct {
@@ -307,6 +309,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := addColumnIfMissing(ctx, s.DB, "print_jobs", col); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
+	}
+
+	// 逐页扫描请求的页数,存量记录默认 1;只作历史展示,不改变产物契约。
+	if err := addColumnIfMissing(ctx, s.DB, "scan_records", "pages INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return fmt.Errorf("migrate: %w", err)
 	}
 
 	if _, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)`,

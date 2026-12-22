@@ -108,6 +108,29 @@
           </label>
           <p class="text-xs text-muted mt-1 ml-6">{{ t('ui.allow_font_fallback_desc') }}</p>
         </div>
+        <div v-if="!webLite" class="md:col-span-3">
+          <label class="block text-sm font-medium mb-1">{{ t('ui.upload_preprocess_command') }}</label>
+          <UInput
+            :aria-label="t('ui.upload_preprocess_command')"
+            type="text"
+            v-model="settings.uploadPreprocessCmd"
+            class="w-full font-mono text-xs"
+          />
+          <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_hint') }}</p>
+          <p class="text-xs text-muted mt-1">{{ t('ui.upload_preprocess_command_desc') }}</p>
+        </div>
+        <div v-if="!webLite">
+          <label class="block text-sm font-medium mb-1">{{ t('ui.upload_preprocess_timeout_seconds') }}</label>
+          <UInput
+            :aria-label="t('ui.upload_preprocess_timeout_seconds')"
+            type="number"
+            step="1"
+            min="1"
+            max="60"
+            v-model="settings.uploadPreprocessTimeoutSec"
+            :placeholder="t('ui.for_example_30')"
+          />
+        </div>
         <div class="flex items-end gap-2 md:col-span-4">
           <UButton color="primary" @click="saveSettings" icon="i-lucide-save" :loading="savingSettings" :disabled="savingSettings">{{ t('ui.save_settings') }}</UButton>
           <UButton variant="outline" @click="showCleanupConfirm = true" icon="i-lucide-trash-2" :loading="cleaningUp" :disabled="cleaningUp">{{ t('ui.clean_up_now') }}</UButton>
@@ -291,6 +314,7 @@ import { getCSRF, readError } from '../utils/api'
 import { formatTime, statusText, formatFileSize } from '../utils/format'
 
 const { t } = useI18n()
+const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
 
 const toast = useToast()
 const emit = defineEmits(['logout'])
@@ -308,7 +332,7 @@ const form = ref({
 })
 const printFilters = ref({ username: '', start: '', end: '' })
 const printRecords = ref([])
-const settings = ref({ retentionDays: '', saveHistory: true, maxPagesPerJob: '0', maxUploadMB: '0', customCss: '', guestMode: false, allowFontFallback: false })
+const settings = ref({ retentionDays: '', saveHistory: true, maxPagesPerJob: '0', maxUploadMB: '0', customCss: '', guestMode: false, allowFontFallback: false, uploadPreprocessCmd: '', uploadPreprocessTimeoutSec: '30' })
 const showCleanupConfirm = ref(false)
 
 const fontData = ref({ fontDir: '', customFonts: [], totalSystemFamilies: 0 })
@@ -511,6 +535,13 @@ async function loadSettings() {
   settings.value.customCss = typeof data.customCss === 'string' ? data.customCss : ''
   settings.value.guestMode = data.guestMode === true
   settings.value.allowFontFallback = data.allowFontFallback === true
+  settings.value.uploadPreprocessCmd = typeof data.uploadPreprocessCmd === 'string' ? data.uploadPreprocessCmd : ''
+  const preprocessTimeout = Number(data.uploadPreprocessTimeoutSec)
+  settings.value.uploadPreprocessTimeoutSec = String(
+    Number.isFinite(preprocessTimeout) && preprocessTimeout >= 1 && preprocessTimeout <= 60
+      ? Math.round(preprocessTimeout)
+      : 30
+  )
 }
 
 async function triggerCleanup() {
@@ -555,6 +586,10 @@ async function saveSettings() {
       customCss: settings.value.customCss || '',
       guestMode: settings.value.guestMode === true,
       allowFontFallback: settings.value.allowFontFallback === true
+    }
+    if (!webLite) {
+      payload.uploadPreprocessCmd = (settings.value.uploadPreprocessCmd || '').trim()
+      payload.uploadPreprocessTimeoutSec = Math.min(60, Math.max(1, parseInt(settings.value.uploadPreprocessTimeoutSec, 10) || 30))
     }
     const resp = await fetch('/api/admin/settings', {
       method: 'PUT',

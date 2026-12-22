@@ -46,13 +46,21 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 
+	ctx, cancel := convertTimeoutContext(r.Context())
+	defer cancel()
+
+	var preprocessState preprocessStatus
+	if parsePreprocessValue(r.FormValue("preprocess")) {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			preprocessState = runUploadPreprocess(ctx, inPath, timeoutSec)
+		}
+	}
+
 	if !fileHasPDFHeader(inPath) {
 		writeJSONError(w, http.StatusBadRequest, "不是有效的 PDF 文件")
 		return
 	}
-
-	ctx, cancel := convertTimeoutContext(r.Context())
-	defer cancel()
 
 	png, pages, err := renderPDFPageWithGo(ctx, inPath, page)
 	if err != nil && pages > 0 && page > pages {
@@ -64,6 +72,9 @@ func previewPageHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if preprocessState != "" {
+		w.Header().Set("X-Preprocess-Status", string(preprocessState))
+	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
 	if pages > 0 {

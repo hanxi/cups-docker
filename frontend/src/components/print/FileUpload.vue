@@ -98,9 +98,18 @@
             size="xs"
             :icon="pdfRepaired ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
             :loading="pdfRepairing"
-            :disabled="pdfRepaired || pdfRepairing"
+            :disabled="printing || pdfRepaired || pdfRepairing || preprocessApplying || preprocessApplied"
             @click="$emit('repair-pdf')"
           >{{ pdfRepaired ? t('ui.pdf_repaired') : t(localPdfRepair ? 'ui.prepare_pdf_for_print' : 'ui.repair_pdf') }}</UButton>
+          <UButton
+            v-if="isPdf && !webLite && preprocessAvailable"
+            variant="ghost"
+            size="xs"
+            :icon="preprocessApplied ? 'i-lucide-check-circle' : 'i-lucide-wand-2'"
+            :loading="preprocessApplying"
+            :disabled="printing || pdfRepairing || preprocessApplied || preprocessApplying"
+            @click="$emit('apply-preprocess')"
+          >{{ preprocessApplied ? t('ui.preprocess_applied') : t('ui.apply_preprocess') }}</UButton>
           <UButton
             v-if="converted && pdfBlob && previewUrl"
             variant="ghost"
@@ -112,6 +121,7 @@
           >{{ t('ui.download') }}</UButton>
         </div>
       </div>
+      <p v-if="isPdf && !webLite && preprocessAvailable" class="text-xs text-muted mt-1">{{ t('ui.preprocess_order_hint') }}</p>
     </div>
   </UCard>
 </template>
@@ -141,11 +151,14 @@ const props = defineProps({
   printing: { type: Boolean, default: false },
   isMultiImage: { type: Boolean, default: false },
   totalSize: { type: Number, default: 0 },
+  preprocessApplying: { type: Boolean, default: false },
+  preprocessApplied: { type: Boolean, default: false },
+  preprocessAvailable: { type: Boolean, default: false },
   pdfRepairing: { type: Boolean, default: false },
   pdfRepaired: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'docx-fonts', 'clear', 'convert', 'repair-pdf', 'print', 'download'])
+const emit = defineEmits(['file-selected', 'files-selected', 'files-batch-selected', 'docx-fonts', 'clear', 'convert', 'repair-pdf', 'apply-preprocess', 'print', 'download'])
 
 const liteFileAccept = computed(() => {
   if (!props.webLite) return undefined

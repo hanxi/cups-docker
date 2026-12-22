@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ func startMaintenance(s *store.Store, uploads string) {
 
 func cleanupAllPrints(ctx context.Context, s *store.Store, uploads string) (int, error) {
 	var paths []string
+	var scanPaths []string
 	recordCount := 0
 	err := s.WithTx(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, "SELECT stored_path, photo_layout_json, rendered_path FROM print_jobs")
@@ -50,7 +52,28 @@ func cleanupAllPrints(ctx context.Context, s *store.Store, uploads string) (int,
 			return err
 		}
 		rows.Close()
-		_, err = tx.ExecContext(ctx, "DELETE FROM print_jobs")
+		if _, err := tx.ExecContext(ctx, "DELETE FROM print_jobs"); err != nil {
+			return err
+		}
+		scanRows, err := tx.QueryContext(ctx, "SELECT stored_path FROM scan_records")
+		if err != nil {
+			return err
+		}
+		for scanRows.Next() {
+			var name string
+			if err := scanRows.Scan(&name); err != nil {
+				scanRows.Close()
+				return err
+			}
+			scanPaths = append(scanPaths, name)
+			recordCount++
+		}
+		if err := scanRows.Err(); err != nil {
+			scanRows.Close()
+			return err
+		}
+		scanRows.Close()
+		_, err = tx.ExecContext(ctx, "DELETE FROM scan_records")
 		return err
 	})
 	if err != nil {
@@ -58,6 +81,7 @@ func cleanupAllPrints(ctx context.Context, s *store.Store, uploads string) (int,
 	}
 
 	removePrintAssets(uploads, paths)
+	removeScanAssets(scanPaths)
 
 	if recordCount > 0 {
 		if _, err := s.DB.ExecContext(ctx, "VACUUM"); err != nil {
@@ -89,6 +113,7 @@ func cleanupOldPrints(ctx context.Context, s *store.Store, uploads string, now t
 
 	cutoff := now.AddDate(0, 0, -int(retentionDays)).UTC().Format(time.RFC3339)
 	var paths []string
+	var scanPaths []string
 	recordCount := 0
 	err = s.WithTx(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, "SELECT stored_path, photo_layout_json, rendered_path FROM print_jobs WHERE created_at < ?", cutoff)
@@ -114,7 +139,28 @@ func cleanupOldPrints(ctx context.Context, s *store.Store, uploads string, now t
 			return err
 		}
 		rows.Close()
-		_, err = tx.ExecContext(ctx, "DELETE FROM print_jobs WHERE created_at < ?", cutoff)
+		if _, err := tx.ExecContext(ctx, "DELETE FROM print_jobs WHERE created_at < ?", cutoff); err != nil {
+			return err
+		}
+		scanRows, err := tx.QueryContext(ctx, "SELECT stored_path FROM scan_records WHERE created_at < ?", cutoff)
+		if err != nil {
+			return err
+		}
+		for scanRows.Next() {
+			var name string
+			if err := scanRows.Scan(&name); err != nil {
+				scanRows.Close()
+				return err
+			}
+			scanPaths = append(scanPaths, name)
+			recordCount++
+		}
+		if err := scanRows.Err(); err != nil {
+			scanRows.Close()
+			return err
+		}
+		scanRows.Close()
+		_, err = tx.ExecContext(ctx, "DELETE FROM scan_records WHERE created_at < ?", cutoff)
 		return err
 	})
 	if err != nil {
@@ -122,6 +168,7 @@ func cleanupOldPrints(ctx context.Context, s *store.Store, uploads string, now t
 	}
 
 	removePrintAssets(uploads, paths)
+	removeScanAssets(scanPaths)
 
 	if recordCount > 0 {
 		if _, err := s.DB.ExecContext(ctx, "VACUUM"); err != nil {
@@ -132,6 +179,25 @@ func cleanupOldPrints(ctx context.Context, s *store.Store, uploads string, now t
 		}
 	}
 	return nil
+}
+
+// removeScanAssets 删除扫描产物。scan_records.stored_path 是 scanDir 下的裸文件名,
+// 用 os.OpenRoot 收敛路径,避免拼出目录外的路径(与下载用 os.OpenInRoot 一致)。
+func removeScanAssets(names []string) {
+	if scanDir == "" {
+		return
+	}
+	root, err := os.OpenRoot(scanDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		_ = root.Remove(filepath.Base(name))
+	}
 }
 
 // isScheduledRel 判断一个 stored_path 是否指向定时任务的源文件。

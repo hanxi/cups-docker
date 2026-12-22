@@ -114,6 +114,15 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := convertTimeoutContext(r.Context())
 	defer cancel()
 
+	if parsePreprocessValue(r.FormValue("preprocess")) {
+		if _, settingMax, err := readPreprocessSettings(r.Context()); err == nil {
+			timeoutSec := parsePreprocessTimeout(r.FormValue("preprocess_timeout"), settingMax, 60)
+			// Set the header before watermark, reverse and scale stream their own PDFs.
+			status := runUploadPreprocess(ctx, inPath, timeoutSec)
+			w.Header().Set("X-Preprocess-Status", string(status))
+		}
+	}
+
 	kind := detectFileKind(inPath, fh.Filename)
 	if watermark != "" {
 		if kind != fileKindPDF || !fileHasPDFHeader(inPath) || reverseEven || r.FormValue("normalize") == "true" || r.FormValue("scale_percent") != "" {

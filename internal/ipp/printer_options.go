@@ -232,6 +232,11 @@ func parsePrinterPPD(data []byte) PrinterOptions {
 		}
 	}
 	// Prefer a named quality control over a separate resolution control.
+	// A "printquality"-named control (e.g. brlaserPrintQuality, a Draft/Normal
+	// boolean switch) is often just a duplicate of the DPI setting. Skipping it
+	// here keeps the real resolution choices (600/1200x600/300) visible; drivers
+	// with a genuine named quality control (cupsPrintQuality, Ink, etc.) are
+	// still handled by the exact-name pass above and the generic pass below.
 	qualityKey := ""
 	for _, preferred := range []string{"cupsPrintQuality", "PrintQuality", "Quality"} {
 		if groups[preferred] == "quality" {
@@ -241,7 +246,7 @@ func parsePrinterPPD(data []byte) PrinterOptions {
 	}
 	if qualityKey == "" {
 		for _, line := range lines {
-			if m := ppdUI.FindStringSubmatch(line); m != nil && groups[m[1]] == "quality" && m[1] != "Resolution" {
+			if m := ppdUI.FindStringSubmatch(line); m != nil && groups[m[1]] == "quality" && m[1] != "Resolution" && !strings.Contains(strings.ToLower(m[1]), "printquality") {
 				qualityKey = m[1]
 				break
 			}

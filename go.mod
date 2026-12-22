@@ -9,7 +9,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gorilla/mux v1.8.0
 	github.com/gorilla/securecookie v1.1.1
-	github.com/hanxi/docconvert v0.1.1-0.20261221230207-76c96647edaa
+	github.com/hanxi/docconvert v0.1.1-0.20261222003216-8b7e9483c5b4
 	github.com/phpdave11/gofpdf v1.4.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0

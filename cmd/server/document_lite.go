@@ -31,7 +31,7 @@ func convertTextToPDF(string, string, string) (string, func(), error) {
 	return "", nil, errLiteNativeConversion
 }
 
-func writeScanPDF(context.Context, string, string, int) error {
+func writeScanPDF(context.Context, []string, string, int) error {
 	return errLiteNativeConversion
 }
 

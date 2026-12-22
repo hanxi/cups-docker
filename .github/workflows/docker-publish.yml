@@ -179,6 +179,14 @@ jobs:
           GOTOOLCHAIN: local
         run: make docconvert-wasm
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install frontend dependencies for browser smoke test
+        run: npm ci --prefix frontend --no-audit --no-fund
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 

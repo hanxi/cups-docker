@@ -1,3 +1,5 @@
+//go:build !cups_agent
+
 package frontend
 
 import "embed"

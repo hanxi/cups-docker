@@ -7,7 +7,7 @@ Check that the printer is added and shared in CUPS. For the default deployment, 
 ```sh
 docker compose ps
 docker compose exec cups lpstat -p
-docker compose logs --tail=100 cups web
+docker compose logs --tail=100
 ```
 
 For external CUPS, check the [TCP address or socket mount](quick-start.md). [Install drivers](driver-management.md) on the CUPS server.

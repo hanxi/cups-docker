@@ -1,0 +1,85 @@
+# The source tree follows dev. Release assets pin both services to the release tag.
+services:
+  cups:
+    image: ${CUPS_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-cups}
+    user: root
+    hostname: CUPS
+    # AirPrint and printer discovery use LAN multicast.
+    network_mode: host
+    security_opt:
+      - apparmor:unconfined
+    environment:
+      - CUPS_AGENT=1
+      - CUPSADMIN=${CUPSADMIN:-print}
+      - CUPSPASSWORD=${CUPSPASSWORD:-print}
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - cups-agent:/run/cups-agent
+      - ./.etc:/etc/cups
+      - ./.drivers:/opt/cups-drivers/data
+      - ./.data/fonts:/data/fonts:ro
+      - cups-spool:/var/spool/cups
+      - cups-run:/run/cups
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+    tmpfs:
+      - /run/dbus
+      - /run/avahi-daemon
+    device_cgroup_rules:
+      - 'c 189:* rmw'
+    # ARM hosts may require full sysfs access to enumerate USB devices.
+    privileged: true
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/cups-agent/agent.sock && test -S /run/cups/cups.sock && LC_ALL=C lpstat -h /run/cups/cups.sock -r | grep -Fxq 'scheduler is running'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
+    environment:
+      - CUPS_AGENT=1
+      - WASM_OFFLINE=${WASM_OFFLINE:-false}
+      - DOCX_SHARE_UPLOADED_FONTS=${DOCX_SHARE_UPLOADED_FONTS:-false}
+      - PRINT_FONT_PATH=${PRINT_FONT_PATH:-}
+      - CUPS_SOCKET_PATH=/run/cups/cups.sock
+      - TZ=${TZ:-Asia/Shanghai}
+      # Passkey 登录（需要 HTTPS + 域名），详见 docs/passkey.md。
+      - PASSKEY_ENABLED=${PASSKEY_ENABLED:-false}
+      - PASSKEY_RP_ID=${PASSKEY_RP_ID:-}
+      - PASSKEY_RP_ORIGINS=${PASSKEY_RP_ORIGINS:-}
+      - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-CUPS Web}
+      # OIDC 单点登录（Pocket ID / Keycloak 等），详见 docs/oidc.md。
+      # 启用示例：在 .env 里设置 OIDC_ENABLED=true 及 ISSUER / CLIENT_ID / CLIENT_SECRET / REDIRECT_URL；
+      # 推荐同时设 OIDC_LOCAL_LOGIN=admin-only，IdP 故障时管理员可用 #/login?local=1 兜底登录。
+      - OIDC_ENABLED=${OIDC_ENABLED:-false}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URL=${OIDC_REDIRECT_URL:-}
+      - OIDC_ADMIN_GROUP=${OIDC_ADMIN_GROUP:-}
+      - OIDC_ALLOWED_GROUP=${OIDC_ALLOWED_GROUP:-}
+      - OIDC_SCOPES=${OIDC_SCOPES:-profile email groups}
+      - OIDC_USERNAME_CLAIM=${OIDC_USERNAME_CLAIM:-preferred_username}
+      - OIDC_AUTO_CREATE=${OIDC_AUTO_CREATE:-true}
+      - OIDC_LOCAL_LOGIN=${OIDC_LOCAL_LOGIN:-true}
+      - OIDC_BUTTON_TEXT=${OIDC_BUTTON_TEXT:-}
+      - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-}
+    ports:
+      - "${WEB_PORT:-1180}:8080"
+    volumes:
+      - cups-agent:/run/cups-agent:ro
+      - ./.data:/data
+      - ./.uploads:/uploads
+      - ./.scans:/scans
+      - cups-run:/run/cups:ro
+    depends_on:
+      cups:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  cups-agent:
+  cups-spool:
+  cups-run:

@@ -4,9 +4,9 @@ Use the default Compose setup on Linux for USB printers or AirPrint. With an exi
 
 ## Docker Deployment
 
-Download Compose files from the same [release](https://github.com/hanxi/cups-web/releases/latest). Release files pin image versions. Source files track development builds. For an all-in-one release, follow its own README.
+Download Compose files from the same [release](https://github.com/hanxi/cups-web/releases/latest). Release files pin image versions. Source files track development builds.
 
-In `docker-compose.yml`, CUPS uses host networking and privileged mode for USB access. Web connects over a shared Unix socket. Create `.env` in the same directory and replace the example password before starting.
+The default `docker-compose.yml` (AIO) runs Web, CUPS and Agent in one privileged container with host networking for USB and LAN discovery. Use a trusted host and restrict access to ports 631 and 1180. Create `.env` beside the file and change the password.
 
 ```dotenv
 CUPSADMIN=print
@@ -20,9 +20,14 @@ docker compose up -d
 docker compose ps
 ```
 
-At `http://server:631/admin`, sign in with the CUPS account, then add and share a printer. [Install any required drivers](driver-management.md) in the CUPS container first.
+At `http://server:631/admin`, sign in with the CUPS account, then add and share a printer. [Install any required drivers](driver-management.md) through Web or the CUPS container first.
 
-For printers with known addresses, use `docker compose -f docker-compose.split.yml up -d` to expose only the Web port. See [Windows shared printers](windows-shared-printer.md).
+## Split deployments
+
+- For USB or AirPrint, run `docker compose -f docker-compose.socket.yml up -d`. Only CUPS runs privileged. Web connects to CUPS and Agent through Unix sockets.
+- For network devices with known addresses, run `docker compose -f docker-compose.split.yml up -d`. Bridge networking exposes only Web, uses named volumes and has no USB mapping. Multicast discovery may be limited. See [Windows shared printers](windows-shared-printer.md).
+
+Use matching Web and CUPS images. Keep the same `-f` argument for subsequent Compose commands.
 
 ## Connect to an existing CUPS server
 
@@ -58,12 +63,12 @@ Open `http://server:1180` (port `8080` for the binary). Sign in with `admin` / `
 Lite converts documents in the browser and accepts finished PDFs on the server. Scheduling and server-side conversion require the full version. Download a `cups-web-lite-*` binary or use the development-only image with the repository’s Compose override.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
+docker compose -f docker-compose.socket.yml -f docker-compose.web.lite.yml up -d
 ```
 
-## Migrate from the all-in-one image
+## Upgrades and migration
 
-Check that `.etc/printers.conf` contains the latest queues. Stop the old service, [back up the data](configuration.md) and save `.scans` separately. Replace the Compose file in place, move the port from `LISTEN_ADDR` to `WEB_PORT`, start both services and check queues and history. Set up the full binary with SANE before migrating if you need scanning.
+Let jobs finish, run `docker compose down` with the old configuration, keep the volumes and [back up the data](configuration.md). To keep the previous two-container default, use `docker-compose.socket.yml`. To switch to AIO, replace the default file in place. Both use the same bind mounts and `WEB_PORT`. Migrate bridge volumes to the corresponding directories first. Verify queues, history files and scans.
 
 ## Install with an AI assistant
 

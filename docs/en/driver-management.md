@@ -1,6 +1,6 @@
 # Printer drivers
 
-Manage drivers in the CUPS container or on your external print server. Try driverless printing first for IPP Everywhere devices.
+In AIO and split deployments, manage drivers in the Web admin interface or the CUPS container. For external CUPS, install drivers on the print server. Try driverless printing first for IPP Everywhere devices.
 
 ## Install and remove
 
@@ -23,7 +23,9 @@ The default deployment mounts `.drivers` at `/opt/cups-drivers/data`. Keep this 
 
 ## Web administration
 
-The separate Web image omits driver tools. Where driver management is available, administrators can upload `.ppd` or `.deb` files within a 64 MiB request limit. Install packages only from trusted sources because `.deb` scripts run during installation.
+AIO includes CUPS Agent. Split Compose sets `CUPS_AGENT=1` on both services. Update both images and the Compose file together. Web checks administrator access and forwards driver requests to the CUPS container over `/run/cups-agent/agent.sock`. Keep the volume private to these services. Socket access allows root package installation. For external CUPS, leave the agent disabled and install drivers on the print server.
+
+Administrators can upload `.ppd` or `.deb` files within a 64 MiB request limit. Install packages only from trusted sources because `.deb` scripts run during installation.
 
 Installation, removal and automatic setup share one asynchronous task slot. Check the live log and wait for completion before submitting another task. Automatic setup requires a matching PPD or `everywhere`.
 

@@ -78,13 +78,14 @@ func registerPasskeyRoutes(api, protected *mux.Router) {
 
 // AuthConfigHandler handles GET /api/auth/config（公开）。
 func AuthConfigHandler(w http.ResponseWriter, r *http.Request) {
+	caps := hardwareCapabilities(r.Context())
 	resp := map[string]any{
 		"passkeyEnabled": passkeyCfg.Enabled,
 		"oidcEnabled":    oidcCfg.Enabled,
 		"localDevices":   localDevicesAvailable(),
 		"capabilities": map[string]bool{
 			"nativeConversion": !webLite, "scheduledPrinting": !webLite,
-			"scanning": localDevicesAvailable(), "driverManagement": localDevicesAvailable(),
+			"scanning": caps.Scanning, "driverManagement": caps.Drivers,
 		},
 	}
 	if oidcCfg.Enabled {

@@ -506,6 +506,9 @@ func runManualScanPipeline(ctx context.Context, job *scanJob, device, mode strin
 }
 
 func runScanimage(ctx context.Context, logBuf *scanBuffer, device, mode string, dpi int, source, format, outputPath string) error {
+	if useCUPSAgent() {
+		return fetchScanPage(ctx, logBuf, agentPage{device, mode, dpi, source, format}, outputPath)
+	}
 	args := []string{
 		"-d", device,
 		"--mode", mode,

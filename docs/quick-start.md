@@ -4,9 +4,9 @@
 
 ## Docker 部署
 
-从同一个 [Release](https://github.com/hanxi/cups-web/releases/latest) 下载所需的 Compose 文件。正式版附件固定镜像版本，源码中的文件跟随开发版。如果发行版仍为一体化镜像，请按该版本的 README 部署。
+从同一个 [Release](https://github.com/hanxi/cups-web/releases/latest) 下载所需的 Compose 文件。正式版附件固定镜像版本，源码中的文件跟随开发版。
 
-默认 `docker-compose.yml` 中，CUPS 使用宿主网络和特权模式访问 USB 设备，Web 通过共享 Unix Socket 连接 CUPS。在同目录创建 `.env`，修改密码后再启动。
+默认 `docker-compose.yml`（AIO）在一个特权容器中运行 Web、CUPS 和 Agent，使用宿主网络访问 USB 和局域网设备。请在可信主机上部署，限制 631 和 1180 端口的访问。在同目录创建 `.env` 并修改密码。
 
 ```dotenv
 CUPSADMIN=print
@@ -20,9 +20,14 @@ docker compose up -d
 docker compose ps
 ```
 
-打开 `http://服务器地址:631/admin`，用 CUPS 账号添加并共享打印机。需要专用驱动时先在 [CUPS 容器安装](driver-management.md)。
+打开 `http://服务器地址:631/admin`，用 CUPS 账号添加并共享打印机。需要专用驱动时先通过[网页或容器安装](driver-management.md)。
 
-只需通过已知地址连接网络打印机时，可改用 `docker compose -f docker-compose.split.yml up -d`。它仅发布 Web 端口，适合 [Windows 共享打印机](windows-shared-printer.md)。
+## 分体部署
+
+- USB 或 AirPrint 使用 `docker compose -f docker-compose.socket.yml up -d`。只有 CUPS 容器使用特权模式，Web 通过 Unix Socket 访问 CUPS 和 Agent。
+- 已知地址的网络设备使用 `docker compose -f docker-compose.split.yml up -d`。桥接网络只发布 Web 端口，使用命名卷，默认不映射 USB，局域网组播发现可能受限。见 [Windows 共享打印机](windows-shared-printer.md)。
+
+两种分体模式均需使用配套的 Web 和 CUPS 镜像。后续 Compose 命令请继续指定同一个 `-f` 文件。
 
 ## 连接已有 CUPS
 
@@ -58,12 +63,12 @@ CUPS_HOST=localhost:631 ./cups-web-linux-amd64 -addr :8080
 Lite 在浏览器中转换文档，服务端只接收成品 PDF。定时任务和服务端转换需要完整版。可下载 `cups-web-lite-*` 二进制。Lite 镜像仅在开发版提供，使用源码中的覆盖文件启动。
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
+docker compose -f docker-compose.socket.yml -f docker-compose.web.lite.yml up -d
 ```
 
-## 从一体化镜像迁移
+## 升级和切换部署
 
-确认 `.etc/printers.conf` 已保存最新队列，停止旧服务并[备份数据](configuration.md)。单独保存 `.scans`。在原目录替换 Compose 文件，把原 `LISTEN_ADDR` 对应的端口写入 `WEB_PORT`，再启动并验证队列和历史记录。依赖扫描时请先配置完整版二进制和 SANE。
+先等待任务结束，用旧配置执行 `docker compose down`（保留卷），再[备份数据](configuration.md)。原默认双容器用户可改用 `docker-compose.socket.yml` 保持分体，或在同目录换用默认 AIO。两者共用原来的绑定目录和 `WEB_PORT`。桥接模式需先把命名卷的数据迁移到对应目录。切换后检查队列、历史文件和扫描记录。
 
 ## 用 AI 安装
 

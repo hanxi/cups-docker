@@ -1,3 +1,5 @@
+//go:build !cups_agent
+
 package main
 
 import (
@@ -248,20 +250,7 @@ func main() {
 	admin.HandleFunc("/settings", adminUpdateSettingsHandler).Methods("PUT")
 	admin.HandleFunc("/print-default", adminUpdatePrintDefaultHandler).Methods("PUT")
 	admin.HandleFunc("/cleanup", adminCleanupHandler).Methods("POST")
-	admin.HandleFunc("/drivers", deploymentFeature(adminListDriversHandler, "drivers")).Methods("GET")
-	admin.HandleFunc("/drivers/install", deploymentFeature(adminInstallDriverHandler, "install")).Methods("POST")
-	admin.HandleFunc("/drivers/hplip-plugin/prepare", deploymentFeature(adminPrepareHPLIPPluginHandler, "install")).Methods("POST")
-	admin.HandleFunc("/drivers/hplip-plugin/install", deploymentFeature(adminInstallHPLIPPluginHandler, "install")).Methods("POST")
-	admin.HandleFunc("/drivers/remove", deploymentFeature(adminRemoveDriverHandler, "install")).Methods("POST")
-	admin.HandleFunc("/drivers/detect", deploymentFeature(adminDetectPrintersHandler, "drivers")).Methods("GET")
-	admin.HandleFunc("/drivers/ppds", deploymentFeature(adminListPPDCandidatesHandler, "drivers")).Methods("GET")
-	admin.HandleFunc("/drivers/upload", deploymentFeature(adminUploadDriverHandler, "drivers")).Methods("POST")
-	admin.HandleFunc("/drivers/setup", deploymentFeature(adminSetupPrinterHandler, "drivers")).Methods("POST")
-	// 驱动安装/卸载/一键设置改为异步任务（编译型驱动几分钟，会被全局
-	// WriteTimeout=120s 掐断），这里提供任务状态与增量日志的轮询入口。
-	// jobId 是 randomToken() 生成的不透明大写 base32 串，故约束放宽到字母数字。
-	admin.HandleFunc("/drivers/jobs/{id:[A-Za-z0-9]+}", deploymentFeature(adminDriverJobHandler, "drivers")).Methods("GET")
-
+	registerDriverRoutes(admin, false)
 	admin.HandleFunc("/drivers/queues", fnosQueuesHandler).Methods("GET")
 	admin.HandleFunc("/drivers/queues/{name}/sharing", fnosQueueSharingHandler).Methods("PUT")
 
@@ -299,7 +288,7 @@ func main() {
 	}
 	// 扫描设备发现缓存的启动预热(issue #111 复测反馈):避免第一位打开扫描页
 	// 的用户等 ~17s。缓存被 SCAN_DEVICES_CACHE_TTL<=0 关闭时自动跳过。
-	if localDevicesAvailable() {
+	if scanningEnabled() {
 		startScanPrewarm()
 		startScanAwaitSweeper()
 	}

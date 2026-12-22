@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -45,6 +46,11 @@ type ScanOption struct {
 func listScanDevices(ctx context.Context) ([]ScanDevice, string, error) {
 	// -q 只输出设备行,不输出"searching..." 之类的进度提示。
 	// 部分 SANE 版本 -q 与 -L 组合仍会打印发现进度到 stderr,不影响 stdout 解析。
+	if useCUPSAgent() {
+		var result struct{ Devices []ScanDevice }
+		err := agentGet(ctx, "devices?force=1", &result)
+		return result.Devices, "", err
+	}
 	cmd := exec.CommandContext(ctx, "scanimage", "-L", "-q")
 	out, err := cmd.CombinedOutput()
 	raw := string(out)
@@ -111,6 +117,11 @@ func parseScanDeviceLine(line string) (ScanDevice, bool) {
 // 部分驱动会给出 range 而不是枚举(--resolution 50..600dpi (in steps of 1))。
 // 解析逻辑对两种格式都容忍。
 func listScanOptions(ctx context.Context, device string) (map[string]ScanOption, string, error) {
+	if useCUPSAgent() {
+		var result struct{ Options map[string]ScanOption }
+		err := agentGet(ctx, "options?device="+url.QueryEscape(device), &result)
+		return result.Options, "", err
+	}
 	cmd := exec.CommandContext(ctx, "scanimage", "-A", "-d", device)
 	out, err := cmd.CombinedOutput()
 	raw := string(out)
@@ -271,6 +282,14 @@ func indexOfSuffixLetters(s string) int {
 //   - healthy=false, detail=<摘要>: 命令非零退出或超时,detail 里带 stderr 首行方便排查
 //   - err != nil: scanimage 二进制本身有问题(比如没装)等接口级异常,handler 应报 500
 func probeScanDevice(ctx context.Context, device string) (bool, string, error) {
+	if useCUPSAgent() {
+		var result struct {
+			Healthy bool
+			Detail  string
+		}
+		err := agentGet(ctx, "probe?device="+url.QueryEscape(device), &result)
+		return result.Healthy, result.Detail, err
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, "scanimage", "-A", "-d", device)

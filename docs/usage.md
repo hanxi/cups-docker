@@ -14,7 +14,7 @@
 
 ## 扫描
 
-分体 Web 容器不提供本地扫描。使用完整版二进制并安装 SANE，先用 `scanimage -L` 确认设备可见。选择设备、分辨率和格式。平板多页扫描需逐页确认，完成后下载 PDF 或图片。
+AIO 和配套的分体部署通过 Agent 使用 SANE。运行 `docker compose exec cups scanimage -L` 检查设备。单独运行 Web 镜像或 Lite 时没有扫描功能。完整版二进制可直接调用本机 SANE。选择设备、分辨率和格式。平板逐页确认后下载 PDF 或图片。
 
 ## 管理
 

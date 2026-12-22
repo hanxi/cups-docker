@@ -12,3 +12,4 @@ frontend/dist/
 frontend/public/docconvert/
 
 tmp/
+.scans/

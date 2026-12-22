@@ -7,7 +7,7 @@
 [![HelloGitHub Featured](https://img.shields.io/badge/HelloGitHub-Featured-2ea44f?style=flat-square&logo=github)](https://hellogithub.com/repository/hanxi/cups-web)
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
-[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-aio?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
 [![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
@@ -33,13 +33,15 @@ Preview and print PDFs, Office files, OFD documents, images and text in your bro
 
 ## 🚀 Quick Start
 
-On Linux with Docker Compose, download `docker-compose.yml` from the [release assets](https://github.com/hanxi/cups-web/releases/latest) into an empty directory. These steps apply to releases with separate `cups` and `web` services. The repository’s [Compose file](docker-compose.yml) uses development images by default.
+On Linux with Docker Compose, download `docker-compose.yml` from the [release assets](https://github.com/hanxi/cups-web/releases/latest) into an empty directory. The repository’s [Compose file](docker-compose.yml) uses development images by default.
 
 Set `CUPSPASSWORD` in a local `.env` file to replace the default password `print`, then start the services.
 
 ```sh
 docker compose up -d
 ```
+
+The default AIO container runs Web, CUPS and CUPS Agent with [driver management](docs/en/driver-management.md) and scanning. Stable tags `latest` and `latest-aio` refer to the same image. See [Quick Start](docs/en/quick-start.md) for split deployments and upgrades.
 
 1. Open [CUPS administration](http://localhost:631/admin). Sign in as `print` with your chosen password, then add and share a printer.
 2. Open [CUPS Web](http://localhost:1180), sign in with `admin` / `admin` and change the password immediately. Upload a PDF, preview it and print.

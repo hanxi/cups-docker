@@ -30,7 +30,11 @@ func localDevicesAvailable() bool {
 
 func deploymentFeature(handler http.HandlerFunc, feature string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !localDevicesAvailable() || (deploymentMode() == "fnos-aio" && feature == "install") {
+		available := localDevicesAvailable()
+		if feature == "scan" {
+			available = scanningEnabled()
+		}
+		if !available || (deploymentMode() == "fnos-aio" && feature == "install") {
 			writeJSONError(w, http.StatusNotImplemented, "feature unavailable in this deployment")
 			return
 		}

@@ -2,7 +2,7 @@
 
 `entrypoint.sh` 恢复[驱动](driver-management.md)、创建缺失的管理员账号并初始化 `/etc/cups`。空卷从 `/etc/cups-bak` 复制默认配置。已有配置保留，启动时补齐 `ssl/` 目录和缺失的 `ReadyPaperSizes`。
 
-脚本启动 D-Bus、Avahi 和 ipp-usb 后，以 `cupsd -f` 作为主进程。默认 Compose 等待共享 Socket 上的 `lpstat -r` 确认调度器运行后才启动 Web。
+启动 D-Bus、Avahi 和 ipp-usb 后，入口脚本启动 CUPS 与 Agent。AIO 等待套接字就绪再启动 Web。分体部署由 Compose 等待 CUPS 健康检查。任一受管进程退出时脚本停止其余进程，由容器重启策略恢复。
 
 ## AirPrint 纸张
 

@@ -2,14 +2,14 @@
 
 ## Docker Compose
 
-Create `.env` next to the Compose file and run `docker compose up -d` after changes. Compose reads only the settings referenced in the file. Add other Web variables to `services.web.environment`.
+Create `.env` next to the Compose file and run `docker compose up -d` after changes. Compose reads only the settings referenced in the file. Add other Web variables to `services.cups.environment` for AIO or `services.web.environment` for split deployments.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `WEB_PORT` | `1180` | Host port in the default Compose file, mapped to `8080` |
+| `WEB_PORT` | `1180` | AIO listening port, mapped to Web port 8080 in split mode |
 | `CUPSADMIN` / `CUPSPASSWORD` | `print` / `print` | CUPS credentials. Change the password before starting |
 | `TZ` | `Asia/Shanghai` | Service time zone |
-| `CUPS_WEB_TAG` | File default | Version for both images. `CUPS_IMAGE` and `WEB_IMAGE` take precedence |
+| `CUPS_WEB_TAG` | File default | Image tag prefix. Override with `AIO_IMAGE` for AIO or `CUPS_IMAGE` and `WEB_IMAGE` for split mode |
 
 ## Web environment variables
 
@@ -37,4 +37,4 @@ For sign-in settings, see [OIDC](oidc.md), [Passkey](passkey.md) and [reverse pr
 
 ## Backups
 
-Before upgrading the default deployment, let jobs finish and stop the services. Back up `.etc` (queues and PPDs), `.drivers` (drivers), `.data` (database, fonts and conversion components), `.uploads` (print files) and `.env`. Restore them in place before starting. For bridge deployments, back up the named volumes listed in the Compose file.
+Before upgrading the default deployment, let jobs finish and stop the services. Back up `.etc` (queues and PPDs), `.drivers` (drivers), `.data` (database, fonts and conversion components), `.uploads` (print files), `.scans` (scan files) and `.env`. Restore them in place before starting. For bridge deployments, back up the named volumes listed in the Compose file.

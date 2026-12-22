@@ -7,7 +7,7 @@
 [![HelloGitHub Featured](https://img.shields.io/badge/HelloGitHub-Featured-2ea44f?style=flat-square&logo=github)](https://hellogithub.com/repository/hanxi/cups-web)
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
-[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-aio?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
 [![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
@@ -33,13 +33,15 @@
 
 ## 🚀 快速开始
 
-在装有 Docker Compose 的 Linux 主机上，从[正式版附件](https://github.com/hanxi/cups-web/releases/latest)下载 `docker-compose.yml` 到空目录。以下步骤适用于包含 `cups` 和 `web` 两个服务的版本。仓库中的 [Compose 文件](docker-compose.yml)默认使用开发镜像。
+在装有 Docker Compose 的 Linux 主机上，从[正式版附件](https://github.com/hanxi/cups-web/releases/latest)下载 `docker-compose.yml` 到空目录。仓库中的 [Compose 文件](docker-compose.yml)默认使用开发镜像。
 
 在同目录的 `.env` 中设置 `CUPSPASSWORD`，替换默认密码 `print`，然后启动服务。
 
 ```sh
 docker compose up -d
 ```
+
+默认 AIO 在一个容器中运行 Web、CUPS 和 CUPS Agent，支持[驱动管理](docs/driver-management.md)和扫描。正式版的 `latest` 与 `latest-aio` 指向同一镜像。需要分体部署或从旧版本迁移时，见[快速开始](docs/quick-start.md)。
 
 1. 打开 [CUPS 管理页](http://localhost:631/admin)，用 `print` 和设置的密码添加并共享打印机。
 2. 打开 [CUPS Web](http://localhost:1180)，首次用 `admin` / `admin` 登录并立即修改密码。上传 PDF，预览后打印。

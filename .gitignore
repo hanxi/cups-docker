@@ -2,6 +2,7 @@
 .data
 .uploads
 .drivers
+.scans/
 
 bin/
 frontend/dist/
@@ -34,5 +35,3 @@ vendor/
 ofd-converter/target/
 
 .aone_copilot/
-
-

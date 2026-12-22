@@ -32,7 +32,11 @@
 
 ### CUPS
 
-Web communicates with a separate print service over IPP. In the CUPS image, `scripts/build/install-cups.sh` builds CUPS from OpenPrinting source and overlays the binaries and shared libraries installed by apt. The default Compose file connects the services over a shared Unix socket.
+Web submits print jobs to CUPS over IPP. AIO runs three processes in one container. Split mode runs Web separately and keeps CUPS and Agent together on the device side.
+
+### CUPS Agent
+
+Web queries `/v1/capabilities` over a private Unix socket. Web checks administrator permissions and CSRF before forwarding driver requests. Agent exposes only hardware operations and capability discovery. SANE discovers scanners, queries options and captures individual pages. Web manages cancellation, flatbed confirmation, PDF assembly, record ownership and file storage. Agent needs no Web database connection.
 
 ### Go document processing
 

@@ -238,4 +238,40 @@ fi
     done
 ) &
 
-exec /usr/sbin/cupsd -f
+if [[ ! -x /cups-web && ${CUPS_AGENT:-0} != 1 ]]; then
+    exec /usr/sbin/cupsd -f
+fi
+
+# Keep the private hardware RPC socket separate from the public IPP socket.
+install -d -m 0700 /run/cups-agent
+/usr/local/bin/cups-agent &
+children=("$!")
+/usr/sbin/cupsd -f &
+children+=("$!")
+
+stop_services() {
+    trap - TERM INT
+    kill -TERM "${children[@]}" 2>/dev/null || true
+    wait "${children[@]}" 2>/dev/null || true
+}
+trap 'stop_services; exit 0' TERM INT
+if [[ -x /cups-web ]]; then
+    for ((i=0; i<60; i++)); do
+        if [[ -S /run/cups-agent/agent.sock ]] && LC_ALL=C lpstat -h /run/cups/cups.sock -r 2>/dev/null | grep -Fxq 'scheduler is running'; then
+            break
+        fi
+        sleep 1
+    done
+    if (( i == 60 )); then
+        echo "CUPS or agent did not become ready" >&2
+        stop_services
+        exit 1
+    fi
+    CUPS_AGENT=1 CUPS_WEB_DEPLOYMENT=docker-web /cups-web &
+    children+=("$!")
+fi
+
+# Let the container restart policy recover all services together.
+wait -n "${children[@]}" || true
+stop_services
+exit 1

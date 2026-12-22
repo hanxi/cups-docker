@@ -30,7 +30,7 @@
 ## CUPS 与驱动
 
 - 列打印机时遍历 IPP 的所有 `TagPrinterGroup`，用配置的连接地址和队列名构造 URI。`CUPS_SOCKET_PATH` 优先于 `CUPS_HOST`，连接失败直接报错。复用 `internal/ipp` 的连接和路径校验。
-- 默认 Compose 将 CUPS 与 Web 分开，通过共享 Unix Socket 连接。Web 镜像使用纯 Go 文档处理，Ghostscript 过滤器留在 CUPS 镜像。见 [Docker 构建](docs/docker-build.md)和[容器启动](docs/container-startup.md)。
+- 默认 Compose 使用 AIO。分体部署使用 `docker-compose.socket.yml` 或 `docker-compose.split.yml`。Web 通过专用 Unix Socket 访问 CUPS Agent 的驱动和扫描接口。Web 镜像使用纯 Go 文档处理，Ghostscript 过滤器留在 CUPS 镜像。见 [Docker 构建](docs/docker-build.md)和[容器启动](docs/container-startup.md)。
 - 驱动安装、卸载和一键设置采用异步单飞任务。一键设置显式指定 PPD 或 `everywhere`，找不到匹配时返回错误。
 - 包级驱动归档 `.deb`，文件级驱动按 `manifest.txt` 恢复。安装、卸载、恢复都保留路径白名单和镜像包归属检查，禁止驱动依赖覆盖镜像自带 CUPS 文件。
 - 安装脚本退出码 `0` 为成功，`3` 为架构不支持。用 `dpkg --print-architecture` 探测架构。编译脚本只注册一次 `EXIT` 清理。归档钩子和启动时的驱动恢复始终以 `0` 退出。见[驱动管理](docs/driver-management.md)。

@@ -2,7 +2,7 @@
 
 `entrypoint.sh` restores [drivers](driver-management.md), creates the administrator if missing and initializes `/etc/cups`. Empty volumes receive defaults from `/etc/cups-bak`. Existing configurations keep their settings and receive missing `ssl/` and `ReadyPaperSizes` entries.
 
-After starting D-Bus, Avahi and ipp-usb, the script runs `cupsd -f` as the main process. The default Compose deployment waits for `lpstat -r` on the shared socket to confirm scheduler readiness before starting Web.
+After starting D-Bus, Avahi and ipp-usb, the entrypoint starts CUPS and Agent. AIO waits for the sockets before starting Web. Split Compose waits for the CUPS health check. If a managed process exits, the script stops the others so the container restart policy can recover the service.
 
 ## AirPrint paper sizes
 

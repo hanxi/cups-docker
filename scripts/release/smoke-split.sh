@@ -11,7 +11,7 @@ export CUPS_IMAGE=$1 WEB_IMAGE=$2 WEB_LITE_IMAGE=$3
 transport=${SMOKE_CUPS_TRANSPORT:-tcp}
 case "$transport" in
   tcp) deployment=docker-compose.split.yml ;;
-  socket) deployment=docker-compose.yml ;;
+  socket) deployment=docker-compose.socket.yml ;;
   *) usage ;;
 esac
 
@@ -50,6 +50,10 @@ networks:
   default:
     labels: *run-labels
 volumes:
+  cups-agent:
+    labels: *run-labels
+  web-scans:
+    labels: *run-labels
   cups-settings:
     labels: *run-labels
   cups-spool:
@@ -72,12 +76,15 @@ services:
     security_opt: !reset []
     device_cgroup_rules: !reset []
     volumes: !override
+      - cups-agent:/run/cups-agent
       - cups-settings:/etc/cups
       - cups-drivers:/opt/cups-drivers/data
       - cups-spool:/var/spool/cups
       - cups-run:/run/cups
   web:
     volumes: !override
+      - cups-agent:/run/cups-agent:ro
+      - web-scans:/scans
       - web-data:/data
       - web-uploads:/uploads
       - cups-run:/run/cups:ro
@@ -219,6 +226,8 @@ model=$("${compose[@]}" exec -T cups lpinfo -m |
 "${compose[@]}" exec -T cups lpadmin -p SmokePDF -E -v cups-pdf:/ -m "$model"
 source="$fixtures/office/plain-text.txt"
 connect_web
+"${request[@]}" "$base/api/auth/config" | jq -e '.capabilities | .scanning and .driverManagement'
+"${request[@]}" "${auth[@]}" "$base/api/admin/drivers" | jq -e '.currentArch | length > 0'
 "${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
 submit_pdf

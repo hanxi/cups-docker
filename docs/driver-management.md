@@ -1,6 +1,6 @@
 # 打印机驱动
 
-分体部署在 CUPS 容器中管理驱动。使用外部 CUPS 时，在打印服务器上安装驱动。支持 IPP Everywhere 的设备可先尝试免驱打印。
+AIO 和分体部署均可通过管理员网页或 CUPS 容器命令管理驱动。使用外部 CUPS 时，在打印服务器上安装驱动。支持 IPP Everywhere 的设备可先尝试免驱打印。
 
 ## 安装与卸载
 
@@ -23,7 +23,9 @@ docker compose exec cups driver-list --installed
 
 ## 网页管理
 
-分体 Web 镜像不带驱动管理工具。提供此功能的环境中，管理员可上传 `.ppd` 或 `.deb`，请求上限为 64 MiB。安装 `.deb` 会运行包内脚本，只使用可信来源。
+AIO 自带 CUPS Agent。分体 Compose 在两个服务中设置 `CUPS_AGENT=1`，升级时需同步更新两个镜像和 Compose 文件。Web 校验管理员权限后，通过 `/run/cups-agent/agent.sock` 将驱动请求转发到 CUPS 容器。访问此套接字可用 root 权限安装软件包，请勿将专用卷共享给其他服务。外接 CUPS 时保持 Agent 关闭，在打印服务器上安装驱动。
+
+管理员可上传 `.ppd` 或 `.deb`，请求上限为 64 MiB。安装 `.deb` 会运行包内脚本，只使用可信来源。
 
 安装、卸载和一键设置共用一个异步任务。查看实时日志，任务完成后再提交下一项。一键设置需要匹配的 PPD 或 `everywhere`。
 

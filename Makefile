@@ -14,7 +14,7 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all lite frontend build build-lite clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
+.PHONY: all lite frontend build build-lite clean docker-build docker-build-aio docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
 all: frontend build
 lite: frontend build-lite
 
@@ -33,7 +33,10 @@ build-lite:
 clean:
 	rm -f $(BINARY) $(BINARY)-lite
 
-docker-build: docker-build-web
+docker-build: docker-build-aio
+
+docker-build-aio:
+	docker build --target aio-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:aio .
 
 docker-build-web:
 	docker build --target web-runtime --build-arg VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(BUILD_COMMIT) -t cups-web:web .

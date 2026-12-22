@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# Dockerfile: standalone CUPS, Web, and Web Lite
+# Dockerfile: AIO, standalone CUPS, Web, and Web Lite
 #
-# Default target "runtime" serves Web and connects to external CUPS.
+# Default target "runtime" runs Web, CUPS and the hardware agent together.
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
 # Target "cups-runtime" runs the standalone printer service.
 # Target "web-runtime" ships the full Web app with pure Go document processing.
@@ -80,6 +80,10 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v
     bash scripts/build/compact-go.sh build -tags minimal_fonts \
       -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
       -o /out/cups-web ./cmd/server
+
+FROM server-build-source AS agent-builder
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
+    go build -tags cups_agent,minimal_fonts -trimpath -ldflags="-s -w" -o /out/cups-agent ./cmd/server
 
 FROM server-build-source AS lite-builder
 COPY --from=frontend-build /src/frontend/dist ./frontend/dist
@@ -252,8 +256,6 @@ ENV LISTEN_ADDR=:8080
 ENV DB_PATH=/data/cups-web.db
 ENV UPLOAD_DIR=/uploads
 ENV SCAN_DIR=/scans
-# 此镜像没有扫描工具，关闭不适用的启动预热。
-ENV SCAN_DEVICES_CACHE_TTL=0
 RUN mkdir -p /data /uploads /scans && test ! -e /usr/sbin/cupsd
 COPY --from=builder /out/cups-web /cups-web
 EXPOSE 8080
@@ -289,6 +291,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openprinting-ppds \
       hpijs-ppds \
       hp-ppd \
+      sane-utils sane-airscan libsane-hpaio \
       hplip \
       # HP 固件监控使用 Python 标准库解析 USB backend 的 IEEE-1284 设备 ID。
       python3 \
@@ -421,8 +424,15 @@ RUN chmod +x /usr/local/bin/driver-* /usr/local/bin/restore-drivers /usr/local/b
 RUN dpkg-query -W -f '${Package}\n' 2>/dev/null | sort -u > /opt/cups-drivers/baseline-packages.txt && \
     echo "[dockerfile] baseline packages: $(wc -l < /opt/cups-drivers/baseline-packages.txt)"
 
+COPY --from=agent-builder /out/cups-agent /usr/local/bin/cups-agent
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
 EXPOSE 631
 ENTRYPOINT ["/entrypoint.sh"]
 
-FROM web-runtime AS runtime
+FROM cups-runtime AS aio-runtime
+COPY --from=builder /out/cups-web /cups-web
+ENV CUPS_AGENT=1 CUPS_SOCKET_PATH=/run/cups/cups.sock LISTEN_ADDR=:1180
+ENV DB_PATH=/data/cups-web.db UPLOAD_DIR=/uploads SCAN_DIR=/scans
+EXPOSE 1180
+
+FROM aio-runtime AS runtime

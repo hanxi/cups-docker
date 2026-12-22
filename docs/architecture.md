@@ -32,7 +32,11 @@
 
 ### CUPS
 
-Web 通过 IPP 与独立的打印服务通信。CUPS 镜像用 `scripts/build/install-cups.sh` 从 OpenPrinting 源码编译 CUPS，覆盖 apt 安装的二进制和共享库。默认 Compose 通过共享 Unix Socket 连接这两个服务。
+Web 通过 IPP 向 CUPS 提交打印任务。AIO 在同一容器运行三个进程。分体模式将 Web 独立部署，CUPS 和 Agent 在设备端运行。
+
+### CUPS Agent
+
+Web 通过私有 Unix Socket 查询 `/v1/capabilities`。管理员驱动请求经 Web 鉴权、CSRF 校验后转发。Agent 只注册驱动和扫描相关接口。扫描由 SANE 发现设备、查询选项和采集单页。Web 负责任务取消、平板逐页确认、PDF 合成、记录归属和文件保存。Agent 无需打开 Web 数据库。
 
 ### Go 文档处理
 

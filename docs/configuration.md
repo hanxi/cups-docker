@@ -2,14 +2,14 @@
 
 ## Docker Compose
 
-在 Compose 文件旁创建 `.env`，修改后运行 `docker compose up -d`。只有 Compose 文件引用的变量会生效。其他 Web 变量需写入 `services.web.environment`。
+在 Compose 文件旁创建 `.env`，修改后运行 `docker compose up -d`。只有 Compose 文件引用的变量会生效。其他 Web 变量需写入 `services.cups.environment`，分体部署写入 `services.web.environment`。
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `WEB_PORT` | `1180` | 默认 Compose 的 Web 宿主端口，容器内为 `8080` |
+| `WEB_PORT` | `1180` | AIO 监听端口，分体时映射到 Web 的 8080 |
 | `CUPSADMIN` / `CUPSPASSWORD` | `print` / `print` | CUPS 管理账号，首次启动前修改密码 |
 | `TZ` | `Asia/Shanghai` | 服务时区 |
-| `CUPS_WEB_TAG` | 随文件 | 同时指定两个镜像版本，`CUPS_IMAGE` 和 `WEB_IMAGE` 优先 |
+| `CUPS_WEB_TAG` | 随文件 | 镜像版本前缀。AIO 可用 `AIO_IMAGE` 覆盖，分体用 `CUPS_IMAGE` 和 `WEB_IMAGE` |
 
 ## Web 环境变量
 
@@ -37,4 +37,4 @@
 
 ## 数据备份
 
-默认 Compose 升级前，等待打印完成并停止服务。备份 `.etc`（队列和 PPD）、`.drivers`（驱动）、`.data`（数据库、字体和转换组件）、`.uploads`（打印文件）及 `.env`。恢复时放回原目录再启动。桥接配置使用命名卷，请按对应 Compose 文件备份。
+默认 Compose 升级前，等待打印完成并停止服务。备份 `.etc`（队列和 PPD）、`.drivers`（驱动）、`.data`（数据库、字体和转换组件）、`.uploads`（打印文件）、`.scans`（扫描文件）及 `.env`。恢复时放回原目录再启动。桥接配置使用命名卷，请按对应 Compose 文件备份。

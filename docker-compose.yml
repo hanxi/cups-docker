@@ -1,7 +1,7 @@
-# The source tree follows dev. Release assets pin both services to the release tag.
+# The source tree follows dev. Release assets pin the AIO image to the release tag.
 services:
   cups:
-    image: ${CUPS_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-cups}
+    image: ${AIO_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-aio}
     user: root
     hostname: CUPS
     # AirPrint and printer discovery use LAN multicast.
@@ -9,39 +9,11 @@ services:
     security_opt:
       - apparmor:unconfined
     environment:
-      - CUPSADMIN=${CUPSADMIN:-print}
-      - CUPSPASSWORD=${CUPSPASSWORD:-print}
-      - TZ=${TZ:-Asia/Shanghai}
-    volumes:
-      - ./.etc:/etc/cups
-      - ./.drivers:/opt/cups-drivers/data
-      - ./.data/fonts:/data/fonts:ro
-      - cups-spool:/var/spool/cups
-      - cups-run:/run/cups
-      - /dev/bus/usb:/dev/bus/usb
-      - /run/udev:/run/udev:ro
-    tmpfs:
-      - /run/dbus
-      - /run/avahi-daemon
-    device_cgroup_rules:
-      - 'c 189:* rmw'
-    # ARM hosts may require full sysfs access to enumerate USB devices.
-    privileged: true
-    healthcheck:
-      test: ["CMD-SHELL", "test -S /run/cups/cups.sock && LC_ALL=C lpstat -h /run/cups/cups.sock -r | grep -Fxq 'scheduler is running'"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    restart: unless-stopped
-
-  web:
-    image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
-    environment:
+      - LISTEN_ADDR=:${WEB_PORT:-1180}
       - WASM_OFFLINE=${WASM_OFFLINE:-false}
       - DOCX_SHARE_UPLOADED_FONTS=${DOCX_SHARE_UPLOADED_FONTS:-false}
       - PRINT_FONT_PATH=${PRINT_FONT_PATH:-}
       - CUPS_SOCKET_PATH=/run/cups/cups.sock
-      - TZ=${TZ:-Asia/Shanghai}
       # Passkey 登录（需要 HTTPS + 域名），详见 docs/passkey.md。
       - PASSKEY_ENABLED=${PASSKEY_ENABLED:-false}
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-}
@@ -63,17 +35,31 @@ services:
       - OIDC_LOCAL_LOGIN=${OIDC_LOCAL_LOGIN:-true}
       - OIDC_BUTTON_TEXT=${OIDC_BUTTON_TEXT:-}
       - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-}
-    ports:
-      - "${WEB_PORT:-1180}:8080"
+      - CUPSADMIN=${CUPSADMIN:-print}
+      - CUPSPASSWORD=${CUPSPASSWORD:-print}
+      - TZ=${TZ:-Asia/Shanghai}
     volumes:
       - ./.data:/data
       - ./.uploads:/uploads
-      - cups-run:/run/cups:ro
-    depends_on:
-      cups:
-        condition: service_healthy
+      - ./.scans:/scans
+      - ./.etc:/etc/cups
+      - ./.drivers:/opt/cups-drivers/data
+      - cups-spool:/var/spool/cups
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+    tmpfs:
+      - /run/dbus
+      - /run/avahi-daemon
+    device_cgroup_rules:
+      - 'c 189:* rmw'
+    # ARM hosts may require full sysfs access to enumerate USB devices.
+    privileged: true
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/cups-agent/agent.sock && test -S /run/cups/cups.sock && LC_ALL=C lpstat -h /run/cups/cups.sock -r | grep -Fxq 'scheduler is running'"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
 
 volumes:
   cups-spool:
-  cups-run:

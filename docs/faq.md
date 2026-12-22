@@ -7,7 +7,7 @@
 ```sh
 docker compose ps
 docker compose exec cups lpstat -p
-docker compose logs --tail=100 cups web
+docker compose logs --tail=100
 ```
 
 外部 CUPS 请检查 [TCP 地址或 Socket 挂载](quick-start.md)。驱动在 [CUPS 端安装](driver-management.md)。

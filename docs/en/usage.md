@@ -14,7 +14,7 @@ The full version supports scheduling. If a photo queue pauses, check which jobs 
 
 ## Scanning
 
-Local scanning requires the full binary with SANE and is unavailable in the separate Web container. Check discovery with `scanimage -L`, then choose the device, resolution and format. Confirm each flatbed page and download the PDF or images.
+AIO and paired split deployments use SANE through Agent. Check devices with `docker compose exec cups scanimage -L`. Standalone Web images and Lite omit scanning. The full binary can use local SANE directly. Choose a device, resolution and format. Confirm each flatbed page and download the PDF or images.
 
 ## Administration
 

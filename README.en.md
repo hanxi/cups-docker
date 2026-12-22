@@ -1,6 +1,30 @@
-# CUPS Web
+# 🖨️ CUPS Web — Web-Based Print Management
 
-[简体中文](README.md) · English · [Website](https://hanxi.cc/cups-web/en/) · [Docs](docs/en/README.md) · [Changelog](CHANGELOG.en.md)
+[简体中文](README.md) · English · [Website](https://hanxi.cc/cups-web/en/) · [Docs](docs/en/README.md)
+
+<div align="center">
+
+[![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
+[![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
+[![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
+[![GitHub Last Commit](https://img.shields.io/github/last-commit/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/commits)
+[![GitHub Downloads](https://img.shields.io/github/downloads/hanxi/cups-web/total?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/releases)
+[![License](https://img.shields.io/github/license/hanxi/cups-web?style=flat-square&logo=github&color=blue)](LICENSE)
+
+[![Go Version](https://img.shields.io/github/go-mod/go-version/hanxi/cups-web?style=flat-square&logo=go)](https://golang.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vue.js)](https://vuejs.org)
+[![Vite](https://img.shields.io/badge/Vite-7-646CFF?style=flat-square&logo=vite)](https://vitejs.dev)
+[![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-v4-00DC82?style=flat-square&logo=nuxt.js)](https://ui.nuxt.com)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38B2AC?style=flat-square&logo=tailwindcss)](https://tailwindcss.com)
+[![CUPS](https://img.shields.io/badge/CUPS-IPP-orange?style=flat-square)](https://www.cups.org)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square)](https://www.sqlite.org)
+
+🏠 [GitHub](https://github.com/hanxi/cups-web) • 🐳 [Docker Hub](https://hub.docker.com/r/hanxi/cups-web) • 📖 [Development conventions](docs/en/conventions.md) • [Changelog](CHANGELOG.en.md) • 💬 [WeChat Group](https://github.com/hanxi/cups-web/issues/36) • 💰 [Support the Project](https://afdian.com/a/imhanxi)
+
+</div>
 
 Preview and print PDFs, Office files, OFD documents, images and text in your browser. Save presets, schedule jobs and reprint from each user’s history.
 
@@ -25,4 +49,4 @@ From another device, replace `localhost` with the server’s LAN address.
 
 - [Installation and migration](docs/en/quick-start.md) · [fnOS](docs/en/fnos.md) · [Windows shared printers](docs/en/windows-shared-printer.md)
 - [Printing and scanning](docs/en/usage.md) · [Drivers](docs/en/driver-management.md) · [Configuration](docs/en/configuration.md) · [FAQ](docs/en/faq.md)
-- [Print API](docs/en/print-preset-api.md) · [Contributing](docs/en/conventions.md) · [WeChat](https://github.com/hanxi/cups-web/issues/36) · [Support](https://afdian.com/a/imhanxi) · [MIT license](LICENSE)
+- [Print API](docs/en/print-preset-api.md) · [MIT license](LICENSE)

@@ -1,6 +1,31 @@
-# CUPS Web
+# 🖨️ CUPS Web — 网页打印管理
 
-简体中文 · [English](README.en.md) · [项目网站](https://hanxi.cc/cups-web/) · [文档](docs/README.md) · [版本日志](CHANGELOG.md)
+简体中文 · [English](README.en.md) · [项目网站](https://hanxi.cc/cups-web/) · [文档](docs/README.md)
+
+<div align="center">
+<a href="https://hellogithub.com/repository/hanxi/cups-web" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=259cb1468877433fadafbfc58b036035&claim_uid=U10yCFx7o8gwndN&theme=small" alt="Featured｜HelloGitHub" /></a>
+
+[![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
+[![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
+[![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)
+[![GitHub Stars](https://img.shields.io/github/stars/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/network/members)
+[![GitHub Issues](https://img.shields.io/github/issues/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/issues)
+[![GitHub Last Commit](https://img.shields.io/github/last-commit/hanxi/cups-web?style=flat-square&logo=github)](https://github.com/hanxi/cups-web/commits)
+[![GitHub Downloads](https://img.shields.io/github/downloads/hanxi/cups-web/total?style=flat-square&logo=github&color=success)](https://github.com/hanxi/cups-web/releases)
+[![License](https://img.shields.io/github/license/hanxi/cups-web?style=flat-square&color=blue)](LICENSE)
+
+[![Go Version](https://img.shields.io/github/go-mod/go-version/hanxi/cups-web?style=flat-square&logo=go)](https://golang.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vue.js)](https://vuejs.org)
+[![Vite](https://img.shields.io/badge/Vite-7-646CFF?style=flat-square&logo=vite)](https://vitejs.dev)
+[![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-v4-00DC82?style=flat-square&logo=nuxt.js)](https://ui.nuxt.com)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38B2AC?style=flat-square&logo=tailwind-css)](https://tailwindcss.com)
+[![CUPS](https://img.shields.io/badge/CUPS-IPP-orange?style=flat-square)](https://www.cups.org)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite)](https://www.sqlite.org)
+
+🏠 [GitHub](https://github.com/hanxi/cups-web) • 🐳 [Docker Hub](https://hub.docker.com/r/hanxi/cups-web) • 📖 [开发文档](docs/conventions.md) • [版本日志](CHANGELOG.md) • 💬 [微信群](https://github.com/hanxi/cups-web/issues/36) • 💰 [赞赏支持](https://afdian.com/a/imhanxi)
+
+</div>
 
 在浏览器中预览和打印 PDF、Office、OFD、图片和文本。支持多用户、打印预置、定时打印和历史记录重打。
 
@@ -25,4 +50,4 @@ docker compose up -d
 
 - [部署与迁移](docs/quick-start.md) · [飞牛 fnOS](docs/fnos.md) · [Windows 共享打印机](docs/windows-shared-printer.md)
 - [打印与扫描](docs/usage.md) · [驱动](docs/driver-management.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md)
-- [打印 API](docs/print-preset-api.md) · [参与开发](docs/conventions.md) · [微信群](https://github.com/hanxi/cups-web/issues/36) · [支持项目](https://afdian.com/a/imhanxi) · [MIT 许可证](LICENSE)
+- [打印 API](docs/print-preset-api.md) · [MIT 许可证](LICENSE)

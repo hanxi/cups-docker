@@ -4,6 +4,7 @@
 
 <div align="center">
 
+[![HelloGitHub Featured](https://img.shields.io/badge/HelloGitHub-Featured-2ea44f?style=flat-square&logo=github)](https://hellogithub.com/repository/hanxi/cups-web)
 [![GitHub Release](https://img.shields.io/github/v/release/hanxi/cups-web?style=flat-square&logo=github&color=blue)](https://github.com/hanxi/cups-web/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hanxi/cups-web?style=flat-square&logo=docker)](https://hub.docker.com/r/hanxi/cups-web)
 [![Docker Image Size](https://img.shields.io/docker/image-size/hanxi/cups-web/latest-web?style=flat-square&logo=docker&color=066da5)](https://hub.docker.com/r/hanxi/cups-web)

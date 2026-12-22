@@ -24,6 +24,7 @@
 </template>
 
 <script setup>
+import { capabilities } from '../../utils/auth-config.js'
 import { renderPDFPageLocally } from '../../utils/document-worker'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, onMounted, watch, onUnmounted, nextTick } from 'vue'
@@ -108,7 +109,7 @@ async function fetchFallbackPage(pageNum) {
     return { url: URL.createObjectURL(result.image), count: result.count }
   } catch (error) {
     signal.throwIfAborted()
-    if (typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__) throw error
+    if (!capabilities.nativeConversion) throw error
     if (!serverPreviewApproved) {
       if (!window.confirm(t('ui.pdf_preview_confirm_upload'))) throw error
       serverPreviewApproved = true

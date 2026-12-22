@@ -36,6 +36,8 @@ Web 通过 IPP 与独立的打印服务通信。CUPS 镜像用 `scripts/build/in
 
 ### Go 文档处理
 
+Web 和 Web Lite 内嵌相同的网页和中文兜底字体。网页启动时从 `/api/auth/config` 读取服务端支持的功能。两种版本都把浏览器转换引擎作为[按需安装的组件](pdf-pipeline.md#浏览器文档转换组件)。完整版保留原生 Go 转换，Lite 只接收成品 PDF。
+
 `docconvert` 以原生 Go 和浏览器 WASM 两种形式处理 DOC、DOCX、XLS、XLSX、PPT、PPTX 和 OFD。Web 镜像不包含 Office 软件、Java 转换器或 Ghostscript。浏览器生成预览和打印共用的 PDF；服务端 API 与定时任务使用原生 Go 库。PDF 修复和缩放会尽可能保留矢量与可搜索文字。生成图像版必须由用户明确确认。
 
 ### CUPS 镜像中的 Ghostscript

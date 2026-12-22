@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { gunzipSync } from 'node:zlib'
 
 test('packaging keeps one reversible copy of each asset across repeated builds', async t => {
   const root = await mkdtemp(join(tmpdir(), 'document-assets-'))
@@ -14,7 +14,6 @@ test('packaging keeps one reversible copy of each asset across repeated builds',
   await copyFile(new URL('./package-document-assets.js', import.meta.url), script)
   const dist = join(root, 'dist')
   const files = {
-    'docconvert/docconvert.wasm': '.br',
     'docconvert/NotoSansSC.ttf': '.gz',
     'docconvert/wasm_exec.js': '.gz',
     'docconvert-worker.js': '.gz',
@@ -27,13 +26,19 @@ test('packaging keeps one reversible copy of each asset across repeated builds',
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, name)
   }
+  const wasm = join(dist, 'docconvert/docconvert.wasm')
+  await writeFile(wasm, 'raw WASM')
+  await writeFile(wasm + '.br', 'packed WASM')
+  await writeFile(join(dist, 'docconvert/wasm.json'), JSON.stringify({ sha256: 'a'.repeat(64), size: 16 }))
   execFileSync(process.execPath, [script])
+  await assert.rejects(readFile(wasm), { code: 'ENOENT' })
+  await assert.rejects(readFile(wasm + '.br'), { code: 'ENOENT' })
   execFileSync(process.execPath, [script])
   for (const [name, suffix] of Object.entries(files)) {
     const path = join(dist, name)
     const packed = await readFile(path + suffix)
     if (suffix) await assert.rejects(readFile(path), { code: 'ENOENT' })
-    const bytes = suffix === '.br' ? brotliDecompressSync(packed) : suffix ? gunzipSync(packed) : packed
+    const bytes = suffix ? gunzipSync(packed) : packed
     assert.equal(bytes.toString(), name)
   }
 })

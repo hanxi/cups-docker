@@ -25,10 +25,11 @@ const fixtures = [
   ['office/hello.ofd', 1],
   ['office/plain-text.txt', 1]
 ]
-const layoutWarning = 'The page layout may change during conversion. Continue with the generated PDF?'
-const fontWarning = 'The PDF is missing a font program. Embed a replacement font in the browser? Text will stay searchable, but glyphs may look different.'
-const imageWarning = 'Create an image-only PDF in the browser? Text will no longer be searchable and vectors will become images.'
-const uploadWarning = 'Browser conversion failed. Upload the original to convert it on the server?'
+const { ui } = frontendRequire('./src/locales/en.json')
+const layoutWarning = ui.office_local_layout_changed
+const fontWarning = ui.pdf_font_replacement_confirm
+const imageWarning = ui.pdf_image_fallback_confirm
+const uploadWarning = ui.local_conversion_failed_confirm_upload
 
 async function withPrintPage(context, name, handleDialog, check, allowUpload = () => false) {
   const page = await context.newPage()
@@ -209,12 +210,9 @@ async function checkFixture(context, file, expectedPages) {
       const contents = await Promise.all(pages.map(source => source.getTextContent()))
       assert.ok(contents.some(content => content.items.some(item => item.str?.trim())), 'PDF contains searchable text')
       if (file === 'office/SampleDoc.docx') {
-        assert.ok(documentAssets.has('/docconvert/docx-fonts/Carlito/Regular.ttf'), 'DOCX loads its bundled Calibri substitute')
-        const apostrophes = contents[1].items.filter(item => item.str === '’')
-        assert.equal(apostrophes.length, 2, 'page 2 contains both searchable curly apostrophes')
-        for (const item of apostrophes) {
-          assert.ok(Math.abs(item.width - 5.07) < 0.15, `unexpected DOCX curly apostrophe width: ${item.width} pt`)
-        }
+        assert.ok(![...documentAssets.keys()].some(name => name.includes('/docx-fonts/')), 'minimal build needs no bundled Office substitutes')
+        const secondPage = contents[1].items.map(item => item.str).join('')
+        assert.equal(secondPage.split('’').length - 1, 2, 'page 2 contains both searchable curly apostrophes')
       }
       if (file === 'office/hello.ofd') {
         const revision = documentAssets.get('/docconvert-worker.js')
@@ -222,8 +220,10 @@ async function checkFixture(context, file, expectedPages) {
         for (const asset of ['wasm_exec.js', 'docconvert.wasm', 'NotoSansSC.ttf']) {
           assert.equal(documentAssets.get(`/docconvert/${asset}`), revision, `${asset} uses the worker revision`)
         }
-        assert.ok(contents[0].items.some(item => item.str === 'Hello, World!'), 'OFD title is searchable as a single run')
-        assert.match(pdf.toString('latin1'), /\/BaseFont\s*\/[A-Z]{6}\+UKaiCN\b/, 'printed OFD embeds the Kai fallback')
+        // The compact fallback may split words into several PDF.js runs.
+        const text = contents[0].items.map(item => item.str).join('').replace(/\s/g, '')
+        assert.equal(text, 'Hello,World!欢迎使用OFD')
+        assert.match(pdf.toString('latin1'), /\/BaseFont\s*\/[A-Z]{6}\+NotoSansSC-Regular\b/, 'printed OFD embeds the CJK fallback')
       }
     })
     console.log(`${file}: ${expectedPages} page(s), searchable PDF matches the preview`)
@@ -472,6 +472,22 @@ try {
   context.setDefaultTimeout(60_000)
   const login = await context.request.post('/api/login', { data: { username: 'admin', password: 'admin' } })
   assert.ok(login.ok(), `test login returned ${login.status()}`)
+  const admin = await context.newPage()
+  await admin.goto('/#/print')
+  await admin.getByRole('button', { name: ui.administration, exact: true }).click()
+  const link = admin.getByRole('link', { name: ui.wasm_link, exact: true })
+  const component = await (await context.request.get('/api/admin/document-component')).json()
+  assert.equal(await link.getAttribute('href'), component.downloadURL)
+  assert.ok(component.installed)
+  const asset = new URL('../../bin/docconvert-' + component.sha256 + '.wasm.br', import.meta.url)
+  const [upload] = await Promise.all([
+    admin.waitForResponse(reply => new URL(reply.url()).pathname === '/api/admin/document-component/upload'),
+    admin.locator('input[accept=".br"]').setInputFiles(fileURLToPath(asset))
+  ])
+  assert.ok(upload.ok(), 'administrator can upload the matching component')
+  await admin.getByText(ui.wasm_ready, { exact: true }).waitFor()
+  assert.ok((await (await context.request.get('/api/admin/document-component')).json()).installed)
+  await admin.close()
   const kaiLicense = await context.request.get('/docconvert/LICENSE-ARPL-UKai.txt')
   assert.ok(kaiLicense.ok() && (await kaiLicense.text()).includes('ARPHIC PUBLIC LICENSE'), 'Kai font license is served with the browser assets')
   if (variant === 'web') {

@@ -27,7 +27,7 @@ Web 和 Web Lite 构建时用 gzip 压缩 JavaScript 和 CSS，用 Brotli 压缩
 
 ### Web Lite
 
-`web-lite-runtime` 用 `web_lite` 标签编译服务端，省去原生转换模块和嵌入字体。Vite 的 Lite 构建将浏览器 WASM 单独放在静态目录，镜像通过 `FRONTEND_DIR` 读取，构建时限制 Go 可执行文件不超过 20 MiB。开发工作流使用 `dev-web-lite` 标签，浏览器格式覆盖通过验收后再纳入正式发行。
+`web-lite-runtime` 使用 scratch 基础镜像，包含 CA 证书、临时目录及通过 `web_lite,timetzdata` 构建的静态程序。两个版本都嵌入同一套前端和中文兜底字体。网页启动时读取服务端能力，Lite 省去原生转换和定时任务。预览镜像标签为 `dev-web-lite`。
 
 即时打印的 Office、OFD、图片和文本转换分支以及服务端自定义缩放不会链接到 Lite 可执行文件。Lite 接收浏览器生成的 PDF，并保留成品照片 PDF 的防重复裁切检查。
 
@@ -59,7 +59,7 @@ Web 和 Web Lite 可以在浏览器中给 PDF 加文字水印，再应用自定�
 
 前端在构建机架构上使用 `node:22-slim` 与 `npm ci` 生成静态资源，WASM 也在构建机上编译。Web 和 Web Lite 以 `CGO_ENABLED=0` 交叉编译 amd64、arm64 和 arm/v7 可执行文件，arm/v7 使用 `GOARM=7`。目标架构的 Debian 运行层按需安装软件包。Web 字体层只安装 fontconfig 与基础西文字体，CJK 打印字体和 Ghostscript 安装在 `cups-runtime`。
 
-Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字体，目标是可执行文件不超过 20 MiB；浏览器生成 PDF 后，Lite 服务端只负责接收、记录和提交打印。
+Lite 镜像构建时检查包含前端的程序不超过 24 MiB。WASM 组件独立安装。
 
 ## docker-compose 配置理由
 
@@ -85,7 +85,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 | 交付物 | 发布前验证 | 发布方式 |
 | --- | --- | --- |
 | Web 与独立 CUPS | 构建 `web-runtime` 和 `cups-runtime`，启动 Compose 分离部署，检查 Web 能发现 CUPS 队列并提交 PDF | `docker-publish.yml` 生成 `-web` 与 `-cups` 镜像 |
-| Web Lite | 构建 `web-lite-runtime`，验证三个架构的服务端二进制不超过 20 MiB，并验证上传成品 PDF 成功、上传源文档被拒绝 | 开发镜像 `dev-web-lite` |
+| Web Lite | 构建 `web-lite-runtime`，验证三个架构的服务端二进制不超过 24 MiB，并验证上传成品 PDF 成功、上传源文档被拒绝 | 开发镜像 `dev-web-lite` |
 | 飞牛 Web 与 CUPS FPK | 从两个运行镜像分别打包，运行 `integrations/fnos/smoke.py` 校验两种架构的四个包，在飞牛设备上复验安装、升级、USB 打印及 AirPrint | `build-release.yml` 上传四个 FPK 及 SHA-256 校验文件 |
 
 1. 固定候选提交，运行 Go 文档库、原生/WASM 对照、完整版与 Lite 服务端和前端测试。
@@ -97,7 +97,7 @@ Web Lite 使用 `web_lite` 标签排除服务端文档转换模块和嵌入字�
 
 ### 交接摘要
 
-- Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF，三个架构的已测可执行文件均低于 20 MiB。
+- Compose 分开部署 Web 和 CUPS，另有 Web Lite。飞牛分别提供 Web FPK 和 CUPS FPK。完整版的 API 和定时任务使用原生 Go，网页优先在浏览器生成打印与预览共用的 PDF。Lite 仅接收已生成的 PDF。
 - amd64 已通过浏览器到 CUPS 的 TCP 和 Unix Socket 打印联调，并完成旧版一体化 Docker 部署升级演练。飞牛本地已验证 amd64 的两个实际 FPK 遇到损坏归档时能报错、可以重试并保留数据。正式验收仍需将同一候选提交的镜像与 FPK 工作流结果汇总，并在 amd64、arm64 飞牛真机确认签名与安装、升级、USB 打印、局域网 IPP 和 AirPrint。 [飞牛安装与构建](fnos.md)
 - Web Lite 保持预览，等待独立版式验收。新旧 Office 共 82 份样本、422 页，六种格式均含中文。详见[逐份核对记录与参考差异](https://github.com/hanxi/docconvert/blob/main/docs/office-audit.md)。国标 OFD 样本的文字验收按源文件中有 Unicode 对应关系的字符计数。原生 Go 和 WASM 保留全部 4,045 个可映射字符，另有 5,144 个字形以轮廓输出。
 
@@ -176,7 +176,7 @@ PPT 和 PPTX 中，默认字体使用全角字宽时，拉丁字母之间的弯�
 
 OFD 声明了未内嵌的简体中文楷体时，Go 服务端和浏览器优先尝试字宽匹配的 AR PL UKai CN 子集。子集覆盖所用文字时，`hello.ofd` 标题的字符仍按原文件的 9 mm 步进定位，拉丁字形宽度适合该步进，文字仍可搜索。字体由原包的 CN 字体面提取，仅保留 GB2312、拉丁字符和常用标点，浏览器资源同时分发该字体的许可。遇到子集未覆盖的字形时使用文档转换器的通用回退字体。 [字体来源与许可](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
 
-发布联调用 Chromium 在 Web 和 Web Lite 中本地转换 `hello.ofd`，核对字体许可资源可访问、标题能连续搜索、打印 PDF 嵌入楷体替代字体，以及 CUPS 收到的 PDF 与预览一致。测试还核对 Worker、WASM、Go 运行桥接脚本和字体使用同一个基于文件内容的版本，避免浏览器在升级后复用旧资源。
+发布联调用 Chromium 在 Web 和 Web Lite 中本地转换 `hello.ofd`，核对字体许可资源可访问、拼接文字片段后能提取完整中英文、打印 PDF 嵌入 Noto Sans SC 兜底字体，以及 CUPS 收到的 PDF 与预览一致。测试还核对 Worker、WASM、Go 运行桥接脚本和字体使用同一个基于文件内容的版本，避免浏览器在升级后复用旧资源。
 
 候选提交 `50e92f6` 使用 Web 生产镜像的 Go 转换 API 和镜像内的 WASM Worker，对照同一提交的 OFD 源文件和独立 PDF。MuPDF 1.25.5 验证五份文档共 23 页，原生 Go 与 WASM 的文字和 72 DPI 渲染逐页一致，页数和页框尺寸均与参考 PDF 一致。以下文字数量不计空白字符。 [OFD 样本与参考 PDF](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
 

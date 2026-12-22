@@ -27,7 +27,7 @@ Web and Web Lite precompress JavaScript and CSS with gzip and WASM with Brotli. 
 
 ### Web Lite
 
-`web-lite-runtime` builds the server with the `web_lite` tag, omitting native document converters and embedded fonts. Vite places the browser WASM in a separate static distribution served from `FRONTEND_DIR`. The image build caps the Go executable at 20 MiB. The development workflow publishes `dev-web-lite`. Stable releases follow once browser format coverage passes acceptance testing.
+`web-lite-runtime` uses a scratch image with CA certificates, a temporary directory and a static executable built with `web_lite,timetzdata`. Both editions embed the same UI and Chinese fallback. The UI reads server capabilities at startup. Lite omits native conversion and scheduling. The preview image uses the `dev-web-lite` tag.
 
 The Lite executable omits the print-upload conversion paths for Office, OFD, images, and text, along with server-side custom scaling. It accepts browser-prepared PDFs and keeps the check that prevents cropping an already laid-out photo PDF twice.
 
@@ -59,7 +59,7 @@ The Web-only target sets `SCAN_DEVICES_CACHE_TTL=0` to skip scanner cache prewar
 
 The frontend uses `node:22-slim` and `npm ci` on the builder's architecture, which also compiles the browser WASM. Web and Web Lite cross-compile amd64, arm64, and arm/v7 executables with `CGO_ENABLED=0` and use `GOARM=7` for arm/v7. Debian runtime layers install packages for the target architecture as needed. The Web font layer installs only fontconfig and basic Latin fonts. CJK print fonts and Ghostscript are installed in `cups-runtime`.
 
-Web Lite uses the `web_lite` build tag to omit server-side document conversion modules and embedded fonts. Its executable target is at most 20 MiB. The browser prepares PDFs; Lite accepts them and handles recording and print submission.
+The Lite Docker build checks that the executable including the UI stays within 24 MiB. The WASM component is installed separately.
 
 ## Compose Configuration
 
@@ -79,7 +79,7 @@ Use `docker-compose.split.yml` for bridge networking or `docker-compose.web.yml`
 | Deliverable | Pre-release verification | Release workflow |
 | --- | --- | --- |
 | Web and standalone CUPS | Build `web-runtime` and `cups-runtime`, start the split Compose deployment, and verify that Web can discover CUPS queues and submit a PDF | `docker-publish.yml` produces `-web` and `-cups` images |
-| Web Lite | Build `web-lite-runtime`, check that the server binary stays within 20 MiB on all three architectures, and verify that prepared PDFs are accepted and source document uploads are rejected | `dev-web-lite` development image |
+| Web Lite | Build `web-lite-runtime`, check that the server binary stays within 24 MiB on all three architectures, and verify that prepared PDFs are accepted and source document uploads are rejected | `dev-web-lite` development image |
 | fnOS Web and CUPS FPKs | Package the two runtimes separately, run `integrations/fnos/smoke.py` against all four packages, and verify installation, upgrades, USB printing, and AirPrint on fnOS hardware | `build-release.yml` uploads the four FPKs and their SHA-256 checksums |
 
 1. Pin the candidate commit and run the Go document library tests, native/WASM parity checks, full and Lite server tests, and frontend tests.
@@ -91,7 +91,7 @@ Local verification has covered cross-architecture builds for all three images, a
 
 ### Handoff summary
 
-- Compose deploys Web and CUPS separately, with Web Lite available as an alternative Web image. fnOS has separate Web and CUPS FPKs. Full Web uses native Go for APIs and scheduled jobs. The browser prepares one PDF for preview and printing. Lite accepts prepared PDFs only, and the tested executable for each of its three architectures is under 20 MiB.
+- Compose deploys Web and CUPS separately, with Web Lite available as an alternative Web image. fnOS has separate Web and CUPS FPKs. Full Web uses native Go for APIs and scheduled jobs. The browser prepares one PDF for preview and printing. Lite accepts prepared PDFs only.
 - Local amd64 checks covered browser-to-CUPS printing over TCP and a shared Unix socket, along with migration from the old all-in-one Docker deployment. Both actual amd64 FPKs reported a damaged runtime archive, recovered on retry, and retained persistent data. Release acceptance still requires image and FPK workflow results for the same candidate commit and checks on amd64 and arm64 fnOS hardware for signing, installation, upgrades, USB printing, LAN IPP, and AirPrint. [fnOS installation and builds](fnos.md)
 - Web Lite remains in preview pending independent layout acceptance. The 82 legacy and modern Office fixtures cover 422 pages and include Chinese in all six formats. See the [per-file checks and reference differences](https://github.com/hanxi/docconvert/blob/main/docs/en/office-audit.md). Searchable-text acceptance for the OFD standards fixture uses characters with Unicode mappings in the source. Native Go and WASM preserve all 4,045 mappable characters and render another 5,144 glyphs as outlines.
 
@@ -170,7 +170,7 @@ Candidate commit `dd38c97` used the published amd64 `v0.2.34` combined image as 
 
 For an OFD that declares an unembedded Simplified Chinese Kai font, the Go server and browser first try a metrically compatible AR PL UKai CN subset. The `hello.ofd` title keeps its original 9 mm character positions, fits the Latin glyphs within that spacing, and remains searchable. The subset retains GB2312, Latin characters and common punctuation from the original CN face. The browser assets include its license. When the Kai text uses glyphs outside the subset, the converter keeps its general fallback font. [Font source and license](https://sources.debian.org/src/fonts-arphic-ukai/0.2.20080216.2-5/debian/copyright/)
 
-The release smoke test converts `hello.ofd` locally in Chromium on Web and Web Lite. It checks that the license is served, the complete title is searchable, the printed PDF embeds the Kai fallback, and CUPS receives the preview PDF. It also checks that the worker, WASM, Go runtime script, and font use the same content-based revision so browsers pick up the current assets after an upgrade.
+The release smoke test converts `hello.ofd` locally in Chromium on Web and Web Lite. It checks that the license is served, the complete English and Chinese text can be extracted across text runs, the PDF embeds the Noto Sans SC fallback, and CUPS receives the preview PDF. It also checks that the worker, WASM, Go runtime script, and font use the same content-based revision so browsers pick up the current assets after an upgrade.
 
 Candidate commit `50e92f6` used the Go conversion API and WASM worker from the production Web image to compare OFD sources with independent PDFs pinned to the same fixture commit. MuPDF 1.25.5 checked 23 pages across five documents. Native Go and WASM produced identical extracted text and 72 DPI renders on each page. Page counts and dimensions matched the reference PDFs. The character counts below exclude whitespace. [OFD fixtures and reference PDFs](https://github.com/zc310/ofd-fixtures/tree/981fb916f570c436dad2177f9075c01aef4fb2e7/testdata)
 

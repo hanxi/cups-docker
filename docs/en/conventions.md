@@ -12,6 +12,8 @@ make all
 
 Native Go and WASM builds use `scripts/build/compact-go.sh` to create a temporary Go workspace. In private module copies, the script compresses the go-pdf v0.6.0 CMap table for decoding on first use and switches ofd v0.2.1 to the standard JSON encoder for page cache size estimates. It preserves local replacements, skips other versions and removes the copies on exit. After upgrading either dependency, check the build log and binary size, then run `make test-docconvert` and `make test-docconvert-parity`.
 
+`make lite` produces `bin/cups-web-lite` with the same UI. Both builds emit `bin/docconvert-<sha256>.wasm.br` for offline installation and embed only its manifest. For custom builds upload the local artifact if the hash has not been published. Release CI publishes the component with the binaries and retains it in the `wasm-components` prerelease for older builds. The Docker smoke tests install the local artifact before testing conversion, without depending on a new release.
+
 ### Develop the Document Conversion Libraries Together
 
 Keep `cups-web`, `docconvert`, and `docx2pdf-go` in the same parent directory and initialize a workspace there for local development.

@@ -1,5 +1,3 @@
-//go:build !web_lite
-
 package main
 
 import (

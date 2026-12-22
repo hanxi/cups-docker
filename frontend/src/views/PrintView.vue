@@ -415,6 +415,7 @@
 </template>
 
 <script setup>
+import { capabilities } from '../utils/auth-config.js'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { readPreference, writePreference } from '../locale-preference.js'
@@ -618,7 +619,7 @@ function rememberPrintSettings() {
 }
 
 // ─── 打印模式 ─────────────────────────────────────────────
-const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
+const webLite = !capabilities.nativeConversion
 const localOFD = webLite || (typeof __CUPS_GO_OFD__ !== 'undefined' && __CUPS_GO_OFD__)
 const localLegacyOffice = typeof __CUPS_GO_LEGACY_OFFICE__ !== 'undefined' && __CUPS_GO_LEGACY_OFFICE__
 const localModernOffice = webLite || (typeof __CUPS_GO_OFFICE__ !== 'undefined' && __CUPS_GO_OFFICE__)

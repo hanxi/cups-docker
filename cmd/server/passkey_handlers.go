@@ -82,6 +82,10 @@ func AuthConfigHandler(w http.ResponseWriter, r *http.Request) {
 		"passkeyEnabled": passkeyCfg.Enabled,
 		"oidcEnabled":    oidcCfg.Enabled,
 		"localDevices":   localDevicesAvailable(),
+		"capabilities": map[string]bool{
+			"nativeConversion": !webLite, "scheduledPrinting": !webLite,
+			"scanning": localDevicesAvailable(), "driverManagement": localDevicesAvailable(),
+		},
 	}
 	if oidcCfg.Enabled {
 		resp["localLogin"] = oidcCfg.LocalLogin

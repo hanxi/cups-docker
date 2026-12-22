@@ -335,9 +335,13 @@ docker compose -f docker-compose.split.yml exec cups lpstat -p
 
 桥接示例适合通过已知地址配置打印机。需要局域网 AirPrint 广播或 USB 热插拔时，使用默认的 `docker-compose.yml`。只部署 CUPS 时，在默认配置所在目录运行 `docker compose up -d cups`。
 
+### 浏览器文档转换组件
+
+Web 和 Web Lite 首次需要在浏览器转换文档时，由服务端从 GitHub 下载匹配的 WASM。直接打印成品 PDF 可以离线使用。离线部署请打开**管理 → 浏览器文档转换组件**，点击**下载当前版本的 WASM 文件**，在同一位置上传原始 `.wasm.br` 文件，无需解压。管理员也可以提前安装或关闭自动下载。详见[组件存储与升级](docs/pdf-pipeline.md#浏览器文档转换组件)。
+
 ## Web Lite 预览版
 
-Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。浏览器使用 Go/WASM 转换 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD、图片和文本，并完成发票与证件拼版。Lite 的 WASM 和网页作为独立静态文件提供，Go 可执行文件不包含这些资源或嵌入字体，体积限制为 20 MiB。
+Web Lite 的服务端接收准备好的 PDF，负责登录、打印设置、提交 IPP 和记录。浏览器使用 Go/WASM 转换 DOC、DOCX、XLS、XLSX、PPT、PPTX、OFD、图片和文本，并完成发票与证件拼版。Lite 单文件程序 `cups-web-lite-*` 自带网页和中文兜底字体，可用 `make lite` 构建。
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
@@ -350,7 +354,7 @@ docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
   -f docker-compose.web.lite.yml up -d
 ```
 
-Web Lite 目前仅提供开发版，请配合开发版 Compose 使用。可在本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 服务端只接收成品 PDF。照片打印模式和定时任务使用完整版。
+Web Lite 容器镜像目前仅提供开发版，请配合开发版 Compose 使用。可在本地用 `make docker-build-web-lite` 构建，并用 `WEB_LITE_IMAGE=cups-web:web-lite` 选用本地镜像。Lite 服务端只接收成品 PDF。照片打印模式和定时任务使用完整版。
 
 ## 仅 Web 镜像（外部 CUPS）
 
@@ -494,6 +498,7 @@ export LISTEN_ADDR=:8080
 | 变量名 | 说明 | 默认值 |
 | --- | --- | --- |
 | `LISTEN_ADDR` | Web 服务监听地址 | `:8080` |
+| `WASM_OFFLINE` | 禁止服务端联网下载浏览器转换组件，保留手动上传。 | `false` |
 | `DB_PATH` | SQLite 数据库路径 | `data/cups-web.db` |
 | `UPLOAD_DIR` | 上传文件目录 | `uploads` |
 | `CUPS_HOST` | CUPS 服务地址（Docker 内默认 `localhost`） | `localhost` |

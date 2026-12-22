@@ -151,6 +151,8 @@
       </div>
     </UCard>
 
+    <DocumentComponent />
+
     <UCard>
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -308,13 +310,15 @@
 </template>
 
 <script setup>
+import DocumentComponent from '../components/DocumentComponent.vue'
+import { capabilities } from '../utils/auth-config.js'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, onMounted } from 'vue'
 import { getCSRF, readError } from '../utils/api'
 import { formatTime, statusText, formatFileSize } from '../utils/format'
 
 const { t } = useI18n()
-const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
+const webLite = !capabilities.nativeConversion
 
 const toast = useToast()
 const emit = defineEmits(['logout'])

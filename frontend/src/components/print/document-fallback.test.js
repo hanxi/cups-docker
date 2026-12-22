@@ -48,7 +48,7 @@ test('PDF preview tries WASM and uploads only each approved PDF in full Web', as
     const props = { src: 'source-a', startPage: 1, contentScale: 1 }
     const image = new Blob(['image'], { type: 'image/png' })
     const state = setupComponent('./PdfCanvas.vue', props, {
-      __CUPS_WEB_LITE__: !!lite,
+      capabilities: { nativeConversion: !lite },
       pdfjsWorker: '',
       pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error('PDF.js failed')) }) },
       fetch: async src => new Response(src),
@@ -101,7 +101,7 @@ test('a later PDF.js page failure previews that page through the consent-gated f
       }
     }
     const state = setupComponent('./PdfCanvas.vue', { src: source, startPage: 1, contentScale: 1 }, {
-      __CUPS_WEB_LITE__: !!lite,
+      capabilities: { nativeConversion: !lite },
       pdfjsWorker: '',
       pdfjsLib: { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve(doc) }) },
       requestAnimationFrame: callback => callback(),

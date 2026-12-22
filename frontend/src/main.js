@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { addCollection } from '@iconify/vue'
 import lucideIcons from '@iconify-json/lucide/icons.json'
 import App from './App.vue'
+import { fetchAuthConfig } from './utils/auth-config.js'
 import router from './router'
 import './index.css'
 import ui from '@nuxt/ui/vue-plugin'
@@ -16,6 +17,9 @@ addCollection(lucideIcons)
 const app = createApp(App)
 
 app.use(i18n)
-app.use(router)
-app.use(ui)
-app.mount('#app')
+fetchAuthConfig().then(config => {
+  app.provide('authConfig', config)
+  app.use(router)
+  app.use(ui)
+  app.mount('#app')
+})

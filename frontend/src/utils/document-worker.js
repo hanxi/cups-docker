@@ -1,3 +1,24 @@
+import { ref } from 'vue'
+import { apiFetch } from './api.js'
+import { t } from '../i18n.js'
+
+export const componentLoading = ref(0)
+
+// Only trigger an authenticated download for a task that actually needs
+// WASM. Installation has its own server timeout, separate from conversion.
+async function ensureComponent(signal) {
+  if (import.meta.env.DEV) return
+  const timer = setTimeout(() => { visible = true; componentLoading.value++ }, 500)
+  let visible = false
+  try {
+    const response = await apiFetch('/api/document-component/ensure', { method: 'POST', signal })
+    if (!response.ok) throw new Error(t(response.status === 409 ? 'ui.wasm_required' : 'ui.wasm_failed'))
+  } finally {
+    clearTimeout(timer)
+    if (visible) componentLoading.value--
+  }
+}
+
 const mount = import.meta.env.BASE_URL
 
 export async function convertOFDLocally(file, signal) {
@@ -100,6 +121,8 @@ async function processDocument(file, options, signal, docxFonts = []) {
 }
 
 async function runDocumentWorker(message, transfer, signal) {
+  signal.throwIfAborted()
+  await ensureComponent(signal)
   signal.throwIfAborted()
   const worker = new Worker(mount + 'docconvert-worker.js' + __CUPS_DOC_ASSET_REVISION__)
   let timeout

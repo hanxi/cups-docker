@@ -37,6 +37,7 @@ services:
   web:
     image: ${WEB_IMAGE:-hanxi/cups-web:${CUPS_WEB_TAG:-dev}-web}
     environment:
+      - WASM_OFFLINE=${WASM_OFFLINE:-false}
       - DOCX_SHARE_UPLOADED_FONTS=${DOCX_SHARE_UPLOADED_FONTS:-false}
       - PRINT_FONT_PATH=${PRINT_FONT_PATH:-}
       - CUPS_SOCKET_PATH=/run/cups/cups.sock

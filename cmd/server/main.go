@@ -115,6 +115,11 @@ func main() {
 		log.Fatal("oidc 配置错误: ", err)
 	}
 
+	component, err := newWASMComponent(filepath.Dir(dbPath))
+	if err != nil {
+		log.Fatal("invalid WASM manifest: ", err)
+	}
+
 	r := mux.NewRouter()
 	// 全局安全中间件：安全响应头 + 基于 Sec-Fetch-Site 的跨源 CSRF 防护
 	// （Go 1.25 http.CrossOriginProtection，作为 double-submit 之外的纵深防御）。
@@ -145,6 +150,7 @@ func main() {
 	protected.Use(middleware.APIKeyAuth(appStore))
 	protected.Use(middleware.RequireSession)
 	protected.Use(middleware.ValidateCSRF)
+	protected.HandleFunc("/document-component/ensure", component.ensure).Methods("POST")
 	protected.HandleFunc("/me", MeHandler).Methods("GET")
 	protected.HandleFunc("/printers", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -228,6 +234,10 @@ func main() {
 	admin.Use(middleware.RequireSession)
 	admin.Use(middleware.RequireAdmin)
 	admin.Use(middleware.ValidateCSRF)
+	admin.HandleFunc("/document-component", component.status).Methods("GET")
+	admin.HandleFunc("/document-component", component.configure).Methods("PUT")
+	admin.HandleFunc("/document-component/download", component.download).Methods("POST")
+	admin.HandleFunc("/document-component/upload", component.upload).Methods("POST")
 	admin.HandleFunc("/version-check", versionCheckHandler).Methods("GET")
 	admin.HandleFunc("/users", adminListUsersHandler).Methods("GET")
 	admin.HandleFunc("/users", adminCreateUserHandler).Methods("POST")
@@ -262,6 +272,9 @@ func main() {
 	admin.HandleFunc("/fonts/refresh", adminRefreshFontsHandler).Methods("POST")
 
 	// Static files (embedded) - register after API routes so /api/* is matched first
+	if component.SHA256 != "" {
+		r.HandleFunc("/docconvert/docconvert.wasm", component.serve).Methods("GET", "HEAD")
+	}
 	serverFS := documentFrontend()
 	r.PathPrefix("/").Handler(serverFS)
 

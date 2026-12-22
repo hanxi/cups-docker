@@ -93,6 +93,11 @@ fi
 request=(curl --silent --show-error --fail-with-body --max-time 30)
 auth=()
 verify_runtime() {
+  if [[ $2 == web-lite ]]; then
+    # scratch has no shell. Check that the embedded Lite program starts.
+    "${compose[@]}" exec -T web /cups-web -h 2>&1 | grep 'Usage of /cups-web' >/dev/null
+    return
+  fi
   "${compose[@]}" exec -T "$1" sh -es -- "$2" <<'SH'
 absent_command() {
   if command -v "$1" >/dev/null; then
@@ -131,6 +136,18 @@ connect_web() {
   if [[ ${1:-$transport} == socket ]]; then
     [[ $printer == http://localhost:631/printers/SmokePDF ]]
   fi
+  local component digest asset
+  component=$("${request[@]}" "${auth[@]}" "$base/api/admin/document-component")
+  digest=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$component")
+  asset="$root/bin/docconvert-$digest.wasm.br"
+  test -s "$asset" || { echo "Missing matching WASM component $asset" >&2; return 1; }
+  jq -e --arg file "${asset##*/}" '.downloadURL | endswith("/" + $file)' <<< "$component" >/dev/null
+  if ! jq -e '.installed' <<< "$component" >/dev/null; then
+    [[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/docconvert/docconvert.wasm") == 404 ]]
+    "${request[@]}" "${auth[@]}" --header 'Content-Type: application/octet-stream' --data-binary "@$asset" \
+      "$base/api/admin/document-component/upload" | jq -e '.installed' >/dev/null
+  fi
+  "${request[@]}" "${auth[@]}" -X POST "$base/api/document-component/ensure" >/dev/null
   headers=$("${request[@]}" --header 'Accept-Encoding: gzip, br' --dump-header - \
     "$base/docconvert/docconvert.wasm" --output /dev/null)
   grep -Eiq '^content-encoding:[[:space:]]*br[[:space:]]*$' <<< "$headers"

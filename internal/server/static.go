@@ -44,6 +44,10 @@ func NewFrontendServer(root fs.FS) http.Handler {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
+		if p == "docconvert/docconvert.wasm" {
+			http.NotFound(w, r)
+			return
+		}
 		// fallback to index.html
 		f, err := root.Open("index.html")
 		if err != nil {

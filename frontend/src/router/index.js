@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { capabilities } from '../utils/auth-config.js'
 import LoginView from '../views/LoginView.vue'
 import PrintView from '../views/PrintView.vue'
 import AdminView from '../views/AdminView.vue'
@@ -105,6 +106,9 @@ router.beforeEach(async (to, from, next) => {
     }
     return
   }
+
+  const required = { scheduled: 'scheduledPrinting', drivers: 'driverManagement', scan: 'scanning' }[to.name]
+  if (required && !capabilities[required]) return next('/print')
 
   // 需要管理员权限但不是管理员
   if (to.meta.requiresAdmin && cachedSession.role !== 'admin') {

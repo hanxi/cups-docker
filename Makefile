@@ -14,8 +14,9 @@ ifneq ($(strip $(VERSION)),)
 LDFLAGS += -X main.Version=$(VERSION)
 endif
 
-.PHONY: all frontend build clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
+.PHONY: all lite frontend build build-lite clean docker-build docker-build-web docker-build-cups docker-build-web-lite docconvert-wasm test-docconvert test-docconvert-parity test-office-print
 all: frontend build
+lite: frontend build-lite
 
 frontend: docconvert-wasm
 	@echo "Building frontend (expects Bun)..."
@@ -26,8 +27,11 @@ build:
 	@echo "Building Go binary (version=$(VERSION))..."
 	bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags='$(LDFLAGS)' -o $(BINARY) ./cmd/server
 
+build-lite:
+	go build -trimpath -tags web_lite -ldflags='$(LDFLAGS)' -o $(BINARY)-lite ./cmd/server
+
 clean:
-	rm -f $(BINARY)
+	rm -f $(BINARY) $(BINARY)-lite
 
 docker-build: docker-build-web
 

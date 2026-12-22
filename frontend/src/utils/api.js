@@ -34,7 +34,7 @@ export async function apiFetch(url, options = {}, onUnauthorized = null) {
     headers.set('X-CSRF-Token', getCSRF())
 
     // 对于非 FormData body，附加 Content-Type
-    if (!isFormData) {
+    if (!isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json')
     }
   }

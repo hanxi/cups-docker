@@ -34,6 +34,7 @@ test('single, combined and batch photos submit originals even when a PDF preview
   for (const mode of ['single', 'combined', 'batch', 'single-no-mime', 'batch-no-mime']) {
     const requests = []
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      capabilities: { nativeConversion: true },
       ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
       readPreference: () => null, writePreference: () => {}, translateError: value => value, jobStateText: () => '', printerChoiceLabel: choice => choice?.label || '',
@@ -123,6 +124,7 @@ test('print settings are remembered after printing and restored per printer (iss
   const mounted = []
   let siteDefault = null
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+    capabilities: { nativeConversion: true },
     ref, computed, watch, nextTick, onMounted: fn => mounted.push(fn), onUnmounted: () => {},
     useI18n: () => i18n.global,
     readPreference: () => null, writePreference: () => {}, translateError: value => value, jobStateText: () => '', printerChoiceLabel: choice => choice?.label || '',
@@ -285,7 +287,7 @@ test('Lite submits saved PDFs from history and prepares requested reprint change
     appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
     useToast: () => ({ add: notice => notices.push(notice) }),
     localStorage: { getItem: () => null, setItem: () => {} },
-    __CUPS_WEB_LITE__: true,
+    capabilities: { nativeConversion: false },
     paperDimensions: () => ({ width: 210, height: 297 }),
     watermarkPDFLocally: async (file, text) => {
       assert.equal(file, source)
@@ -385,7 +387,7 @@ test('reverse even printing submits the prepared preview once and uses one-sided
       appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
       useToast: () => ({ add: () => {} }),
       localStorage: { getItem: () => null, setItem: () => {} },
-      __CUPS_WEB_LITE__: lite,
+      capabilities: { nativeConversion: !lite },
       paperDimensions: () => ({ width: 210, height: 297 }),
       reverseEvenPDFLocally: async (file, width, height, signal) => {
         attempts++
@@ -470,7 +472,7 @@ test('Lite prepares single, combined and batch photos locally', async () => {
       appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
       useToast: () => ({ add: () => {} }),
       localStorage: { getItem: () => null, setItem: () => {} },
-      __CUPS_WEB_LITE__: true,
+      capabilities: { nativeConversion: false },
       browserOfficeFormat: () => '',
       paperDimensions: () => ({ width: 102, height: 152 }),
       convertPhotosLocally: async (files, options, rotations, signal) => {
@@ -548,7 +550,7 @@ test('text preview and printing share a PDF in Web and Lite', async () => {
       appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings, ...printComponentStubs,
       useToast: () => ({ add: () => {} }),
       localStorage: { getItem: () => null, setItem: () => {} },
-      __CUPS_WEB_LITE__: lite,
+      capabilities: { nativeConversion: !lite },
       browserOfficeFormat: () => '',
       paperDimensions: () => ({ width: 210, height: 297 }),
       convertTextLocally: async (file, width, height, signal) => {
@@ -634,7 +636,7 @@ test('Office printing uses the prepared PDF and asks before uploading an origina
       localStorage: { getItem: () => null, setItem: () => {} },
       __CUPS_GO_LEGACY_OFFICE__: modern || !scenario.includes('disabled'),
       __CUPS_GO_OFFICE__: false,
-      __CUPS_WEB_LITE__: lite,
+      capabilities: { nativeConversion: !lite },
       browserOfficeFormat: (file, legacy) => file.name.endsWith('.docx') ? 'docx' : legacy ? 'doc' : '',
       isOfficeFile, isOFDFile,
       convertOfficeLocally: async file => {
@@ -724,7 +726,7 @@ test('PDF repair uploads only after approval and prepares an image PDF only afte
       appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings,
       useToast: () => ({ add: () => {} }),
       __CUPS_GO_PDF_REPAIR__: browser,
-      __CUPS_WEB_LITE__: lite,
+      capabilities: { nativeConversion: !lite },
       preparePDFLocally: async (file, mode) => {
         assert.equal(file, original)
         modes.push(mode)
@@ -788,7 +790,7 @@ test('browser composition prints its preview PDF and uploads originals only afte
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
       ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
       useI18n: () => i18n.global,
-      __CUPS_WEB_LITE__: item.lite,
+      capabilities: { nativeConversion: !item.lite },
       File, Blob, FormData, URL, AbortController,
       ...printSettings, ...printComponentStubs, isPhotoFile,
       readPreference: () => null, writePreference: () => {}, translateError: value => value,
@@ -850,6 +852,7 @@ test('changing composition inputs cancels pending work and suppresses stale uplo
   let finish
   let signal
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+    capabilities: { nativeConversion: true },
     ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
     useI18n: () => i18n.global,
     File, Blob, FormData, URL, AbortController,
@@ -892,7 +895,7 @@ test('custom scaling submits the scaled preview once and confirms server fallbac
     const output = new Blob(['scaled PDF'], { type: 'application/pdf' })
     const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
       ref, computed, watch, nextTick, onMounted: () => {}, onUnmounted: () => {},
-      __CUPS_WEB_LITE__: lite,
+      capabilities: { nativeConversion: !lite },
       __CUPS_GO_LEGACY_OFFICE__: lite,
       useI18n: () => i18n.global,
       File, Blob, FormData, URL, AbortController, setTimeout, clearTimeout,
@@ -977,7 +980,7 @@ test('PDF preprocessing needs consent and only a successful current request can 
       File, Blob, FormData, URL, AbortController,
       appendPhotoUploads, isPhotoFile, isOfficeFile, isOFDFile, ...printSettings,
       useToast: () => ({ add: () => {} }),
-      __CUPS_WEB_LITE__: lite, __CUPS_GO_PDF_REPAIR__: true,
+      capabilities: { nativeConversion: !lite }, __CUPS_GO_PDF_REPAIR__: true,
       preparePDFLocally: async () => { repairs++; return repaired },
       window: { confirm: () => { prompts++; return scenario !== 'declined' } },
       fetch: async () => {

@@ -5,23 +5,11 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
-	"os"
-
-	"cups-web/internal/server"
 )
 
 const webLite = true
 
 var errLiteNativeConversion = errors.New("local document preparation required")
-
-func documentFrontend() http.Handler {
-	dir := os.Getenv("FRONTEND_DIR")
-	if dir == "" {
-		dir = "/usr/share/cups-web"
-	}
-	return server.NewFrontendServer(os.DirFS(dir))
-}
 
 func convertOFDWithGo(context.Context, string, string) error {
 	return errLiteNativeConversion

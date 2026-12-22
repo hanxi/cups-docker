@@ -240,3 +240,12 @@ func TestCompressedFrontendFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingWASMDoesNotReturnSPA(t *testing.T) {
+	site := NewFrontendServer(fstest.MapFS{"index.html": {Data: []byte("<title>Print</title>")}})
+	res := httptest.NewRecorder()
+	site.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/docconvert/docconvert.wasm?v=missing", nil))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("missing WASM returned %d", res.Code)
+	}
+}

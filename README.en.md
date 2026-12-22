@@ -329,9 +329,13 @@ docker compose -f docker-compose.split.yml exec cups lpstat -p
 
 The bridge example is suitable for printers configured by address. The default `docker-compose.yml` supports LAN AirPrint discovery and USB hotplug. To run CUPS on its own, run `docker compose up -d cups` from the directory containing the default configuration.
 
+### Browser conversion component
+
+Web and Web Lite download the matching WASM from GitHub on the server when a browser first needs conversion. Direct printing of prepared PDFs works offline. For offline installation, open **Administration → Browser document conversion**, follow **Download matching WASM file** and upload the original `.wasm.br` file there. The administrator can also install it in advance or turn off automatic download. See [component storage and upgrades](docs/en/pdf-pipeline.md#browser-conversion-component).
+
 ## Web Lite Preview
 
-Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The browser uses Go/WASM to convert DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, images, and text, and to assemble invoice and ID card print sheets. WASM and the frontend are served as separate static files, keeping them and embedded fonts outside the Go executable. The executable is capped at 20 MiB.
+Web Lite accepts prepared PDFs and provides login, print settings, IPP submission, and print records. The browser uses Go/WASM to convert DOC, DOCX, XLS, XLSX, PPT, PPTX, OFD, images, and text, and to assemble invoice and ID card print sheets. The single-file `cups-web-lite-*` binary includes the UI and Chinese fallback font. Build locally with `make lite`.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.web.lite.yml up -d
@@ -344,7 +348,7 @@ docker compose -f docker-compose.web.yml -f docker-compose.web.socket.yml \
   -f docker-compose.web.lite.yml up -d
 ```
 
-Web Lite is available on the development channel only. Use the override with the development Compose files. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. The Lite server accepts prepared PDFs only. Photo printing mode and scheduled jobs use the full edition.
+The Web Lite container image is available on the development channel only. Use the override with the development Compose files. Build locally with `make docker-build-web-lite` and choose the local image with `WEB_LITE_IMAGE=cups-web:web-lite`. The Lite server accepts prepared PDFs only. Photo printing mode and scheduled jobs use the full edition.
 
 ## Web-Only Image (External CUPS)
 
@@ -486,6 +490,7 @@ Open <http://localhost:8080> and sign in with `admin/admin`.
 | Variable | Description | Default |
 | --- | --- | --- |
 | `LISTEN_ADDR` | Web listen address | `:8080` |
+| `WASM_OFFLINE` | Block server downloads of the browser component. Manual upload stays available. | `false` |
 | `DB_PATH` | SQLite database path | `data/cups-web.db` |
 | `UPLOAD_DIR` | Directory for uploaded files | `uploads` |
 | `CUPS_HOST` | CUPS address | `localhost` |

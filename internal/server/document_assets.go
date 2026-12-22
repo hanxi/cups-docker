@@ -48,6 +48,16 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 		http.Error(w, "failed to open document asset", http.StatusInternalServerError)
 		return true
 	}
+	servePackedAsset(w, r, name, contentType, encoding, packed)
+	return true
+}
+
+// ServeWASM serves a verified Brotli component and takes ownership of the file.
+func ServeWASM(w http.ResponseWriter, r *http.Request, packed fs.File) {
+	servePackedAsset(w, r, "docconvert.wasm", "application/wasm", "br", packed)
+}
+
+func servePackedAsset(w http.ResponseWriter, r *http.Request, name, contentType, encoding string, packed fs.File) {
 	defer packed.Close()
 
 	w.Header().Add("Vary", "Accept-Encoding")
@@ -58,7 +68,7 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 	preferred := max(brWeight, gzipWeight, identityWeight)
 	if preferred == 0 {
 		http.Error(w, "no acceptable document asset encoding", http.StatusNotAcceptable)
-		return true
+		return
 	}
 	w.Header().Set("Content-Type", contentType)
 	if brWeight == preferred || encoding == "gzip" && gzipWeight == preferred {
@@ -66,12 +76,12 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 		src, ok := packed.(io.ReadSeeker)
 		if err != nil || !ok {
 			http.Error(w, "failed to read document asset", http.StatusInternalServerError)
-			return true
+			return
 		}
 		w.Header().Set("Content-Encoding", encoding)
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 		http.ServeContent(w, r, name, info.ModTime(), src)
-		return true
+		return
 	}
 
 	// Browsers on plain HTTP may only advertise gzip. Transcode as a stream
@@ -83,7 +93,7 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 		reader, err := gzip.NewReader(packed)
 		if err != nil {
 			http.Error(w, "failed to decode document asset", http.StatusInternalServerError)
-			return true
+			return
 		}
 		defer reader.Close()
 		plain = reader
@@ -99,7 +109,6 @@ func serveDocumentAsset(w http.ResponseWriter, r *http.Request, root fs.FS, name
 	} else if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, plain)
 	}
-	return true
 }
 
 func documentEncodingWeights(values []string) (brWeight, gzipWeight, identityWeight float64) {

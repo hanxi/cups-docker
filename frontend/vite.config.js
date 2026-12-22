@@ -4,7 +4,6 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import ui from '@nuxt/ui/vite'
 
-const webLite = process.env.VITE_WEB_LITE === 'true'
 const enabled = (name, fallback = true) => {
   const value = process.env[name]
   return value === undefined ? fallback : value === 'true'
@@ -33,7 +32,6 @@ function documentAssetRevision() {
 export default defineConfig({
   define: {
     __CUPS_DOC_ASSET_REVISION__: JSON.stringify(documentAssetRevision()),
-    __CUPS_WEB_LITE__: webLite,
     __CUPS_GO_OFD__: enabled('VITE_EXPERIMENTAL_GO_OFD'),
     __CUPS_GO_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_OFFICE'),
     __CUPS_GO_LEGACY_OFFICE__: enabled('VITE_EXPERIMENTAL_GO_LEGACY_OFFICE'),

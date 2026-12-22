@@ -27,7 +27,7 @@
                 @click="router.push('/print')"
               > {{ t('ui.print') }} </UButton>
               <UButton
-                v-if="!webLite"
+                v-if="capabilities.scheduledPrinting"
                 :variant="route.path === '/scheduled' ? 'soft' : 'ghost'"
                 :color="route.path === '/scheduled' ? 'primary' : 'neutral'"
                 size="xs"
@@ -35,7 +35,7 @@
                 @click="router.push('/scheduled')"
               > {{ t('ui.schedules') }} </UButton>
               <UButton
-                v-if="authConfig.localDevices !== false"
+                v-if="capabilities.scanning"
                 :variant="route.path === '/scan' ? 'soft' : 'ghost'"
                 :color="route.path === '/scan' ? 'primary' : 'neutral'"
                 size="xs"
@@ -67,7 +67,7 @@
                 @click="router.push('/admin')"
               > {{ t('ui.administration') }} </UButton>
               <UButton
-                v-if="isAdmin && authConfig.localDevices !== false"
+                v-if="isAdmin && capabilities.driverManagement"
                 :variant="route.path === '/drivers' ? 'soft' : 'ghost'"
                 :color="route.path === '/drivers' ? 'primary' : 'neutral'"
                 size="xs"
@@ -104,6 +104,7 @@
         </div>
       </header>
       <div class="overflow-auto relative">
+        <p v-if="componentLoading" role="status" class="px-4 py-2 text-sm bg-elevated">{{ t('ui.wasm_loading') }}</p>
         <router-view :session="session" @login-success="onLogin" @logout="onLogout" />
       </div>
       <footer class="px-6 py-3 border-t border-default bg-default text-sm text-muted flex items-center justify-center gap-3 flex-wrap">
@@ -166,12 +167,13 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, inject } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { clearSessionCache, updateSessionCache } from './router'
 import { navigateAfterSessionLoad } from './router/session.js'
 import { ar, en, zh_cn } from '@nuxt/ui/locale'
-import { fetchAuthConfig } from './utils/auth-config.js'
+import { capabilities } from './utils/auth-config.js'
+import { componentLoading } from './utils/document-worker.js'
 import LanguageSelect from './components/LanguageSelect.vue'
 
 const { t, locale } = useI18n()
@@ -182,7 +184,7 @@ const router = useRouter()
 const route = useRoute()
 
 const session = ref(null)
-const authConfig = ref({ passkeyEnabled: false })
+const authConfig = inject('authConfig')
 const sessionLoaded = ref(false)
 const showSponsorModal = ref(false)
 // 二进制版本号：首次挂载时拉一次 /api/version（公开接口，不要求登录），
@@ -211,15 +213,14 @@ watch(isAdmin, async (admin, _, onCleanup) => {
 const canManageKeys = computed(() => session.value && session.value.username !== 'guest')
 
 // 移动端汉堡菜单项：导航项（仅 admin）与登出分成两组，组间自动加分隔线
-const webLite = typeof __CUPS_WEB_LITE__ !== 'undefined' && __CUPS_WEB_LITE__
 const menuItems = computed(() => {
   const nav = []
   if (session.value) {
     nav.push({ label: t('ui.print'), icon: 'i-lucide-file-text', onSelect: () => router.push('/print') })
-    if (!webLite) nav.push({ label: t('ui.schedules'), icon: 'i-lucide-calendar-clock', onSelect: () => router.push('/scheduled') })
-    if (authConfig.value.localDevices !== false) nav.push({ label: t('ui.scan'), icon: 'i-lucide-scan-line', onSelect: () => router.push('/scan') })
+    if (capabilities.scheduledPrinting) nav.push({ label: t('ui.schedules'), icon: 'i-lucide-calendar-clock', onSelect: () => router.push('/scheduled') })
+    if (capabilities.scanning) nav.push({ label: t('ui.scan'), icon: 'i-lucide-scan-line', onSelect: () => router.push('/scan') })
   }
-  if (canManageKeys.value && authConfig.value.passkeyEnabled) {
+  if (canManageKeys.value && authConfig.passkeyEnabled) {
     nav.push({ label: t('ui.passkeys'), icon: 'i-lucide-fingerprint', onSelect: () => router.push('/passkeys') })
   }
   if (canManageKeys.value) {
@@ -227,7 +228,7 @@ const menuItems = computed(() => {
   }
   if (isAdmin.value) {
     nav.push({ label: t('ui.administration'), icon: 'i-lucide-settings', onSelect: () => router.push('/admin') })
-    if (authConfig.value.localDevices !== false) nav.push({ label: t('ui.drivers'), icon: 'i-lucide-puzzle', onSelect: () => router.push('/drivers') })
+    if (capabilities.driverManagement) nav.push({ label: t('ui.drivers'), icon: 'i-lucide-puzzle', onSelect: () => router.push('/drivers') })
     nav.push({ label: t('ui.fonts'), icon: 'i-lucide-type', onSelect: () => router.push('/fonts') })
   }
   const account = [{ label: t('ui.sign_out'), icon: 'i-lucide-log-out', onSelect: () => logout() }]
@@ -318,6 +319,5 @@ onMounted(() => {
   loadSession()
   loadVersion()
   loadCustomCSS()
-  fetchAuthConfig().then(c => { authConfig.value = c })
 })
 </script>

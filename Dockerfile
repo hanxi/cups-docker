@@ -6,7 +6,7 @@
 # Target "web-runtime" starts only cups-web; configure external CUPS_HOST.
 # Target "cups-runtime" runs the standalone printer service.
 # Target "web-runtime" ships the full Web app with pure Go document processing.
-# Target "web-lite-runtime" serves browser conversion assets beside a small Go binary.
+# Target "web-lite-runtime" embeds the shared UI in a static Go executable.
 #
 ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 
@@ -38,6 +38,7 @@ RUN go mod download
 FROM go-modules AS wasm-builder
 COPY scripts/build/docconvert-wasm.sh scripts/build/compact-go.sh ./scripts/build/
 COPY scripts/build/compact/ ./scripts/build/compact/
+COPY scripts/build/wasm-pack/ ./scripts/build/wasm-pack/
 COPY cmd/server/assets/fonts/NotoSansSC.ttf cmd/server/assets/fonts/NotoSansSC-OFL.txt ./cmd/server/assets/fonts/
 RUN bash scripts/build/docconvert-wasm.sh /out
 
@@ -50,10 +51,6 @@ ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
 ARG VITE_EXPERIMENTAL_GO_OFD=true
 ARG VITE_EXPERIMENTAL_GO_PDF_REPAIR=true
 RUN npm run build && node scripts/package-document-assets.js
-
-FROM frontend-document-assets AS frontend-lite-build
-ARG VITE_EXPERIMENTAL_GO_LEGACY_OFFICE=true
-RUN VITE_WEB_LITE=true npm run build && node scripts/package-document-assets.js
 
 # ═══════════════════════════════════════════════════════════════
 # Stage 3: builder (Go binary)
@@ -85,23 +82,24 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v
       -o /out/cups-web ./cmd/server
 
 FROM server-build-source AS lite-builder
+COPY --from=frontend-build /src/frontend/dist ./frontend/dist
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
-    go build -tags web_lite -trimpath \
+    go build -tags web_lite,timetzdata -trimpath \
     -ldflags="-s -w -X main.Version=$VERSION -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$BUILD_COMMIT" \
     -o /out/cups-web ./cmd/server \
     && bytes="$(wc -c < /out/cups-web)" \
     && echo "Web Lite executable: $bytes bytes" \
-    && test "$bytes" -le 20971520
+    && test "$bytes" -le 25165824
+RUN mkdir -m 1777 /lite-tmp
 
-FROM debian:trixie-slim AS web-lite-runtime
+FROM scratch AS web-lite-runtime
+COPY --from=lite-builder /lite-tmp /tmp
 COPY --from=lite-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENV LISTEN_ADDR=:8080
 ENV DB_PATH=/data/cups-web.db
 ENV UPLOAD_DIR=/uploads
 ENV SCAN_DIR=/scans
-ENV FRONTEND_DIR=/usr/share/cups-web
 COPY --from=lite-builder /out/cups-web /cups-web
-COPY --from=frontend-lite-build /src/frontend/dist /usr/share/cups-web
 EXPOSE 8080
 ENTRYPOINT ["/cups-web"]
 

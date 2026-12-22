@@ -35,7 +35,7 @@ jobs:
           cp cmd/server/assets/fonts/NotoSansSC.ttf frontend/dist/docconvert/
           printf '%s\n' '<!doctype html><title>Server test</title>' > frontend/dist/index.html
           bash scripts/build/compact-go.sh test -count=1 -tags minimal_fonts ./cmd/server
-          go test -count=1 -tags web_lite ./cmd/server
+          go test -count=1 -tags web_lite ./cmd/server ./internal/server
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -52,6 +52,56 @@ jobs:
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local
         run: make test-docconvert-parity
+
+      - name: Package the shared UI and pinned WASM component
+        run: |
+          npm run build --prefix frontend
+          node frontend/scripts/package-document-assets.js
+          test ! -e frontend/dist/docconvert/docconvert.wasm
+          test ! -e frontend/dist/docconvert/docconvert.wasm.br
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-frontend
+          path: frontend/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cups-web-component
+          path: bin/docconvert-*.wasm.br
+          if-no-files-found: error
+          compression-level: 0
+
+  publish-component:
+    needs: test-docconvert
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cups-web-component
+      - name: Keep older components available after dev rolls forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(docconvert-*.wasm.br)
+          [[ ${#files[@]} == 1 ]]
+          asset=${files[0]}
+          digest=$(sha256sum "$asset" | cut -d' ' -f1)
+          [[ $asset == "docconvert-$digest.wasm.br" ]]
+          tag=wasm-components
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'Browser conversion components' \
+              --notes 'Use the matching .wasm.br link in the CUPS Web administration page.' || gh release view "$tag"
+          fi
+          if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$asset" >/dev/null; then
+            gh release upload "$tag" "$asset" || echo 'Checking for a concurrent upload'
+          fi
+          gh release download "$tag" --pattern "$asset" --dir verify
+          cmp "$asset" "verify/$asset"
 
   build:
     name: Build binaries
@@ -92,18 +142,10 @@ jobs:
         with:
           go-version: '1.27.5'
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v4
         with:
-          bun-version: latest
-
-      - name: Build frontend
-        run: |
-          make docconvert-wasm
-          cd frontend
-          bun install
-          bunx vite build
-          bun scripts/package-document-assets.js
+          name: shared-frontend
+          path: frontend/dist
 
       - name: Resolve version
         id: ver
@@ -131,13 +173,17 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'stable' || 'dev' }}
         run: |
-          bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags="-s -w -X main.Version=${VERSION} -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$GITHUB_SHA" -o cups-web-${{ matrix.suffix }} ./cmd/server
+          flags="-s -w -X main.Version=${VERSION} -X main.BuildChannel=$BUILD_CHANNEL -X main.BuildCommit=$GITHUB_SHA"
+          bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags="$flags" -o cups-web-${{ matrix.suffix }} ./cmd/server
+          go build -trimpath -tags web_lite -ldflags="$flags" -o cups-web-lite-${{ matrix.suffix }} ./cmd/server
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: cups-web-${{ matrix.suffix }}
-          path: cups-web-${{ matrix.suffix }}
+          path: |
+            cups-web-${{ matrix.suffix }}
+            cups-web-lite-${{ matrix.suffix }}
 
   fnos:
     name: Build fnOS ${{ matrix.variant }} (${{ matrix.arch }})
@@ -238,7 +284,7 @@ jobs:
   release:
     name: Create Release
     runs-on: ubuntu-latest
-    needs: [build, fnos]
+    needs: [build, fnos, publish-component]
     permissions:
       contents: write
     outputs:
@@ -270,6 +316,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: cups-web-*
           path: artifacts
           merge-multiple: true
 

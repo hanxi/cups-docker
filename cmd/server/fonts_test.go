@@ -10,8 +10,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"cups-web/frontend"
-
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/sfnt"
@@ -22,7 +20,7 @@ func TestPrintFontMatchesSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	font, err := readPrintFont(frontend.FS)
+	font, err := readPrintFont(printFontAssets)
 	if err != nil || !bytes.Equal(font, want) {
 		t.Fatal("embedded fallback differs from the browser font")
 	}

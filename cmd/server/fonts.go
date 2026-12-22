@@ -26,6 +26,7 @@ type nativeFontSet struct {
 }
 
 var nativeFonts *nativeFontSet
+var printFontAssets fs.FS = frontend.FS
 
 func currentFonts() *nativeFontSet {
 	systemFontsMutex.Lock()
@@ -54,7 +55,7 @@ func (fonts fontCatalogs) printFont() []byte {
 			}
 		}
 	}
-	font, err := readPrintFont(frontend.FS)
+	font, err := readPrintFont(printFontAssets)
 	if err != nil {
 		panic("invalid embedded Noto Sans SC font: " + err.Error())
 	}

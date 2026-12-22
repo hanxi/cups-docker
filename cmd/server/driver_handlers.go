@@ -286,6 +286,7 @@ func adminListDriversHandler(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, map[string]any{
 		"currentArch": arch,
+		"smb":         smbAvailable(),
 		"drivers":     drivers,
 		"customDebs":  listCustomDebs(),
 		"hplipPlugin": getHPLIPPluginStatus(r.Context()),
@@ -809,6 +810,10 @@ func adminSetupPrinterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload.DeviceURI = strings.TrimSpace(payload.DeviceURI)
+	if uriScheme(payload.DeviceURI) == "smb" && strings.Contains(payload.DeviceURI, "@") {
+		writeJSONError(w, 400, "use the dedicated SMB setup form")
+		return
+	}
 	if payload.DeviceURI == "" {
 		writeJSONError(w, http.StatusBadRequest, "deviceUri is required")
 		return

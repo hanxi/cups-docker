@@ -30,23 +30,28 @@ if (-not (Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID
 }
 ```
 
-## 2. 准备 CUPS 的 SMB 后端和打印驱动
+## 2. 在网页添加共享打印机
 
-在**运行 `cupsd` 的环境**中操作。Compose 部署在 `cups` 服务中处理。仅 Web 部署在外部 CUPS 上处理，cups-web 仍通过 `CUPS_HOST` 或 `CUPS_SOCKET_PATH` 使用外部 CUPS。
+更新到包含 SMB 后端的 AIO 镜像，或同时更新分体部署的 CUPS 和 Web 镜像。使用配套的 [Compose 配置](quick-start.md)。无需启动 Samba 文件服务器，也无需在 Docker 主机发布 445 端口。仅使用 Web 镜像连接外部 CUPS 时，请跳到第 4 节。
 
-- **SMB 后端**。在 Debian 上安装 `smbclient`，它提供 `smbspool` 和 `/usr/lib/cups/backend/smb`。容器里缺少后端时，用派生镜像安装，确保重建后依然可用。[Debian 软件包文件清单](https://packages.debian.org/trixie/amd64/smbclient/filelist)
-- **驱动**。用 `lpinfo -m` 查找实际型号。Windows 共享负责接收打印作业，CUPS 仍需用 Linux 驱动生成打印机可识别的数据。对 `smb://` 队列选用匹配型号的驱动或 PPD。Epson L380 实测使用 `amd64` 的原厂 `epson-inkjet-printer-201601w` 软件包，项目内的「Epson 国行驱动」（`epson-cn`）提供同一软件包。重建容器后如果缺少驱动，在 CUPS 服务中运行 `docker compose exec -T cups driver-install epson-cn`。保留 `.drivers` 挂载，供重建后恢复驱动。[驱动管理](driver-management.md)
+1. 通过 HTTPS 或本机访问 CUPS Web，以管理员身份打开「驱动 → 添加 Windows 共享打印机」。
+2. 填写下表中的连接信息。密码直接输入原文，无需拼接 URI 或手动编码。
+3. 点击「测试连接」。CUPS Agent 从 CUPS 容器访问指定共享，验证登录和共享访问，不会提交打印作业。
+4. 填写队列名，在驱动搜索框输入 `L380` 并点击「搜索」。选择与实机匹配的 Linux 驱动。最多返回 80 项，结果过多时请缩小搜索范围。找不到型号时先在[驱动管理](driver-management.md)安装厂商驱动，再重新搜索。
+5. 确认添加。Agent 会再次验证共享，检查队列名称和驱动，再交给本地 CUPS 创建队列。已有同名队列时请更换名称。完成后回到打印页，刷新打印机列表并试打一页。
 
-如果 CUPS 镜像缺少 SMB 后端，可在 Compose 文件旁建立 `image/Dockerfile`。将 `FROM` 换成实际部署使用的基础镜像版本可避免同时升级 cups-web。
+| 字段 | 示例 | 说明 |
+| --- | --- | --- |
+| 服务器 | `192.0.2.50` | IPv4 地址或可解析的主机名，不带协议、端口和路径 |
+| Windows 共享名 | `EPSON-L380` | Windows 打印机属性中的共享名 |
+| 域或计算机名 | `WINPC` | 本地账号可填 Windows 计算机名，域账号填域名，可留空 |
+| 用户名 | `cups_print` | 仅填账号，域名另填 |
+| 密码 | 使用该账号的密码 | 不支持首尾空白或换行 |
+| CUPS 队列名称 | `EPSON-L380` | 使用英文字母、数字、下划线、短横线或点，不能以点或短横线开头 |
 
-```dockerfile
-FROM hanxi/cups-web:latest-cups
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends smbclient \
-    && rm -rf /var/lib/apt/lists/*
-```
+CUPS 会将含凭据的设备地址保存在 `/etc/cups/printers.conf`。请限制配置目录和备份的读取权限，使用只有打印权限的专用账号。连接测试成功后仍需验证打印权限和实际出纸。
 
-将 `cups` 服务的 `image` 改为本地派生镜像名 `cups-web-local:smb`，加上 `build: ./image`，保留 `./.etc:/etc/cups`、`./.drivers:/opt/cups-drivers/data` 等原有挂载。完成下一节的网络选择后执行 `docker compose up -d --build cups`。
+Epson L380 示例使用 amd64 平台「Epson 国行驱动」（`epson-cn`）中的原厂 Linux 驱动。即使 Windows 已装好驱动，CUPS 仍需为实际打印机选择匹配的 Linux 驱动。
 
 ## 3. 选择 Docker 网络
 
@@ -60,7 +65,9 @@ docker compose exec -T cups lpinfo -m | grep -i 'L380'
 docker compose exec cups smbclient //192.0.2.50/EPSON-L380 -U 'WINPC\cups_print' -t 5 -c quit
 ```
 
-## 4. 在 CUPS 添加队列并配置认证
+## 4. 外部 CUPS 或手动配置
+
+在运行 cupsd 的主机上安装 SMB 后端和匹配的 Linux 驱动。Debian 的 [smbclient](https://packages.debian.org/trixie/amd64/smbclient/filelist) 提供 smbspool 和 backend/smb。已在网页添加成功的队列无需重复操作。
 
 在 CUPS 的「Administration → Add Printer」选择「Windows Printer via SAMBA」，填写以下设备地址并选择匹配的型号。已有队列时，在对应队列的「Modify Printer」中更新连接。将 `PASSWORD` 替换为实际密码，URI 中的保留字符需要做百分号编码。仅在受保护的 CUPS 管理连接中输入完整设备地址。含凭据的 URI 由 CUPS 保存到 `/etc/cups/printers.conf`，默认 Compose 部署对应宿主机的 `./.etc/printers.conf`，应与备份一同限制访问。[Samba 设备 URI 语法](https://www.samba.org/samba/docs/current/man-html/smbspool.8.html)
 

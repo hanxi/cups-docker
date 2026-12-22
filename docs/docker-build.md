@@ -9,6 +9,8 @@
 
 默认目标 `runtime` 构建 AIO。独立的 `agent-builder` 使用 `cups_agent` 构建标签，无需嵌入前端。Web 和 Lite 共用前端，Lite 使用 `scratch`，不包含原生文档转换。CUPS 从源码编译，保留打印过滤器需要的 Ghostscript。详见[架构](architecture.md)。
 
+AIO 和 CUPS 镜像内置 `smbclient`、`smbspool` 和 CUPS 的 SMB 后端，支持[连接 Windows 共享打印机](windows-shared-printer.md)。
+
 ## 本地验证
 
 ```sh

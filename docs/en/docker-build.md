@@ -9,6 +9,8 @@
 
 The default `runtime` builds AIO. The separate `agent-builder` uses the `cups_agent` build tag to omit frontend assets. Web and Lite share the frontend. Lite uses `scratch` and omits native conversion. CUPS builds from source and includes Ghostscript for print filters. See [architecture](architecture.md).
 
+AIO and CUPS include `smbclient`, `smbspool` and the CUPS SMB backend for [Windows shared printers](windows-shared-printer.md).
+
 ## Local verification
 
 ```sh

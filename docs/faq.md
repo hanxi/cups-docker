@@ -1,5 +1,9 @@
 # 常见问题
 
+## 找不到添加 Windows 共享打印机的入口
+
+确认使用管理员账号、配套 AIO 或分体镜像，且 CUPS Agent 可用。运行 `docker compose exec cups test -x /usr/lib/cups/backend/smb` 检查 SMB 后端。外部 CUPS 和 Lite 请在打印服务器上配置。见 [Windows 共享打印机](windows-shared-printer.md)。
+
 ## Web 看不到打印机
 
 先确认 CUPS 中已添加并共享打印机。默认部署可运行以下命令检查服务、队列与日志。

@@ -2,6 +2,8 @@
 
 AIO 和分体部署均可通过管理员网页或 CUPS 容器命令管理驱动。使用外部 CUPS 时，在打印服务器上安装驱动。支持 IPP Everywhere 的设备可先尝试免驱打印。
 
+在 AIO 或分体部署中，管理员可以在「驱动 → 添加 Windows 共享打印机」测试 SMB 连接、选择驱动并添加队列。见 [Windows 共享打印机教程](windows-shared-printer.md)。
+
 ## 安装与卸载
 
 列出可用驱动，将 `canon-ufr2` 换成匹配的驱动名。安装后在 CUPS 管理页添加队列并试打。

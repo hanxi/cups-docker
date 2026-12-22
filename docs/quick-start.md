@@ -29,6 +29,8 @@ docker compose ps
 
 两种分体模式均需使用配套的 Web 和 CUPS 镜像。后续 Compose 命令请继续指定同一个 `-f` 文件。
 
+在 AIO 或分体部署中，管理员可以在「驱动 → 添加 Windows 共享打印机」测试 SMB 连接、选择驱动并添加队列。见 [Windows 共享打印机教程](windows-shared-printer.md)。
+
 ## 连接已有 CUPS
 
 先在外部 CUPS 上安装驱动并共享队列，再任选一种连接方式。

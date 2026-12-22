@@ -42,6 +42,11 @@ func registerDriverRoutes(router *mux.Router, agent bool) {
 	register("/drivers/ppds", adminListPPDCandidatesHandler, "drivers", "GET")
 	register("/drivers/upload", adminUploadDriverHandler, "drivers", "POST")
 	register("/drivers/setup", adminSetupPrinterHandler, "drivers", "POST")
+	if agent || useCUPSAgent() {
+		register("/drivers/smb/test", smbTestHandler, "drivers", "POST")
+		register("/drivers/smb/setup", smbSetupHandler, "drivers", "POST")
+		register("/drivers/smb/models", smbModelsHandler, "drivers", "GET")
+	}
 	register("/drivers/jobs/{id:[A-Za-z0-9]+}", adminDriverJobHandler, "drivers", "GET")
 }
 

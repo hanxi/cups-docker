@@ -30,23 +30,28 @@ if (-not (Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID
 }
 ```
 
-## 2. Prepare the CUPS SMB backend and printer driver
+## 2. Add the share in Web
 
-Work **where `cupsd` runs**. In Compose, this is the `cups` service. In a web-only deployment, configure the external CUPS server that cups-web reaches through `CUPS_HOST` or `CUPS_SOCKET_PATH`.
+Update the AIO image or both split images and use the [matching Compose files](quick-start.md). The CUPS image includes the SMB client. You do not need to start a Samba server or expose port 445 on the Docker host. For standalone Web with external CUPS, use section 4.
 
-- **SMB backend.** On Debian, install `smbclient`, which provides `smbspool` and `/usr/lib/cups/backend/smb`. Install the package in a derived container image when the base image lacks it so that container recreation keeps the backend. [Debian file list](https://packages.debian.org/trixie/amd64/smbclient/filelist)
-- **Driver.** Find your printer model with `lpinfo -m`. The Windows share receives print jobs. CUPS still uses a Linux driver to produce data that the printer can read. Select a matching driver or PPD for the `smb://` queue. The L380 was tested with the vendor's `amd64` package `epson-inkjet-printer-201601w`. The project's **Epson China driver** (`epson-cn`) supplies the same package. If the driver is missing after container recreation, install it with `docker compose exec -T cups driver-install epson-cn`. Keep the `.drivers` mount for staged driver restoration on recreation. [Driver management](driver-management.md)
+1. Open CUPS Web over HTTPS or localhost. As an administrator, choose **Drivers → Add Windows shared printer**.
+2. Enter the connection details below. Enter the original password without URI encoding.
+3. Choose **Test connection**. CUPS Agent signs in to the specified share from the CUPS container without submitting a print job.
+4. Name the queue, search for `L380` and select a matching Linux driver. Narrow the search if you reach the 80-result limit. If the model is missing, [install the vendor driver](driver-management.md) and search again.
+5. Confirm the addition. Agent rechecks the share, queue name and driver before creating the queue in local CUPS. Choose another name if the queue already exists. Refresh the printer list and print a test page.
 
-If your CUPS image lacks the SMB backend, create `image/Dockerfile` beside the Compose file. Use the base version already deployed in `FROM` to avoid upgrading cups-web at the same time.
+| Field | Example | Details |
+| --- | --- | --- |
+| Server | `192.0.2.50` | IPv4 address or resolvable hostname without scheme, port or path |
+| Windows share name | `EPSON-L380` | Share name from Windows printer properties |
+| Domain or computer | `WINPC` | Optional. Use the Windows computer name for a local user or the domain for a domain account |
+| Username | `cups_print` | Enter the account name separately from the domain |
+| Password | Account password | No leading or trailing whitespace or line breaks |
+| CUPS queue name | `EPSON-L380` | Letters, digits, underscores, dots and hyphens. Do not start with a dot or hyphen |
 
-```dockerfile
-FROM hanxi/cups-web:latest-cups
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends smbclient \
-    && rm -rf /var/lib/apt/lists/*
-```
+CUPS saves the device address with credentials in `/etc/cups/printers.conf`. Restrict access to the configuration directory and backups. Use a dedicated print account. A successful connection still requires a test print to confirm printing permissions and physical output.
 
-Set the `cups` service's `image` to `cups-web-local:smb` and add `build: ./image`. Retain mounts such as `./.etc:/etc/cups` and `./.drivers:/opt/cups-drivers/data`. After making the network choice in the next section, run `docker compose up -d --build cups`.
+The Epson L380 example uses the vendor’s Linux driver from the Epson China package (`epson-cn`) on amd64. Windows sharing still requires an appropriate Linux driver in CUPS.
 
 ## 3. Choose the Docker network
 
@@ -60,7 +65,9 @@ docker compose exec -T cups lpinfo -m | grep -i 'L380'
 docker compose exec cups smbclient //192.0.2.50/EPSON-L380 -U 'WINPC\cups_print' -t 5 -c quit
 ```
 
-## 4. Add the CUPS queue and configure authentication
+## 4. External CUPS or manual setup
+
+Install the SMB backend and matching Linux driver on the print server. On Debian, [smbclient](https://packages.debian.org/trixie/amd64/smbclient/filelist) provides smbspool and backend/smb. Skip this section if you already added the queue through Web.
 
 In **Administration → Add Printer**, select **Windows Printer via SAMBA**, enter the device address below, and choose the matching model. Update the connection through **Modify Printer** if the queue already exists. Replace `PASSWORD` with the account password and percent-encode any reserved URI characters. Enter the complete device URI over a protected CUPS administration connection. CUPS saves the URI with its credentials in `/etc/cups/printers.conf`, which corresponds to `./.etc/printers.conf` in the default Compose deployment. Restrict access to the file and its backups. [Samba device URI syntax](https://www.samba.org/samba/docs/current/man-html/smbspool.8.html)
 

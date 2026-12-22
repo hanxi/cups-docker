@@ -41,7 +41,7 @@ Set `CUPSPASSWORD` in a local `.env` file to replace the default password `print
 docker compose up -d
 ```
 
-The default AIO container runs Web, CUPS and CUPS Agent with [driver management](docs/en/driver-management.md) and scanning. Stable tags `latest` and `latest-aio` refer to the same image. See [Quick Start](docs/en/quick-start.md) for split deployments and upgrades.
+The default AIO container runs Web, CUPS and CUPS Agent with [driver management](docs/en/driver-management.md), scanning and [Windows shared printers](docs/en/windows-shared-printer.md). Stable tags `latest` and `latest-aio` refer to the same image. See [Quick Start](docs/en/quick-start.md) for split deployments and upgrades.
 
 1. Open [CUPS administration](http://localhost:631/admin). Sign in as `print` with your chosen password, then add and share a printer.
 2. Open [CUPS Web](http://localhost:1180), sign in with `admin` / `admin` and change the password immediately. Upload a PDF, preview it and print.

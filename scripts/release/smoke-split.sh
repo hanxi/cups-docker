@@ -227,7 +227,7 @@ model=$("${compose[@]}" exec -T cups lpinfo -m |
 source="$fixtures/office/plain-text.txt"
 connect_web
 "${request[@]}" "$base/api/auth/config" | jq -e '.capabilities | .scanning and .driverManagement'
-"${request[@]}" "${auth[@]}" "$base/api/admin/drivers" | jq -e '.currentArch | length > 0'
+"${request[@]}" "${auth[@]}" "$base/api/admin/drivers" | jq -e '.smb and (.currentArch | length > 0)'
 "${request[@]}" "${auth[@]}" --form "file=@$source" "$base/api/convert" --output "$work/prepared.pdf"
 [[ $(head -c 5 "$work/prepared.pdf") == '%PDF-' ]]
 submit_pdf

@@ -18,6 +18,7 @@
           :disabled="scanning"
           @click="detectPrinters"
         > {{ t('ui.scan_for_printers') }} </UButton>
+        <WindowsPrinter v-if="smbEnabled" :busy="busy" :setup="setupWindowsPrinter" @logout="emit('logout')" />
         <div v-if="scanning" class="flex items-center gap-2 text-sm text-muted">
           <UIcon name="i-lucide-loader-circle" class="w-4 h-4 animate-spin" /> {{ t('ui.scanning_please_wait') }} </div>
         <div v-if="detected.length" class="overflow-x-auto">
@@ -484,6 +485,7 @@
 </template>
 
 <script setup>
+import WindowsPrinter from '../components/WindowsPrinter.vue'
 import { useI18n } from 'vue-i18n'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { apiFetch, readError } from '../utils/api'
@@ -576,6 +578,20 @@ function finishJobPanel(ok) {
 }
 
 // --- 自动检测打印机 ---
+const smbEnabled = ref(false)
+
+async function setupWindowsPrinter(payload) {
+  startJobPanel({ key: 'ui.setting_up_printer', params: { p0: payload.queue } })
+  try {
+    await runDriverJob('/api/admin/drivers/smb/setup', payload)
+    finishJobPanel(true)
+    toast.add({ title: t('ui.printer_added', { p0: payload.queue }), color: 'success' })
+  } catch (err) {
+    finishJobPanel(false)
+    throw err
+  }
+}
+
 const manualURI = ref('')
 const manualModel = ref('')
 
@@ -857,6 +873,7 @@ async function loadDrivers() {
     customDebs.value = data.customDebs || []
     customDebNotice.value = data.customDebNotice || ''
     hplipPlugin.value = data.hplipPlugin || null
+    smbEnabled.value = data.smb === true
     bundledOnly.value = !!data.bundledOnly
     if (bundledOnly.value) await loadQueues()
   } catch (e) {

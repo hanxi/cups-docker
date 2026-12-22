@@ -291,6 +291,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openprinting-ppds \
       hpijs-ppds \
       hp-ppd \
+      smbclient \
       sane-utils sane-airscan libsane-hpaio \
       hplip \
       # HP 固件监控使用 Python 标准库解析 USB backend 的 IEEE-1284 设备 ID。
@@ -409,6 +410,8 @@ COPY scripts/driver/capture-debs.sh /opt/cups-drivers/libexec/capture-debs
 RUN chmod +x /usr/local/bin/driver-* /usr/local/bin/restore-drivers /usr/local/bin/hp-firmware-monitor \
              /opt/cups-drivers/scripts/*.sh /opt/cups-drivers/libexec/capture-debs && \
     mkdir -p /opt/cups-drivers/data
+
+RUN test -x /usr/lib/cups/backend/smb && command -v smbclient && command -v smbspool
 
 # ── baseline 包名快照（驱动管理的第二道安全网）──────────────────────────
 # driver-install/remove/restore 的路径白名单按**路径前缀**判断，有个结构性盲区：

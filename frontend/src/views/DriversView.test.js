@@ -14,7 +14,7 @@ for (const operation of ['install', 'remove']) test(`${operation} driver message
   const requests = [], toasts = []
   let finishSubmit
   const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
-    ...vue, useI18n: () => i18n.global, translateError,
+    ...vue, WindowsPrinter: {}, useI18n: () => i18n.global, translateError,
     onMounted() {}, onUnmounted() {},
     useToast: () => ({ add: toast => toasts.push(toast) }),
     AbortSignal, setTimeout: resolve => { resolve(); return 1 }, clearTimeout() {},

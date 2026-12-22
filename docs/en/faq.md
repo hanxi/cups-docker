@@ -1,5 +1,9 @@
 # FAQ
 
+## Missing Windows shared printer button
+
+Check administrator access, matching AIO or split images and CUPS Agent availability. Run `docker compose exec cups test -x /usr/lib/cups/backend/smb` to check the backend. With external CUPS or Lite, configure the print server directly. See [Windows shared printers](windows-shared-printer.md).
+
 ## No printers in Web
 
 Check that the printer is added and shared in CUPS. For the default deployment, inspect the services, queues and logs.

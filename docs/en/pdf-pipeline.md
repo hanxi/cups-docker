@@ -34,4 +34,4 @@ Web custom fonts are synchronized and refreshed through fontconfig; Web does not
 
 ## HTTP Timeouts
 
-`http.Server` in `cmd/server/main.go` uses `ReadTimeout = WriteTimeout = IdleTimeout = 120s`. Mobile `/api/convert` and `/api/print` requests can involve uploading a 10 MB or larger photo, server-side downsampling or normalization, and downloading a PDF. A 15-second timeout was too short over 4G. Use `http.TimeoutHandler` on the relevant routes if individual endpoints need shorter limits, so long uploads can keep the global timeout. [Issue #22](https://github.com/hanxi/cups-web/issues/22)
+Server read, write and idle timeouts are 120 seconds. For interrupted uploads or conversions, also check the [reverse proxy](reverse-proxy.md) request size and timeout limits.

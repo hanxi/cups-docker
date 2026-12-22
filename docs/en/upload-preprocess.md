@@ -4,8 +4,6 @@
 
 The full edition can run an administrator-configured executable after saving the uploaded file and before identifying its type. Only requests with `preprocess=true` trigger it. This applies to `/api/print`, `/api/convert` and `/api/preview-page`. The script replaces the file in place. A request without the flag follows the normal print pipeline.
 
-> This version supports only one script: no registry, no selection by number, no running several in order. Parameter values and status fields already leave room for extension, so adding that later won't change how calls work — see [This version and later](#this-version-and-later).
-
 ## Configuration (admin)
 
 The two keys are read and written through `GET/PUT /api/admin/settings` (the JSON field names differ from the setting keys):
@@ -27,7 +25,7 @@ Both are multipart form fields. The script runs only when `preprocess` is exactl
 
 | Parameter | Values | Meaning |
 | --- | --- | --- |
-| `preprocess` | `"true"` / `"false"` | Only `"true"` runs the script. Omitted, empty, `"false"`, and any other value (including future numbered forms such as `1` or `1,2,3`) mean "not processed this time" and do not return 4xx. The value syntax has room for extension. |
+| `preprocess` | `"true"` / `"false"` | Only `"true"` enables processing. Other values skip it. |
 | `preprocess_timeout` | integer seconds, 1–60 | Overrides the budget for this request; see below. Without it, the default budget applies. |
 
 **How the budget is calculated**: the setting key `upload_preprocess_timeout_sec` (default 30, range 1–60) sets both the default budget and the ceiling for a call — with the default configuration, both are 30 seconds. The request value is clamped to `[1,60]`, then capped by the setting key and by the caller's remaining budget (60 seconds for `/api/convert` and `/api/preview-page`). A request can only shorten the budget, not raise it above the setting key. For example, with the setting key left at its default of 30, even `preprocess_timeout=45` yields a 30-second budget; only after raising the setting key to 45 or more can a request use 45 seconds.
@@ -53,7 +51,7 @@ All three endpoints do it the same way:
 
 Anything directly executable works — sh, py, or a compiled binary: give scripts a shebang and the execute bit (`chmod +x`). Enter the file's absolute path in the setting, not a folder and no argument string (`PUT` returns 400); to pass fixed arguments or chain several steps, write a wrapper and enter only the wrapper's path.
 
-Here is a ready-to-use single-file example: [upload-preprocess-example.py](upload-preprocess-example.py). It uses pikepdf to look for "a small watermark image + whitespace + /Link next to the main image". On a match it copies the main image's original JPEG back without re-encoding, using a temporary file in the same directory and `os.replace` for an atomic swap; on a miss it doesn't touch a byte and exits 0 — 0 only means the script finished normally, and the backend decides whether anything changed from the byte sizes before and after. `chmod +x` it and put its absolute path in `upload_preprocess_cmd`; no wrapper needed. The only argument the backend passes is the absolute path of the saved file.
+Here is a ready-to-use single-file example: [upload-preprocess-example.py](../upload-preprocess-example.py). It uses pikepdf to look for "a small watermark image + whitespace + /Link next to the main image". On a match it copies the main image's original JPEG back without re-encoding, using a temporary file in the same directory and `os.replace` for an atomic swap; on a miss it doesn't touch a byte and exits 0 — 0 only means the script finished normally, and the backend decides whether anything changed from the byte sizes before and after. `chmod +x` it and put its absolute path in `upload_preprocess_cmd`; no wrapper needed. The only argument the backend passes is the absolute path of the saved file.
 
 Install Python and `python3-pikepdf` in a custom **Web** image to run the example. Put the executable script in that image or mount it read-only. The script runs where the Web process runs. Missing dependencies cause `failed` and normal processing continues. Use an absolute path, a unique temporary file in the same directory, cleanup, atomic replacement with `os.replace`, idempotent operations and a `MAX_PAGES` limit. See the previous section for the environment, stderr and timeout rules.
 
@@ -82,7 +80,6 @@ Status values:
 | `failed` | Command missing / no permission / non-zero exit |
 | `timeout` | Killed after exceeding the budget |
 | `disabled` | No command configured, settings read failed, or the command line contains an argument string |
-| `unchanged` | Reserved for this version; never produced by the current implementation |
 
 Timeouts do not return 5xx: printing has already succeeded, so the response is still `200` with a status explanation, preventing clients from mistaking it for a failed print. Duration and "changed" are logged only, never returned in the response.
 
@@ -133,9 +130,3 @@ curl -sS --fail-with-body -D - \
   -o processed.pdf \
   "$CUPS_WEB_URL/api/convert"
 ```
-
-Asynchronous preprocessing is out of scope for this version (returning "processing", running the script in the background, client polling, then printing after a `202` + `jobId` would be a much larger change); it can be proposed separately later.
-
-## This version and later
-
-> This is the first version and supports only one script: enter an absolute path to an executable in the admin settings and send `preprocess=true` to enable it. Leaving the command empty or omitting the parameter leaves existing behavior completely unchanged. Both the parameter value and the response status leave room for extension. If registering multiple scripts, selecting one by number, or running several in order is needed later, it can be added without changing how existing calls work. Asynchronous preprocessing (processing large files in the background before printing) is also outside this version.

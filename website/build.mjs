@@ -15,8 +15,8 @@ const stylesheetVersion = createHash('sha256').update(stylesheet).digest('hex').
 const stylesheetPath = `assets/style.${stylesheetVersion}.css`
 
 const groups = [
-  ['开始使用', 'Getting started', ['quick-start', 'fnos', 'configuration', 'usage', 'windows-shared-printer', 'reverse-proxy', 'faq', 'screenshots', 'changelog']],
-  ['打印与运维', 'Printing and operations', ['printer-options', 'print-preset-api', 'driver-management', 'pdf-pipeline', 'container-startup']],
+  ['开始使用', 'Getting started', ['quick-start', 'fnos', 'configuration', 'usage', 'windows-shared-printer', 'reverse-proxy', 'oidc', 'passkey', 'faq', 'screenshots', 'changelog']],
+  ['打印与运维', 'Printing and operations', ['printer-options', 'print-preset-api', 'driver-management', 'pdf-pipeline', 'upload-preprocess', 'container-startup']],
   ['开发与构建', 'Development and builds', ['conventions', 'architecture', 'docker-build']]
 ]
 
@@ -30,7 +30,6 @@ const languages = {
     searchHint: '搜索指南、命令或功能', close: '关闭', source: '在 GitHub 查看原文',
     copyInstallPrompt: '复制 AI 安装提示词', promptCopied: '已复制，粘贴到你的 AI 助手即可。',
     promptCopyFailed: '无法自动复制，请手动复制提示词。',
-    sections: ['快速开始', '配置说明', '使用指南', '进阶配置', '常见问题', '贡献'],
     cards: [
       ['从部署到打印', '选择飞牛 FPK、Docker 或二进制部署，连接 CUPS 并添加打印机。'],
       ['飞牛 fnOS 安装', '按 NAS 架构安装 Web 包。可以连接已有 CUPS，也可以另装 CUPS 包。'],
@@ -48,7 +47,6 @@ const languages = {
     searchHint: 'Search guides, commands, and features', close: 'Close', source: 'View source on GitHub',
     copyInstallPrompt: 'Copy AI install prompt', promptCopied: 'Copied. Paste it into your AI assistant.',
     promptCopyFailed: 'Automatic copying is unavailable. Copy the prompt manually.',
-    sections: ['Quick Start', 'Configuration', 'Usage Guide', 'Advanced Configuration', 'FAQ', 'Contributing'],
     cards: [
       ['Get up and running', 'Deploy with an fnOS FPK, Docker, or a binary, connect CUPS, and add a printer.'],
       ['Install on fnOS', 'Install the Web package for your NAS architecture. Connect to an existing CUPS server or install the separate CUPS package.'],
@@ -73,15 +71,6 @@ if (unpaired.length) throw new Error(`Missing document translations:\n${unpaired
 
 const pages = []
 for (const [lang, labels] of Object.entries(languages)) {
-  const readmeFile = `README${labels.suffix}.md`
-  const readme = await readFile(resolve(root, readmeFile), 'utf8')
-  const heading = index => `## ${['🚀', '⚙️', '📖', '🔧', '❓', '🤝'][index]} ${labels.sections[index]}`
-  for (const [id, index] of [['quick-start', 0], ['configuration', 1], ['usage', 2], ['faq', 4]]) {
-    const beginning = readme.indexOf(heading(index))
-    const ending = readme.indexOf(heading(index + 1), beginning + 1)
-    if (beginning < 0 || ending < 0) throw new Error(`${readmeFile} section missing: ${labels.sections[index]}`)
-    pages.push({ lang, id, title: labels.sections[index], source: readmeFile, content: readme.slice(beginning, ending) })
-  }
   pages.push({ lang, id: 'changelog', source: `CHANGELOG${labels.suffix}.md` })
   for (const file of chineseDocs) {
     if (file === 'README.md') continue

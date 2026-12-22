@@ -1,4 +1,4 @@
-# Printer Options and Photo Batches (Issue #122)
+# Printer Options and Photo Batches
 
 Standard printing, reprints, and scheduled jobs share driver-provided paper sizes, media types, and print quality controls. For a CUPS queue, the application first reads `/printers/<queue>.ppd` over the existing secure HTTP or Unix socket connection. When the PPD or a category is unavailable, it queries standard IPP capabilities. The UI shows the reason when discovery fails and offers **Refresh options** to retry.
 
@@ -71,7 +71,7 @@ An idempotent migration adds `photo_layout_json` to `print_jobs` for original fi
 
 Older databases and clients still work. Older records without a photo manifest use the previous reprint path. Originals cannot be recovered from a PDF-only record.
 
-## Photo Taken Date (Issue #124)
+## Photo Taken Date
 
 **Print date taken** is available under **Advanced options** for standard photo printing and on scheduled photo jobs. It defaults to off. When enabled, the app draws an orange date with a light shadow in the lower-right corner of each photo's final visible area, formatted as `2026年10月3日`. Fit anchors the date to the photo edge. Fill anchors it to the cropped content area. A multi-photo layout draws a separate date inside each photo. Select **Convert to PDF** to preview the result. Changing the setting invalidates the cached PDF.
 
@@ -106,7 +106,7 @@ Automatic execution and **Print next batch** read the pixel dimensions of each o
 
 The setting uses actual pixel dimensions, including changes to the dimensions of an image a user has already rotated and saved. It does not interpret JPEG EXIF orientation or add a rotation step.
 
-## Duplex Binding Edges (Issue #129)
+## Duplex Binding Edges
 
 Standard printing, batch printing, reprints, and scheduled jobs support single-sided, long-edge duplex, and short-edge duplex. Multipart and JSON requests accept `sides` as `one-sided`, `two-sided-long-edge`, or `two-sided-short-edge`, matching the IPP `sides` attribute. Explicit `sides` takes precedence over the old boolean. Invalid values return 400. If `sides` is omitted, the server reads `duplex` or `isDuplex` for a scheduled update. True means long-edge duplex, and false means single-sided.
 

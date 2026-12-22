@@ -57,7 +57,7 @@ go work init ./cups-web ./docconvert ./docx2pdf-go
 
 ### 新增支持的打印机驱动
 
-细节与踩坑理由见 [driver-management.md](driver-management.md)，步骤如下：
+驱动管理见 [driver-management.md](driver-management.md)，步骤如下：
 
 1. **写安装脚本**：`scripts/driver/install-<name>.sh`。文件名里的 `<name>` 就是驱动的 canonical name，`Dockerfile` 的 `COPY scripts/driver/install-*.sh /opt/cups-drivers/scripts/` 会自动带上，无需改 Dockerfile。
 2. **遵守退出码约定**：`0` = 成功；**`3` = 当前架构不支持**（绝不能用 `exit 0` 糊过去，否则会写出 manifest、Web UI 假显示"已安装"）；其他非零 = 真失败。架构判断一律用 `dpkg --print-architecture`（**不要用 `dpkg-architecture`**，runtime 镜像没有 `dpkg-dev`）。
@@ -141,4 +141,4 @@ SELECT * FROM settings;
 - [Nuxt UI v4](https://ui.nuxt.com/)
 - [Tailwind CSS v4](https://tailwindcss.com/)
 - [Vue 3 文档](https://vuejs.org/)
-- [ofdrw](https://github.com/ofdrw/ofdrw)
+- [docconvert](https://github.com/hanxi/docconvert)

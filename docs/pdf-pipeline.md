@@ -1,4 +1,4 @@
-# PDF 处理流水
+# PDF 处理流程
 
 > 本文介绍打印与 PDF 处理流程。Web 使用 Go 和浏览器 WASM 转换文档。
 
@@ -34,4 +34,4 @@ Web 自定义字体通过 fontconfig 同步与刷新，不修改 Ghostscript 配
 
 ## HTTP 超时
 
-`cmd/server/main.go` 的 `http.Server` 配置为 `ReadTimeout = WriteTimeout = IdleTimeout = 120s`。之所以放宽到 2 分钟，是因为 `/api/convert` 与 `/api/print` 在移动端场景需要：上传 10MB+ 原图 → 服务端下采样/标准化 → 回传 PDF，整条链路在 4G 网络下 15s 远远不够（[Issue #22](https://github.com/hanxi/cups-web/issues/22)）。如果未来要对个别接口设置更激进的独立超时，建议用 `http.TimeoutHandler` 包住具体子路由，而不是再调低全局值。
+服务端读取、写入和空闲超时均为 120 秒。大文件上传或转换中断时，也请检查[反向代理](reverse-proxy.md)的请求体和超时限制。

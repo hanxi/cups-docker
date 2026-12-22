@@ -2,7 +2,7 @@
 
 简体中文 · [English](en/print-preset-api.md)
 
-`POST /api/print` 接受可选的 multipart 字段 `preset_name`。可以在网页「打印设置 → 预置」中保存参数，再让脚本用同一个账号的 API 密钥提交打印。浏览器会话同样支持，提交时沿用 `X-CSRF-Token` 规则。预置按账号查找，名称区分大小写并去掉首尾空白，访客账号无法使用。 [Issue #141](https://github.com/hanxi/cups-web/issues/141)
+`POST /api/print` 接受可选的 multipart 字段 `preset_name`。可以在网页「打印设置 → 预置」中保存参数，再让脚本用同一个账号的 API 密钥提交打印。浏览器会话同样支持，提交时沿用 `X-CSRF-Token` 规则。预置按账号查找，名称区分大小写并去掉首尾空白，访客账号无法使用。
 
 完整版的 `preprocess` 和 `preprocess_timeout` 仅作用于当前请求，不写入预置。Web Lite 只接收成品 PDF，传入 `preprocess=true` 会返回 HTTP 422。详见[上传预处理](upload-preprocess.md)。
 

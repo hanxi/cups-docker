@@ -1,0 +1,40 @@
+# Configuration and backups
+
+## Docker Compose
+
+Create `.env` next to the Compose file and run `docker compose up -d` after changes. Compose reads only the settings referenced in the file. Add other Web variables to `services.web.environment`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `WEB_PORT` | `1180` | Host port in the default Compose file, mapped to `8080` |
+| `CUPSADMIN` / `CUPSPASSWORD` | `print` / `print` | CUPS credentials. Change the password before starting |
+| `TZ` | `Asia/Shanghai` | Service time zone |
+| `CUPS_WEB_TAG` | File default | Version for both images. `CUPS_IMAGE` and `WEB_IMAGE` take precedence |
+
+## Web environment variables
+
+Defaults below apply to the standalone binary. Scanner settings apply only to deployments with local scanning.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `LISTEN_ADDR` | Web listen address | `:8080` |
+| `WASM_OFFLINE` | Block server downloads of the browser component. Manual upload stays available. | `false` |
+| `DB_PATH` | SQLite database path | `data/cups-web.db` |
+| `UPLOAD_DIR` | Directory for uploaded files | `uploads` |
+| `CUPS_HOST` | CUPS address | `localhost` |
+| `CUPS_SOCKET_PATH` | Absolute path to the CUPS Unix socket. Takes precedence over `CUPS_HOST` when set | Empty (TCP) |
+| `COOKIE_SECURE` | Session and CSRF cookie `Secure` flag. `auto` follows the request protocol. `true` always sets the flag. `false` always omits it | `auto` |
+| `TRUSTED_ORIGINS` | Comma-separated allowed origins such as `https://print.example.com`. Set when the origin check rejects a known deployment | Empty |
+| `PRINTER_HOST_ALLOWLIST` | Comma-separated printer URI host allowlist for SSRF protection | Empty (no allowlist) |
+| `PRINTER_BLOCK_PRIVATE` | Reject printer URIs that resolve to private addresses when `true` | `false` |
+| `SCAN_DIR` | Output directory for local scanning | `scans` |
+| `SCAN_DEVICES_CACHE_TTL` | Discovery cache lifetime. Nonpositive values disable caching | `60s` |
+| `FONTS_DIR` | Custom font directory. The container uses `/data/fonts`, backed by `./.data/fonts` | `/data/fonts` in the container or `data/fonts` on the host |
+
+`-addr` overrides `LISTEN_ADDR`. Set `PRINT_FONT_PATH` to a readable TrueType font. `DOCX_SHARE_UPLOADED_FONTS=true` lets browsers use uploaded fonts. Sharing is off by default.
+
+For sign-in settings, see [OIDC](oidc.md), [Passkey](passkey.md) and [reverse proxies](reverse-proxy.md).
+
+## Backups
+
+Before upgrading the default deployment, let jobs finish and stop the services. Back up `.etc` (queues and PPDs), `.drivers` (drivers), `.data` (database, fonts and conversion components), `.uploads` (print files) and `.env`. Restore them in place before starting. For bridge deployments, back up the named volumes listed in the Compose file.

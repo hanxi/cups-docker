@@ -2,7 +2,7 @@
 
 [简体中文](../print-preset-api.md) · English
 
-`POST /api/print` accepts an optional multipart field called `preset_name`. Save your settings under **Print settings → Presets** in the web interface, then submit jobs with an API key from the same account. Browser sessions also work with the usual `X-CSRF-Token` requirement. Preset names are case-sensitive and leading and trailing whitespace is removed. Presets belong to individual accounts, and guest accounts cannot use them. [Issue #141](https://github.com/hanxi/cups-web/issues/141)
+`POST /api/print` accepts an optional multipart field called `preset_name`. Save your settings under **Print settings → Presets** in the web interface, then submit jobs with an API key from the same account. Browser sessions also work with the usual `X-CSRF-Token` requirement. Preset names are case-sensitive and leading and trailing whitespace is removed. Presets belong to individual accounts, and guest accounts cannot use them.
 
 The full edition accepts `preprocess` and `preprocess_timeout` per request. These fields are excluded from presets. Web Lite requires a prepared PDF and returns HTTP 422 for `preprocess=true`. See [Upload preprocessing](upload-preprocess.md).
 

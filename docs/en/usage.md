@@ -1,0 +1,21 @@
+# Printing and scanning
+
+## Print a file
+
+1. Select a printer and upload a PDF, image, Office file, OFD document or text. The browser prepares one PDF for preview and printing.
+2. Check pagination, fonts and image placement. Choose paper, pages, copies and duplex settings from the queue’s [print options](printer-options.md).
+3. Submit the job. Save frequent settings as a preset for the browser or [API](print-preset-api.md).
+
+## Photos and schedules
+
+Arrange multiple photos per sheet. The full version keeps originals for layout changes on reprint. Lite stores the finished PDF.
+
+The full version supports scheduling. If a photo queue pauses, check which jobs reached the printer before resuming to avoid duplicates.
+
+## Scanning
+
+Local scanning requires the full binary with SANE and is unavailable in the separate Web container. Check discovery with `scanimage -L`, then choose the device, resolution and format. Confirm each flatbed page and download the PDF or images.
+
+## Administration
+
+Administrators manage users, fonts, print history and retention (`0` keeps records indefinitely). [Upload preprocessing](upload-preprocess.md) runs only on explicit request.

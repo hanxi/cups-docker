@@ -1,4 +1,4 @@
-# 架构与技术栈深度说明
+# 架构与技术栈
 
 > 本文介绍技术栈选型和外部依赖。本地构建见[开发约定](conventions.md)。
 
@@ -28,7 +28,7 @@
 | HEIC 兼容 | `heic2any` |
 | 包管理 | 本地开发推荐 Bun（`bun install` / `bun run dev`）；CI 与 Docker 镜像统一用 npm（`npm ci` + `npm run build`），以同时覆盖 `linux/arm/v7` 架构——Bun 官方不支持 32-bit ARM（见 [docker-build.md](docker-build.md)） |
 
-## 外部依赖及坑位
+## 外部依赖
 
 ### CUPS
 

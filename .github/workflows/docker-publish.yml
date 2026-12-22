@@ -174,7 +174,7 @@ jobs:
           id=$(docker run --rm -d -p 127.0.0.1::1180 cups-web-smoke:aio)
           trap 'docker stop "$id" >/dev/null' EXIT
           address=$(docker port "$id" 1180/tcp)
-          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 "http://$address/api/auth/config" |
+          curl -fsS --retry 30 --retry-connrefused --retry-all-errors --retry-delay 1 "http://$address/api/auth/config" |
             jq -e '.capabilities | .scanning and .driverManagement'
           docker exec "$id" lpstat -r
 

@@ -279,7 +279,6 @@ jobs:
       - test
       - smoke-aio
       - smoke-split
-    if: ${{ success() && (matrix.variant != 'web-lite' || github.ref_type != 'tag') }}
     strategy:
       fail-fast: false
       matrix:
@@ -378,6 +377,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build ${{ matrix.variant }} (multi-arch)
+        if: ${{ matrix.variant != 'web-lite' || github.ref_type != 'tag' }}
         uses: docker/build-push-action@v6
         with:
           context: ./

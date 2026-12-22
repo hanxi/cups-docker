@@ -53,3 +53,19 @@ docker compose up -d
 - [部署与迁移](docs/quick-start.md) · [飞牛 fnOS](docs/fnos.md) · [Windows 共享打印机](docs/windows-shared-printer.md)
 - [打印与扫描](docs/usage.md) · [驱动](docs/driver-management.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md)
 - [打印 API](docs/print-preset-api.md) · [MIT 许可证](LICENSE)
+
+## 商业定制
+
+如需定制 CUPS Web 功能或对接现有业务系统，请发邮件至 [im.hanxi@gmail.com](mailto:im.hanxi@gmail.com)，或加入[微信群](https://github.com/hanxi/cups-web/issues/36)联系群主。
+
+## 支持项目
+
+如果 CUPS Web 对你有帮助，欢迎在 GitHub 上点个 Star，也可以通过[爱发电](https://afdian.com/a/imhanxi)或扫描下方二维码赞助项目。
+
+<p align="center">
+  <img src="frontend/public/sponsor.png" alt="赞助二维码" width="300">
+</p>
+
+## GitHub Star 趋势
+
+[![CUPS Web 的 GitHub Star 数量变化曲线](https://star-history.dera.page/svg?repos=hanxi/cups-web&type=Date)](https://star-history.dera.page/#hanxi/cups-web&Date)

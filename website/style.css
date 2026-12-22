@@ -90,6 +90,7 @@ img { max-width: 100%; height: auto; vertical-align: middle; }
 .support-panel { min-width: 0; }
 .support-panel + .support-panel { padding-inline-start: clamp(24px, 4vw, 56px); border-inline-start: 1px solid var(--line); }
 .support-panel h2 { font-size: 1.4rem; letter-spacing: -.025em; }
+.support-panel a + h2 { margin-top: 24px; }
 .support-panel p { margin: 8px 0 12px; line-height: 1.6; color: var(--muted); }
 .support-panel a { font-weight: 650; }
 .support-donation { display: grid; grid-template-columns: minmax(0, 1fr) 248px; align-items: start; gap: 18px; }

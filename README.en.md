@@ -53,3 +53,19 @@ From another device, replace `localhost` with the server’s LAN address.
 - [Installation and migration](docs/en/quick-start.md) · [fnOS](docs/en/fnos.md) · [Windows shared printers](docs/en/windows-shared-printer.md)
 - [Printing and scanning](docs/en/usage.md) · [Drivers](docs/en/driver-management.md) · [Configuration](docs/en/configuration.md) · [FAQ](docs/en/faq.md)
 - [Print API](docs/en/print-preset-api.md) · [MIT license](LICENSE)
+
+## Commercial customization
+
+For custom CUPS Web features or integration with your existing systems, email [im.hanxi@gmail.com](mailto:im.hanxi@gmail.com) or join the [WeChat group](https://github.com/hanxi/cups-web/issues/36) and contact the group owner.
+
+## Support the project
+
+If you find CUPS Web useful, star it on GitHub or sponsor the project through [Afdian](https://afdian.com/a/imhanxi) or the QR code below.
+
+<p align="center">
+  <img src="frontend/public/sponsor.png" alt="Sponsorship QR code" width="300">
+</p>
+
+## GitHub Star History
+
+[![CUPS Web GitHub stars over time](https://star-history.dera.page/svg?repos=hanxi/cups-web&type=Date)](https://star-history.dera.page/#hanxi/cups-web&Date)

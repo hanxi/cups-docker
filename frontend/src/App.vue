@@ -14,7 +14,7 @@
           <LanguageSelect />
           <div class="hidden sm:flex items-center gap-2">
             <!-- 导航分段容器：与主 CTA 视觉区分。
-                 「打印 / 定时」对所有登录用户开放；「管理 / 驱动」仅管理员可见。 -->
+                 「打印 / 定时」对所有登录用户开放；「管理」按账号权限显示。 -->
             <div
               v-if="session"
               class="flex items-center gap-0.5 p-0.5 rounded-lg bg-elevated/60 border border-default"
@@ -51,37 +51,13 @@
                 @click="router.push('/passkeys')"
               > {{ t('ui.passkeys') }} </UButton>
               <UButton
-                v-if="canManageKeys"
-                :variant="route.path === '/api-keys' ? 'soft' : 'ghost'"
-                :color="route.path === '/api-keys' ? 'primary' : 'neutral'"
-                size="xs"
-                icon="i-lucide-key-round"
-                @click="router.push('/api-keys')"
-              > {{ t('ui.api_keys') }} </UButton>
-              <UButton
-                v-if="isAdmin"
-                :variant="route.path === '/admin' ? 'soft' : 'ghost'"
-                :color="route.path === '/admin' ? 'primary' : 'neutral'"
+                v-if="managementTabs.length"
+                :variant="inManagement ? 'soft' : 'ghost'"
+                :color="inManagement ? 'primary' : 'neutral'"
                 size="xs"
                 icon="i-lucide-settings"
                 @click="router.push('/admin')"
               > {{ t('ui.administration') }} </UButton>
-              <UButton
-                v-if="isAdmin && capabilities.driverManagement"
-                :variant="route.path === '/drivers' ? 'soft' : 'ghost'"
-                :color="route.path === '/drivers' ? 'primary' : 'neutral'"
-                size="xs"
-                icon="i-lucide-puzzle"
-                @click="router.push('/drivers')"
-              > {{ t('ui.drivers') }} </UButton>
-              <UButton
-                v-if="isAdmin"
-                :variant="route.path === '/fonts' ? 'soft' : 'ghost'"
-                :color="route.path === '/fonts' ? 'primary' : 'neutral'"
-                size="xs"
-                icon="i-lucide-type"
-                @click="router.push('/fonts')"
-              > {{ t('ui.fonts') }} </UButton>
             </div>
             <UButton
               v-if="session"
@@ -105,6 +81,21 @@
       </header>
       <div class="overflow-auto relative">
         <p v-if="componentLoading" role="status" class="px-4 py-2 text-sm bg-elevated">{{ t('ui.wasm_loading') }}</p>
+        <nav
+          v-if="inManagement"
+          :aria-label="t('ui.administration')"
+          class="flex flex-wrap gap-1 border-b border-default px-3 sm:px-4 md:px-6 py-2"
+        >
+          <UButton
+            v-for="tab in managementTabs"
+            :key="tab.name"
+            :to="{ name: tab.name }"
+            :icon="tab.icon"
+            :color="route.name === tab.name ? 'primary' : 'neutral'"
+            :variant="route.name === tab.name ? 'soft' : 'ghost'"
+            size="sm"
+          >{{ t(tab.label) }}</UButton>
+        </nav>
         <router-view :session="session" @login-success="onLogin" @logout="onLogout" />
       </div>
       <footer class="px-6 py-3 border-t border-default bg-default text-sm text-muted flex items-center justify-center gap-3 flex-wrap">
@@ -212,7 +203,22 @@ watch(isAdmin, async (admin, _, onCleanup) => {
 // 避免访客通过 UI 生成 key 后带出容器；页面本身有二次校验，这里只是隐入口。
 const canManageKeys = computed(() => session.value && session.value.username !== 'guest')
 
-// 移动端汉堡菜单项：导航项（仅 admin）与登出分成两组，组间自动加分隔线
+const managementTabs = computed(() => {
+  const tabs = []
+  if (isAdmin.value) {
+    tabs.push({ name: 'admin', label: 'ui.system_settings', icon: 'i-lucide-settings' })
+    tabs.push({ name: 'fonts', label: 'ui.fonts', icon: 'i-lucide-type' })
+    if (capabilities.driverManagement) {
+      tabs.push({ name: 'drivers', label: 'ui.drivers', icon: 'i-lucide-puzzle' })
+    }
+  }
+  if (canManageKeys.value) {
+    tabs.push({ name: 'api-keys', label: 'ui.api_keys', icon: 'i-lucide-key-round' })
+  }
+  return tabs
+})
+const inManagement = computed(() => managementTabs.value.some(tab => tab.name === route.name))
+
 const menuItems = computed(() => {
   const nav = []
   if (session.value) {
@@ -223,13 +229,8 @@ const menuItems = computed(() => {
   if (canManageKeys.value && authConfig.passkeyEnabled) {
     nav.push({ label: t('ui.passkeys'), icon: 'i-lucide-fingerprint', onSelect: () => router.push('/passkeys') })
   }
-  if (canManageKeys.value) {
-    nav.push({ label: t('ui.api_keys'), icon: 'i-lucide-key-round', onSelect: () => router.push('/api-keys') })
-  }
-  if (isAdmin.value) {
+  if (managementTabs.value.length) {
     nav.push({ label: t('ui.administration'), icon: 'i-lucide-settings', onSelect: () => router.push('/admin') })
-    if (capabilities.driverManagement) nav.push({ label: t('ui.drivers'), icon: 'i-lucide-puzzle', onSelect: () => router.push('/drivers') })
-    nav.push({ label: t('ui.fonts'), icon: 'i-lucide-type', onSelect: () => router.push('/fonts') })
   }
   const account = [{ label: t('ui.sign_out'), icon: 'i-lucide-log-out', onSelect: () => logout() }]
   return nav.length ? [nav, account] : [account]

@@ -43,6 +43,8 @@ docker compose up -d
 
 默认 AIO 在一个容器中运行 Web、CUPS 和 CUPS Agent，支持[驱动管理](docs/driver-management.md)、扫描和[添加 Windows 共享打印机](docs/windows-shared-printer.md)。正式版的 `latest` 与 `latest-aio` 指向同一镜像。需要分体部署或从旧版本迁移时，见[快速开始](docs/quick-start.md)。
 
+非访客用户可在「管理 → 密钥」创建个人 API 密钥。管理员还可在「管理」中调整系统设置、管理字体，并在部署支持时管理驱动。
+
 1. 打开 [CUPS 管理页](http://localhost:631/admin)，用 `print` 和设置的密码添加并共享打印机。
 2. 打开 [CUPS Web](http://localhost:1180)，首次用 `admin` / `admin` 登录并立即修改密码。选择打印机，上传一页 PDF，预览后[打印](docs/usage.md)。
 

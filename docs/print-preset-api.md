@@ -8,7 +8,7 @@
 
 ## 查找或创建预置
 
-将 `CUPS_WEB_URL` 设为 CUPS Web 实例的根地址，`CUPS_WEB_API_KEY` 设为在「密钥」页面为该账号创建的密钥。第一个请求返回当前账号的预置，包含 `name` 和 `settings`。第二个请求返回可用于 `printer` 和 `printerUri` 的打印机 `uri`。
+将 `CUPS_WEB_URL` 设为 CUPS Web 实例的根地址，`CUPS_WEB_API_KEY` 设为在「管理 → 密钥」页面为该账号创建的密钥。第一个请求返回当前账号的预置，包含 `name` 和 `settings`。第二个请求返回可用于 `printer` 和 `printerUri` 的打印机 `uri`。
 
 ```bash
 CUPS_WEB_URL='https://print.example.com'

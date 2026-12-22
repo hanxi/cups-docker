@@ -10,13 +10,13 @@ const routes = [
   { path: '/print', name: 'print', component: PrintView, meta: { requiresAuth: true } },
   { path: '/admin', name: 'admin', component: AdminView, meta: { requiresAuth: true, requiresAdmin: true } },
   {
-    path: '/fonts',
+    path: '/admin/fonts',
     name: 'fonts',
     component: () => import('../views/FontsView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true }
   },
   {
-    path: '/drivers',
+    path: '/admin/drivers',
     name: 'drivers',
     component: () => import('../views/DriversView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true }
@@ -40,7 +40,7 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
-    path: '/api-keys',
+    path: '/admin/api-keys',
     name: 'api-keys',
     component: () => import('../views/ApiKeysView.vue'),
     meta: { requiresAuth: true }
@@ -109,6 +109,11 @@ router.beforeEach(async (to, from, next) => {
 
   const required = { scheduled: 'scheduledPrinting', drivers: 'driverManagement', scan: 'scanning' }[to.name]
   if (required && !capabilities[required]) return next('/print')
+
+  if (to.name === 'api-keys' && cachedSession.username === 'guest') return next('/print')
+  if (to.name === 'admin' && cachedSession.role !== 'admin') {
+    return next(cachedSession.username === 'guest' ? '/print' : { name: 'api-keys' })
+  }
 
   // 需要管理员权限但不是管理员
   if (to.meta.requiresAdmin && cachedSession.role !== 'admin') {

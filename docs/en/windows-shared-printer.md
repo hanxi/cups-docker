@@ -34,7 +34,7 @@ if (-not (Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID
 
 Update the AIO image or both split images and use the [matching Compose files](quick-start.md). The CUPS image includes the SMB client. You do not need to start a Samba server or expose port 445 on the Docker host. For standalone Web with external CUPS, use section 4.
 
-1. Open CUPS Web over HTTPS or localhost. As an administrator, choose **Drivers → Add Windows shared printer**.
+1. Open CUPS Web over HTTPS or localhost. As an administrator, choose **Administration → Drivers → Add Windows shared printer**.
 2. Enter the connection details below. Enter the original password without URI encoding.
 3. Choose **Test connection**. CUPS Agent signs in to the specified share from the CUPS container without submitting a print job.
 4. Name the queue, search for `L380` and select a matching Linux driver. Narrow the search if you reach the 80-result limit. If the model is missing, [install the vendor driver](driver-management.md) and search again.

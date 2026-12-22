@@ -46,7 +46,7 @@ go work init ./cups-web ./docconvert ./docx2pdf-go
 
 1. 在 `frontend/src/views/` 新建 `.vue`，使用 Composition API
 2. 在 `frontend/src/router/index.js` 添加路由；若需鉴权用 `meta: { requiresAuth: true }`，管理员页加 `requiresAdmin: true`
-3. 在 `App.vue` 顶栏中按需加入导航入口（当前实现对 `admin` 角色显示「打印 / 驱动 / 管理」三个入口，桌面端是分段切换、移动端进汉堡菜单）
+3. 在 `App.vue` 中同步更新桌面顶栏与移动菜单。管理页面在 `managementTabs` 中按权限和部署能力显示。
 
 ### 新增支持的文件类型
 

@@ -29,7 +29,7 @@ At `http://server:631/admin`, sign in with the CUPS account, then add and share 
 
 Use matching Web and CUPS images. Keep the same `-f` argument for subsequent Compose commands.
 
-In AIO and split deployments, administrators can use **Drivers → Add Windows shared printer** to test SMB access, select a driver and add a queue. See the [Windows printer tutorial](windows-shared-printer.md).
+In AIO and split deployments, administrators can use **Administration → Drivers → Add Windows shared printer** to test SMB access, select a driver and add a queue. See the [Windows printer tutorial](windows-shared-printer.md).
 
 ## Connect to an existing CUPS server
 

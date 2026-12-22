@@ -44,7 +44,7 @@ Run `make test-docconvert-parity` from the CUPS Web root to check native and WAS
 
 1. Add a `.vue` single-file component to `frontend/src/views/` using the Composition API.
 2. Add a route in `frontend/src/router/index.js`. Use `meta: { requiresAuth: true }` for authenticated pages and add `requiresAdmin: true` for administrator pages.
-3. Add a navigation entry in the `App.vue` header when needed. The Print, Drivers, and Admin entries for administrators appear as segmented controls on desktop and in the hamburger menu on mobile.
+3. Keep the desktop header and mobile menu in sync in `App.vue`. Use `managementTabs` to show administration pages based on permissions and deployment capabilities.
 
 ### Add a Supported File Type
 

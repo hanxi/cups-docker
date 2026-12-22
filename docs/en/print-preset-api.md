@@ -8,7 +8,7 @@ The full edition accepts `preprocess` and `preprocess_timeout` per request. Thes
 
 ## Find or create a preset
 
-Set `CUPS_WEB_URL` to your CUPS Web instance and `CUPS_WEB_API_KEY` to a key created for the account on the **API keys** page. The first request lists the account's presets, including their `name` and `settings`. The second lists printer `uri` values for use in `printer` and `printerUri`.
+Set `CUPS_WEB_URL` to your CUPS Web instance and `CUPS_WEB_API_KEY` to a key created for the account under **Administration → API keys**. The first request lists the account's presets, including their `name` and `settings`. The second lists printer `uri` values for use in `printer` and `printerUri`.
 
 ```bash
 CUPS_WEB_URL='https://print.example.com'

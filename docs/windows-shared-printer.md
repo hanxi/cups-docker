@@ -34,7 +34,7 @@ if (-not (Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID
 
 更新到包含 SMB 后端的 AIO 镜像，或同时更新分体部署的 CUPS 和 Web 镜像。使用配套的 [Compose 配置](quick-start.md)。无需启动 Samba 文件服务器，也无需在 Docker 主机发布 445 端口。仅使用 Web 镜像连接外部 CUPS 时，请跳到第 4 节。
 
-1. 通过 HTTPS 或本机访问 CUPS Web，以管理员身份打开「驱动 → 添加 Windows 共享打印机」。
+1. 通过 HTTPS 或本机访问 CUPS Web，以管理员身份打开「管理 → 驱动 → 添加 Windows 共享打印机」。
 2. 填写下表中的连接信息。密码直接输入原文，无需拼接 URI 或手动编码。
 3. 点击「测试连接」。CUPS Agent 从 CUPS 容器访问指定共享，验证登录和共享访问，不会提交打印作业。
 4. 填写队列名，在驱动搜索框输入 `L380` 并点击「搜索」。选择与实机匹配的 Linux 驱动。最多返回 80 项，结果过多时请缩小搜索范围。找不到型号时先在[驱动管理](driver-management.md)安装厂商驱动，再重新搜索。

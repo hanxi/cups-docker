@@ -539,6 +539,11 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 
 	job, err := ipp.SendPrintJob(printer, f, mime, sess.Username, displayFilename, printOpts)
 	if err != nil {
+		if !ipp.IsSubmissionUncertain(err) && saveHistory && recordID > 0 {
+			_ = appStore.WithTx(r.Context(), false, func(tx *sql.Tx) error {
+				return store.UpdatePrintStatus(r.Context(), tx, recordID, "failed", "")
+			})
+		}
 		writeJSONError(w, http.StatusInternalServerError, "print error: "+err.Error())
 		return
 	}

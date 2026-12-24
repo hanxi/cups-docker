@@ -4,6 +4,25 @@
 
 这里记录已发布的正式版本。提交标题保留原文。
 
+## [v0.3.1](https://github.com/hanxi/cups-web/releases/tag/v0.3.1)
+
+2026-12-24
+
+[比较版本 · v0.3.0…v0.3.1](https://github.com/hanxi/cups-web/compare/v0.3.0...v0.3.1)
+
+### 问题修复
+
+- fix(frontend): 兼容缺少 DOCX 样式字体接口的转换组件 ([`9d3b5ef`](https://github.com/hanxi/cups-web/commit/9d3b5efc2074e25ae06c389543f25f30d34e6873))
+- fix(print): IPP 提交确定失败时把打印记录标为 failed (#153) ([`094dc95`](https://github.com/hanxi/cups-web/commit/094dc95e8516abb2f3d0dc48300572b7298c7032))
+
+### 维护
+
+- build: 固定 docconvert v0.2.1 ([`a7e6181`](https://github.com/hanxi/cups-web/commit/a7e61816426a184feccf490bbdc958b57f476d5a))
+- build: 升级 DOCX 渲染库 v0.1.1 修复页眉图片位置 ([`da7da1d`](https://github.com/hanxi/cups-web/commit/da7da1dcb60eade25f96bf07eeba53cd4c2625d1))
+- build: 升级 docconvert v0.2.0 与 DOCX 渲染库 v0.1.0 ([`5763a2c`](https://github.com/hanxi/cups-web/commit/5763a2c2806b52edb0e5e4ffde8eb89e8f5da045))
+- build: 升级 DOCX 渲染库以修复东亚空格和组合图形遮挡 ([`c28b850`](https://github.com/hanxi/cups-web/commit/c28b85052b665c07b163518b51ca5387c870df4c))
+- test(print): Web Lite 构建下跳过提交失败状态测试 (#154) ([`f0cef53`](https://github.com/hanxi/cups-web/commit/f0cef53f6d07ec1b34afca3ca384c9d338a42b57))
+
 ## [v0.3.0](https://github.com/hanxi/cups-web/releases/tag/v0.3.0)
 
 2026-12-22

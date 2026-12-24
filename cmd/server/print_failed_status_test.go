@@ -22,6 +22,7 @@ import (
 )
 
 func TestPrintSubmissionFailureMarksRecordFailed(t *testing.T) {
+	requireNativeDocumentPreparation(t)
 	t.Setenv("CUPS_SOCKET_PATH", "")
 	for _, tc := range []struct {
 		name       string

@@ -92,6 +92,10 @@ github.com/hanxi/docconvert v0.2.0 h1:YkA4XJgRiYNm56lZJQ9w3ILLm2/pgzfFzUiwC/G6S5
 github.com/hanxi/docconvert v0.2.0/go.mod h1:9D8oAjrWuDMYOVGT80d09obdhDzL+FqPD25swGjxKOw=
 github.com/hanxi/docconvert v0.2.1 h1:hNfhR8WUp0PDWt3ND4UJ8jmY4ZBSh1/QtijMcxC7yCs=
 github.com/hanxi/docconvert v0.2.1/go.mod h1:OHiQF86MrCPSnn7UMcR/y9ae7RMg7k1DKTUHZdpGnXs=
+github.com/hanxi/docconvert v0.3.0 h1:TFAhDfbgmaWksI2o7sF1ScvwKG4ASnUnsa8HfMVfsZ0=
+github.com/hanxi/docconvert v0.3.0/go.mod h1:OHiQF86MrCPSnn7UMcR/y9ae7RMg7k1DKTUHZdpGnXs=
+github.com/hanxi/docconvert v0.3.1 h1:aPvupuLyWXvTXug1/qjrQHjF0DxMvv0p9bRftUL55Pk=
+github.com/hanxi/docconvert v0.3.1/go.mod h1:OHiQF86MrCPSnn7UMcR/y9ae7RMg7k1DKTUHZdpGnXs=
 github.com/hanxi/docx2pdf-go v0.0.0-20261222023422-6e2f81884c0a h1:R/jSG+SQsWMRbTzc52kV6TGmEpbZZ11rAihQhTrnzqg=
 github.com/hanxi/docx2pdf-go v0.0.0-20261222023422-6e2f81884c0a/go.mod h1:FxoON6ct/TPQ6roVZ2wciVLXDeYlnlKtrANMNd2htq4=
 github.com/hanxi/docx2pdf-go v0.0.0-20261224064211-15205f8824a3 h1:R/lgCnFHTju8OoQy5CbWWRA3t2eiQh6boTfPJB2mfcQ=

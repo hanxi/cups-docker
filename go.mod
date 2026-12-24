@@ -51,7 +51,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gpdf-dev/gpdf v1.0.20 // indirect
 	github.com/h2non/filetype v1.1.3 // indirect
-	github.com/hanxi/docx2pdf-go v0.1.0 // indirect
+	github.com/hanxi/docx2pdf-go v0.1.1 // indirect
 	github.com/hhrutter/tiff v1.0.8 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/kovidgoyal/go-parallel v1.1.1 // indirect

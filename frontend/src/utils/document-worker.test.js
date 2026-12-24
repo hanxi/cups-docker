@@ -89,6 +89,16 @@ test('a failed font plan stops the batch before registering partial font data', 
   assert.equal(registered.length, 0)
 })
 
+test('缺少可选样式字体接口时仍能转换 DOCX', async () => {
+  const { load, registered, requests } = createWorker({
+    cupsWebDOCXStyleFonts: undefined,
+    cupsWebDOCXFontPlan: () => ({ families: [], substitutes: [] }),
+  })
+  await load(bytes, [{ format: 'docx', bytes }])
+  assert.deepEqual(requests, ['./docconvert/DejaVuSans.ttf?v=test'])
+  assert.deepEqual(registered.map(fonts => fonts.length), [0, 0])
+})
+
 test('minimal fonts use the mounted regular face and still resolve shared DOCX fonts', async () => {
   const { load, loadBold, requests, registered } = createWorker({
     cupsWebMinimalFonts: true,

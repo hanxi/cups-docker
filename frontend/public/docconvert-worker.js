@@ -77,10 +77,12 @@ async function mountDOCXFonts(regular) {
   if (fallback.length < 4 || new DataView(fallback.buffer).getUint32(0) !== 0x00010000) {
     throw new Error('Office fallback font is invalid')
   }
-  const { bold, italic } = self.cupsWebDOCXStyleFonts()
+  // 不同构建版本可能不提供可选样式字体接口，不能让它阻断转换。
+  const { bold, italic } = typeof self.cupsWebDOCXStyleFonts === 'function'
+    ? self.cupsWebDOCXStyleFonts() : {}
   mountFont(fallback, "/cups-web-fallback.ttf")
-  mountFont(bold, "/cups-web-bold.ttf")
-  mountFont(italic, "/cups-web-italic.ttf")
+  if (bold?.length) mountFont(bold, "/cups-web-bold.ttf")
+  if (italic?.length) mountFont(italic, "/cups-web-italic.ttf")
 }
 
 async function loadDocumentFonts(regular, files, localFiles = []) {

@@ -35,7 +35,7 @@
 # fail-fast：下载或 dpkg 任一步失败立即非零退出，避免发布镜像里缺少
 # 驱动却静默成功。
 # 升级版本：①在本仓库 cups-driver release 上传新版 tar.gz；②修改下方
-# KM_VERSION / KM_TARBALL / KM_MIRROR_URL 三个变量。
+# KM_VERSION / KM_TARBALL / KM_MIRROR_URL / KM_TARBALL_SHA256 四个变量。
 
 set -eo pipefail
 
@@ -68,6 +68,18 @@ esac
 KM_VERSION="1.0.0-1"
 KM_TARBALL="bizhub3000mfpdrvchn_${KM_VERSION}.tar.gz"
 KM_MIRROR_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/${KM_TARBALL}"
+# tarball 里的 .deb 会被 dpkg -i 以 root 安装，下载又经过第三方 GitHub 反代，
+# 所以必须按 SHA256 校验（由 github_download 强制，缺哈希直接拒绝下载）。
+KM_TARBALL_SHA256="c9f20bfb1062eee792834e3b32033f1b38689bfba7ef04b493370718d07cb7d6"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[konica-bizhub] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 # tarball 内 .deb 路径形如 bizhub3000mfpdrvchn_<ver>/<arch>/<deb>，
 # 用 find -name 按 .deb 文件名兜底定位，避免硬编码顶层目录路径。
@@ -83,7 +95,7 @@ cd "${BUILD_DIR}"
 
 echo "[konica-bizhub] arch=${ARCH} → ${KM_DEB_NAME}"
 echo "[konica-bizhub] downloading from mirror ${KM_MIRROR_URL}"
-curl -fL --retry 3 --retry-delay 3 -o "${KM_TARBALL}" "${KM_MIRROR_URL}"
+github_download "${KM_MIRROR_URL}" "${KM_TARBALL}" "${KM_TARBALL_SHA256}"
 
 mkdir -p extracted
 tar xzf "${KM_TARBALL}" -C extracted

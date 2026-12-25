@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,5 +152,82 @@ func TestComponentSettingsAndDownloadFailure(t *testing.T) {
 	check(c.ensure, "", 204)
 	if count.Load() != 2 {
 		t.Fatal("cache miss")
+	}
+}
+
+// A mirror that answers with an error page, a truncated body or the wrong bytes
+// must hand over to the next address instead of failing the install.
+func TestComponentMirrorFallback(t *testing.T) {
+	c, data := componentFixture(t)
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		switch r.URL.Path {
+		case "/mirror-a":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/mirror-b":
+			w.Write([]byte("wrong bytes"))
+		default:
+			w.Write(data)
+		}
+	}))
+	defer srv.Close()
+	c.client = srv.Client()
+	c.url = srv.URL + "/upstream"
+	c.urls = []string{srv.URL + "/mirror-a", srv.URL + "/mirror-b", c.url}
+	if err := c.acquire(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if !c.installed() {
+		t.Fatal("component was not installed from the last candidate")
+	}
+	if want := []string{"/mirror-a", "/mirror-b", "/upstream"}; !slices.Equal(seen, want) {
+		t.Fatalf("tried %v, want %v", seen, want)
+	}
+}
+
+func TestComponentURLs(t *testing.T) {
+	upstream := componentRelease + "docconvert-x.wasm.br"
+	t.Setenv("GITHUB_PROXY", "")
+	urls := componentURLs(upstream)
+	want := []string{"https://ghproxy.net/" + upstream, "https://gh-proxy.com/" + upstream, upstream}
+	if !slices.Equal(urls, want) {
+		t.Fatalf("default candidates = %v, want %v", urls, want)
+	}
+	t.Setenv("GITHUB_PROXY", "https://mirror.example.com/")
+	urls = componentURLs(upstream)
+	if len(urls) != 4 || urls[0] != "https://mirror.example.com/"+upstream || urls[3] != upstream {
+		t.Fatalf("custom proxy candidates = %v", urls)
+	}
+	for _, disabled := range []string{"off", "direct", "none", "OFF"} {
+		t.Setenv("GITHUB_PROXY", disabled)
+		if urls = componentURLs(upstream); len(urls) != 1 || urls[0] != upstream {
+			t.Fatalf("GITHUB_PROXY=%s candidates = %v", disabled, urls)
+		}
+	}
+	if urls = componentURLs("https://gdlp01.c-wss.com/driver.deb"); len(urls) != 1 {
+		t.Fatalf("vendor CDN must not get a mirror prefix: %v", urls)
+	}
+}
+
+func TestComponentStatusListsCandidates(t *testing.T) {
+	previous := appStore
+	appStore, _ = scheduledTestStore(t)
+	defer func() { appStore = previous }()
+	t.Setenv("GITHUB_PROXY", "")
+	c, _ := componentFixture(t)
+	c.url = componentRelease + "docconvert-x.wasm.br"
+	c.urls = componentURLs(c.url)
+	w := httptest.NewRecorder()
+	c.status(w, httptest.NewRequest("GET", "/api/admin/document-component", nil))
+	var body struct {
+		DownloadURL  string   `json:"downloadURL"`
+		DownloadURLs []string `json:"downloadURLs"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.DownloadURL != c.url || len(body.DownloadURLs) != 3 || body.DownloadURLs[2] != c.url {
+		t.Fatalf("status = %+v", body)
 	}
 }

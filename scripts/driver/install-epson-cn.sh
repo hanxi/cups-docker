@@ -12,7 +12,7 @@
 # 避免发布镜像里缺少国行驱动却静默成功。arm64/armhf 在脚本入口直接退出，
 # 不受影响。
 # 升级方法：把新版 .deb 上传到 https://github.com/hanxi/cups-web/releases 的
-# cups-driver tag，更新下方 DEB 变量即可。
+# cups-driver tag，更新下方 DEB 变量与**对应的 SHA256 常量**。
 
 set -eo pipefail
 
@@ -35,10 +35,22 @@ fi
 # ────────────────────────────────────────────────────────────────────
 EPSON_PROP_DRIVER_DEB="epson-inkjet-printer-201601w_1.0.1-1_amd64.deb"
 EPSON_PROP_UTILITY_DEB="epson-printer-utility_1.2.2-1_amd64.deb"
-EPSON_PROP_UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+# 两个 .deb 都会被 dpkg -i 以 root 装进系统，而下载会经过第三方 GitHub 反代，
+# 所以必须按 SHA256 校验（由 github_download 强制，缺哈希直接拒绝下载）。
+EPSON_PROP_DRIVER_SHA256="b281cb5775def2e9cade419ce430619e38563cd2b6bd2247745816299077281a"
+EPSON_PROP_UTILITY_SHA256="f0e1b61ef6beec5180f6cf31ffbb87f4831b81181ecface5e73d57037d914492"
 
 EPSON_DRV_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/${EPSON_PROP_DRIVER_DEB}"
 EPSON_UTIL_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/${EPSON_PROP_UTILITY_DEB}"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[epson-cn] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 # ────────────────────────────────────────────────────────────────────
 # 下载 & dpkg
@@ -49,14 +61,10 @@ trap 'rm -rf "${BUILD_DIR}"' EXIT
 cd "${BUILD_DIR}"
 
 echo "[epson-cn] downloading ${EPSON_DRV_URL}"
-wget --tries=3 --timeout=60 --retry-connrefused \
-     --user-agent="${EPSON_PROP_UA}" \
-     -O "${EPSON_PROP_DRIVER_DEB}" "${EPSON_DRV_URL}"
+github_download "${EPSON_DRV_URL}" "${EPSON_PROP_DRIVER_DEB}" "${EPSON_PROP_DRIVER_SHA256}"
 
 echo "[epson-cn] downloading ${EPSON_UTIL_URL}"
-wget --tries=3 --timeout=60 --retry-connrefused \
-     --user-agent="${EPSON_PROP_UA}" \
-     -O "${EPSON_PROP_UTILITY_DEB}" "${EPSON_UTIL_URL}"
+github_download "${EPSON_UTIL_URL}" "${EPSON_PROP_UTILITY_DEB}" "${EPSON_PROP_UTILITY_SHA256}"
 
 # ── 把 .deb 原件交给 driver-install 归档（包级持久化）────────────────────
 # 本脚本的临时目录会被 EXIT trap 删掉，不交接的话重启后无从重装。而驱动本体的

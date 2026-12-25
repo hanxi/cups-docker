@@ -28,7 +28,8 @@
 # 与 install-escpr2.sh / install-konica-bizhub.sh 同模式：只从本仓库自维护的
 # GitHub Releases 镜像（tag = cups-driver）下载，避免 HP 官方下载链路在 CI 里
 # 的不稳定性。fail-fast：下载失败立即非零退出。
-# 升级/替换固件：在本仓库 cups-driver release 上传新版文件，修改下方 URL。
+# 下载走 github-download.sh（GitHub 反代镜像优先 + 强制 SHA256）；升级/替换固件
+# 时必须同步更新 FW_SHA256。
 #
 # ────────────────────────────────────────────────────────────────────
 # A4-default PPD 的来由（issue #48）
@@ -55,6 +56,9 @@ set -eo pipefail
 # ────────────────────────────────────────────────────────────────────
 FW_FILENAME="sihp1020.dl"
 FW_MIRROR_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/${FW_FILENAME}"
+# 固件会被 udev / hp-firmware-monitor 直接写进打印机，下载又经过第三方 GitHub
+# 反代，所以必须按 SHA256 校验（由 github_download 强制，缺哈希直接拒绝下载）。
+FW_SHA256="c14fdf0af84d1df40545eef7c7d4e2e07dd58fe933e14cc7c29697209e87cd01"
 # foo2zjs 上游 hplj1000 脚本（PPD/HP-LaserJet_1020.ppd 配套的 hotplug loader，
 # 在 Debian 下被 dh_link 重命名为 /usr/lib/udev/hplj1020）写死 FWDIR=/lib/firmware/hp。
 # Debian 的 printer-driver-foo2zjs 包预留了空 /usr/lib/firmware/hp/（与 /lib/firmware/hp/
@@ -80,19 +84,22 @@ PPD_SEARCH_DIRS=(
     /usr/share/ppd
 )
 
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[hp-laserjet1020] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
+
 # ────────────────────────────────────────────────────────────────────
 # 下载 & 安装固件
 # ────────────────────────────────────────────────────────────────────
 mkdir -p "${FW_INSTALL_DIR}"
 
 echo "[hp-laserjet1020] downloading firmware from ${FW_MIRROR_URL}"
-curl -fL --retry 3 --retry-delay 3 -o "${FW_INSTALL_DIR}/${FW_FILENAME}" "${FW_MIRROR_URL}"
-
-# 校验文件非空
-if [ ! -s "${FW_INSTALL_DIR}/${FW_FILENAME}" ]; then
-    echo "[hp-laserjet1020] FATAL: downloaded firmware file is empty"
-    exit 1
-fi
+github_download "${FW_MIRROR_URL}" "${FW_INSTALL_DIR}/${FW_FILENAME}" "${FW_SHA256}"
 
 echo "[hp-laserjet1020] installed firmware: ${FW_INSTALL_DIR}/${FW_FILENAME} ($(wc -c < "${FW_INSTALL_DIR}/${FW_FILENAME}") bytes)"
 

@@ -8,7 +8,10 @@
 # issue #43。源码来自 https://github.com/itapplication/Canon-LBP2900B
 #
 # ⚠️ 下载策略：
-# 该仓库无 release/tag，直接从 GitHub 下载 master 分支的 tarball。
+# 该仓库无 release/tag，源码固定到下方 CANON_CAPT_COMMIT（不跟 master 漂移：
+# 上游一旦 push，master tarball 的 SHA256 就会失效，强制校验反而会让安装失败）。
+# 下载走 github-download.sh（GitHub 反代镜像优先 + 强制 SHA256）；升级 commit
+# 时必须同步更新 CANON_CAPT_SHA256。
 # 如果上游仓库不可用或代码发生破坏性变更导致编译失败，脚本以非零退出码结束
 # （fail-fast），避免发布镜像里缺少该驱动却静默成功。
 
@@ -55,7 +58,19 @@ fi
 # 配置
 # ────────────────────────────────────────────────────────────────────
 CANON_CAPT_REPO="https://github.com/itapplication/Canon-LBP2900B"
-CANON_CAPT_BRANCH="master"
+# 固定 commit（master 当前 HEAD，2026-12 校对）；换 commit 时同步更新 SHA256。
+CANON_CAPT_COMMIT="2cec377a1d1ac302e66811c23a0f32372405e311"
+CANON_CAPT_SHA256="f34899569b140121ecfad8172a47424a02f0d042b026838f8a0cc46771962907"
+CANON_CAPT_URL="${CANON_CAPT_REPO}/archive/${CANON_CAPT_COMMIT}.tar.gz"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[canon-capt] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 # ────────────────────────────────────────────────────────────────────
 # 下载 & 编译
@@ -64,9 +79,8 @@ BUILD_DIR="$(mktemp -d /tmp/canon-capt-build.XXXXXX)"
 
 cd "${BUILD_DIR}"
 
-echo "[canon-capt] downloading source from ${CANON_CAPT_REPO} (branch: ${CANON_CAPT_BRANCH})"
-curl -fL --retry 3 --retry-delay 3 -o capt.tar.gz \
-    "${CANON_CAPT_REPO}/archive/refs/heads/${CANON_CAPT_BRANCH}.tar.gz"
+echo "[canon-capt] downloading source from ${CANON_CAPT_URL}"
+github_download "${CANON_CAPT_URL}" capt.tar.gz "${CANON_CAPT_SHA256}"
 
 mkdir src && cd src
 tar xzf ../capt.tar.gz --strip-components=1

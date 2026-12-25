@@ -28,7 +28,9 @@
         <div class="border-t border-default pt-3 space-y-2">
           <p class="text-sm">{{ t('ui.wasm_help') }}</p>
           <div class="flex flex-wrap items-center gap-4">
-            <a :href="info.downloadURL" class="text-primary underline text-sm" target="_blank" rel="noopener noreferrer">
+            <USelect v-model="selectedURL" :items="downloadOptions" value-key="value" label-key="label" class="w-56"
+              :aria-label="t('ui.wasm_source')" />
+            <a :href="selectedURL || info.downloadURL" class="text-primary underline text-sm" target="_blank" rel="noopener noreferrer">
               {{ t('ui.wasm_link') }}
             </a>
             <input ref="picker" type="file" accept=".br" hidden @change="upload" />
@@ -46,7 +48,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiFetch } from '../utils/api.js'
 import { formatFileSize } from '../utils/format.js'
@@ -56,6 +58,22 @@ const picker = ref(null)
 const info = ref(null)
 const error = ref('')
 const busy = ref('')
+const selectedURL = ref('')
+
+// Mirrors first, upstream last, exactly as the server would try them. Older
+// servers only send downloadURL, which still yields a single choice.
+const downloadOptions = computed(() => {
+  const urls = info.value?.downloadURLs?.length ? info.value.downloadURLs : [info.value?.downloadURL].filter(Boolean)
+  return urls.map(url => ({ value: url, label: hostOf(url) }))
+})
+
+function hostOf(url) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
 
 async function request(action, options = {}) {
   if (busy.value) return
@@ -66,7 +84,13 @@ async function request(action, options = {}) {
     const response = await apiFetch('/api/admin/document-component' + suffix, options)
     if (response.status === 422) error.value = t('ui.wasm_wrong')
     else if (!response.ok) error.value = t('ui.wasm_failed')
-    else info.value = await response.json()
+    else {
+      info.value = await response.json()
+      // Keep a manual choice across refreshes; only fall back when it vanished.
+      if (!downloadOptions.value.some(option => option.value === selectedURL.value)) {
+        selectedURL.value = downloadOptions.value[0]?.value || ''
+      }
+    }
   } catch {
     error.value = t('ui.wasm_failed')
   } finally {

@@ -6,7 +6,9 @@
 
 The server downloads only the matching `docconvert-<sha256>.wasm.br` from the [component release](https://github.com/hanxi/cups-web/releases/tag/wasm-components). The document stays in the browser during installation. Concurrent requests share a download. Allow up to 90 seconds for installation before the conversion timeout starts. Automatic retries pause for 30 seconds after failure.
 
-Under **Administration → Browser document conversion**, install in advance, disable automatic downloads or use the download link beside the upload button. For an isolated network, open the link on a connected machine and transfer the original compressed file. Set `WASM_OFFLINE=true` to block all server downloads of this component. Manual upload remains available. Configure the reverse proxy to allow the displayed upload size and installation time.
+Download addresses are tried in the order `GITHUB_PROXY` → `ghproxy.net` → `gh-proxy.com` → GitHub upstream, one attempt each. A size or SHA-256 mismatch moves on to the next address.
+
+Under **Administration → Browser document conversion**, install in advance, disable automatic downloads, or pick a working address in the list beside the upload button. For an isolated network, open the address on a connected machine and transfer the original compressed file. Set `WASM_OFFLINE=true` to block all server downloads of this component. Manual upload remains available. Configure the reverse proxy to allow the displayed upload size and installation time.
 
 Both installation paths check the exact size and SHA-256 against the embedded manifest before an atomic rename. Keep `components/docconvert/<sha256>/` beside the SQLite database on persistent storage. Old versions remain available for rollbacks. Remove obsolete directories only after retiring the corresponding builds. If conversion is unavailable, Web asks before uploading a source document for server processing. Lite accepts prepared PDFs only.
 

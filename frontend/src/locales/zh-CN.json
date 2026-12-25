@@ -26,6 +26,7 @@
     "wasm_install": "立即安装",
     "wasm_help": "离线安装时，请从下方链接下载与当前版本匹配的文件，直接上传，无需解压。",
     "wasm_link": "下载当前版本的 WASM 文件（.wasm.br）",
+    "wasm_source": "下载地址",
     "wasm_upload": "上传离线组件",
     "wasm_no_manifest": "当前构建未提供组件信息，请重新打包前端。",
     "wasm_wrong": "文件大小或 SHA-256 不匹配，请上传链接对应的原始文件。",

@@ -19,6 +19,7 @@ Defaults below apply to the standalone binary. Scanner settings apply only to de
 | --- | --- | --- |
 | `LISTEN_ADDR` | Web listen address | `:8080` |
 | `WASM_OFFLINE` | Block server downloads of the browser component. Manual upload stays available. | `false` |
+| `GITHUB_PROXY` | Reverse-proxy prefix for GitHub assets (browser component, driver install scripts, the CUPS source fetched during the image build), such as `https://mirror.example.com`, placed in front of the original address. `off` / `direct` / `none` uses GitHub upstream only. For the image build pass it with `docker build --build-arg GITHUB_PROXY=…` | Empty (built-in ghproxy.net → gh-proxy.com → upstream) |
 | `DB_PATH` | SQLite database path | `data/cups-web.db` |
 | `UPLOAD_DIR` | Directory for uploaded files | `uploads` |
 | `CUPS_HOST` | CUPS address | `localhost` |

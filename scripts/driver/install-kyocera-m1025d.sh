@@ -14,7 +14,7 @@
 #   Kyocera_FS-1025MFPGDI.ppd         打印 PPD（MIT，原样再分发）
 #   rastertokpsl                      CUPS raster filter
 # 升级版本时：① 重新打包 zip 上传到 cups-driver release；② 同步更新下面
-# DRIVER_ZIP_MD5 与四个文件的 MD5 常量。
+# DRIVER_ZIP_SHA256 与四个文件的 MD5 常量。
 #
 # ────────────────────────────────────────────────────────────────────
 # 为什么必须重打包 deb（2026-12 实测，Debian 13 + sane-backends 1.2.1）
@@ -68,8 +68,20 @@ fi
 # 配置（升级版本时同步更新这一组）
 # ────────────────────────────────────────────────────────────────────
 DRIVER_ZIP="kyocera-m1025d-driver.zip"
-DRIVER_ZIP_MD5="b5b49beb52fd2bd38c3a2dc88642e5ec"
+# zip 里的 deb 会被 dpkg -i 以 root 安装，下载又经过第三方 GitHub 反代，所以按
+# SHA256 校验（由 github_download 强制，缺哈希直接拒绝下载）。zip 内部四个文件
+# 仍各留一份 MD5：它们参与重打包流程，MD5 能直接定位"哪个文件换了"。
+DRIVER_ZIP_SHA256="caf2d9a8fb6540a9344028bc929ccc3630e79bfdb2861cf3689d42f35787ca27"
 MIRROR_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/${DRIVER_ZIP}"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[kyocera-m1025d] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 DEB_NAME="kyocera-sane_2.2.1511_amd64.deb"
 DEB_MD5="6bf1b5f36e933356023d3d8945f305c2"
@@ -166,8 +178,7 @@ _verify_md5() {
 # 下载 & 解压 & 校验
 # ────────────────────────────────────────────────────────────────────
 echo "[kyocera-m1025d] downloading from mirror ${MIRROR_URL}"
-curl -fL --retry 3 --retry-delay 3 -o "${BUILD_DIR}/${DRIVER_ZIP}" "${MIRROR_URL}"
-_verify_md5 "${BUILD_DIR}/${DRIVER_ZIP}" "${DRIVER_ZIP_MD5}"
+github_download "${MIRROR_URL}" "${BUILD_DIR}/${DRIVER_ZIP}" "${DRIVER_ZIP_SHA256}"
 
 # -j 忽略 zip 内目录结构；精确点名四个文件，缺任何一个 unzip 都会非零退出。
 unzip -j -o "${BUILD_DIR}/${DRIVER_ZIP}" \

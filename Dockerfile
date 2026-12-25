@@ -136,16 +136,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libusb-1.0-0-dev \
       zlib1g-dev \
       wget \
-      # install-cups.sh 用 wget 从 GitHub Releases 下载 CUPS tarball，必须有 CA 根证书才能
-      # 校验 TLS；debian:trixie-slim 默认不带 ca-certificates，缺失时 wget 直接以退出码 5
-      # （SSL verification failure）失败，脚本的 set -euo pipefail 会把整个构建带崩（CI 报
-      # "install-cups.sh ... exit code: 5"）。旧的单阶段 cups/Dockerfile 因为运行时依赖里
-      # 已经包含它才没暴露这个问题，拆成独立 builder 阶段后必须显式声明——请勿删除。
+      # install-cups.sh 通过 github-download.sh 下载 CUPS tarball（本阶段没有 curl，
+      # 库会回退到 wget），必须有 CA 根证书才能校验 TLS；debian:trixie-slim 默认不带
+      # ca-certificates，缺失时 wget 直接以退出码 5（SSL verification failure）失败，
+      # 脚本的 set -euo pipefail 会把整个构建带崩（CI 报 "install-cups.sh ... exit
+      # code: 5"）。旧的单阶段 cups/Dockerfile 因为运行时依赖里已经包含它才没暴露这个
+      # 问题，拆成独立 builder 阶段后必须显式声明——请勿删除。
       ca-certificates \
       cups-daemon \
       cups-filters \
       dpkg-dev \
     && rm -rf /var/lib/apt/lists/*
+# 构建期下载 CUPS 源码同样走 GitHub 反代：
+#   docker build --build-arg GITHUB_PROXY=https://mirror.example.com .
+# 不传就用内置公共镜像（ghproxy.net → gh-proxy.com）加上游兜底。
+ARG GITHUB_PROXY=""
+ENV GITHUB_PROXY=${GITHUB_PROXY}
+# 公共下载库：install-cups.sh 用 BASH_SOURCE 定位并 source 它（镜像优先 + 强制 SHA256）。
+COPY scripts/driver/github-download.sh /tmp/github-download.sh
 COPY scripts/build/install-cups.sh /tmp/install-cups.sh
 RUN chmod +x /tmp/install-cups.sh && bash /tmp/install-cups.sh
 # 将源码编译出的 CUPS 二进制打包成 tar，运行时阶段解包覆盖 apt 版。
@@ -392,6 +400,9 @@ RUN cp -rp /etc/cups /etc/cups-bak
 # ────────────────────────────────────────────────────────────────
 # Copy driver install scripts (NOT executed at build time — users install on demand)
 COPY scripts/driver/install-*.sh /opt/cups-drivers/scripts/
+# GitHub 下载公共库：install-*.sh 用 BASH_SOURCE 定位并 source 它（镜像优先 + 强制
+# SHA256 校验）。缺这个文件时相关驱动会直接报错退出，不会静默直连上游。
+COPY scripts/driver/github-download.sh /opt/cups-drivers/scripts/
 # 驱动专属卸载钩子（可选，见 driver-remove.sh 的钩子段落）：厂商 postinst 现建、
 # 不归 dpkg 管的产物由 remove-<name>.sh 兜底清理。
 COPY scripts/driver/remove-*.sh /opt/cups-drivers/scripts/

@@ -117,6 +117,68 @@
       </div>
     </UCard>
 
+    <UCard v-if="catalog.length">
+      <template #header>
+        <div class="flex items-center gap-2">
+          <UIcon name="i-lucide-cloud-download" class="w-5 h-5 text-primary" />
+          <h2 class="text-xl font-bold">{{ t('ui.open_source_fonts') }}</h2>
+        </div>
+      </template>
+
+      <div class="space-y-3">
+        <p class="text-sm text-muted">{{ t('ui.open_source_fonts_desc') }}</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div
+            v-for="entry in catalog"
+            :key="entry.id"
+            class="rounded-lg border border-default bg-elevated/40 p-3 space-y-2"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-medium text-sm sm:text-base truncate">{{ entry.name }}</div>
+                <div class="text-xs text-muted font-mono truncate">
+                  {{ entry.fileName }} · {{ formatFileSize(entry.sizeBytes) }}
+                </div>
+              </div>
+              <UBadge v-if="entry.installed" color="success" variant="subtle" size="xs">
+                {{ t('ui.font_missing_installed') }}
+              </UBadge>
+            </div>
+            <div class="text-xs text-muted break-words">
+              {{ t('ui.font_license') }}: {{ entry.license }}
+            </div>
+            <div v-if="entry.substitutes?.length" class="text-xs text-muted break-words">
+              {{ t('ui.font_substitutes') }}: {{ entry.substitutes.join(', ') }}
+            </div>
+            <div class="flex items-center gap-2">
+              <UButton
+                v-if="!entry.installed"
+                size="xs"
+                color="primary"
+                icon="i-lucide-download"
+                :loading="installingId === entry.id"
+                :disabled="!!installingId"
+                @click="installCatalogFont(entry)"
+              >
+                {{ t('ui.font_missing_install') }}
+              </UButton>
+              <UButton
+                size="xs"
+                variant="outline"
+                color="neutral"
+                icon="i-lucide-external-link"
+                :to="entry.downloadUrl"
+                target="_blank"
+                rel="noopener"
+              >
+                {{ t('ui.font_missing_download') }}
+              </UButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    </UCard>
+
     <UModal :title="t('ui.confirm_delete_font')" v-model:open="showDeleteFontModal">
       <template #content>
         <div class="p-6 space-y-4">
@@ -157,6 +219,8 @@ const deletingFont = ref(false)
 const pendingDeleteFont = ref(null)
 const showDeleteFontModal = ref(false)
 const fontFileInput = ref(null)
+const catalog = ref([])
+const installingId = ref('')
 
 const fontColumns = computed(() => ([
   { accessorKey: 'name', header: t('ui.font_name') },
@@ -296,7 +360,44 @@ async function refreshFonts() {
   }
 }
 
+async function loadCatalog() {
+  try {
+    const resp = await fetch('/api/fonts/catalog', { credentials: 'include' })
+    if (!resp.ok) return
+    catalog.value = await resp.json()
+  } catch (err) {
+    console.error('Failed to load open-source fonts:', err)
+  }
+}
+
+// 服务端下载并安装开源字体，安装后下一次转换即用它替代缺失的商业字体。
+async function installCatalogFont(entry) {
+  installingId.value = entry.id
+  try {
+    const resp = await fetch('/api/fonts/install', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-CSRF-Token': getCSRF(),
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ id: entry.id })
+    })
+    if (!resp.ok) {
+      const msg = await readError(resp)
+      toast.add({ title: t('ui.font_missing_install_failed'), description: msg, color: 'error', icon: 'i-lucide-x-circle' })
+      if (resp.status === 401) emit('logout')
+      return
+    }
+    toast.add({ title: t('ui.font_install_success'), color: 'success', icon: 'i-lucide-check-circle' })
+    await Promise.all([loadCatalog(), loadFonts()])
+  } finally {
+    installingId.value = ''
+  }
+}
+
 onMounted(() => {
   loadFonts()
+  loadCatalog()
 })
 </script>

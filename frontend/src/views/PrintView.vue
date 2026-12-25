@@ -409,7 +409,8 @@
     <FontMissingModal
       v-model:open="showFontMissingModal"
       :missing-fonts="missingFontsList"
-      @proceed="onProceedFontSubstitution"
+      :retry-key="fontRetryKey"
+      @retry="onFontMissingRetry"
     />
   </div>
 </template>
@@ -517,29 +518,35 @@ const allowFontFallback = ref(false)
 
 const showFontMissingModal = ref(false)
 const missingFontsList = ref([])
+const fontRetryKey = ref('ui.font_missing_reconvert')
 let pendingFontAction = null
 
-async function parseResponseError(resp) {
+// 转换不再因缺失字体中断：服务端用替代字体出图，并把缺失的字体名放在
+// X-Missing-Fonts（base64 JSON）里，弹窗据此提供一键安装与重新转换。
+function readMissingFontsHeader(resp) {
+  const raw = resp?.headers?.get?.('X-Missing-Fonts')
+  if (!raw) return []
   try {
-    const text = await resp.clone().text()
-    const data = JSON.parse(text)
-    if (data?.code === 'MISSING_FONTS') {
-      return { isMissingFonts: true, missingFonts: data.missingFonts || [] }
-    }
-  } catch {}
-  return { isMissingFonts: false }
+    const bytes = Uint8Array.from(atob(raw), char => char.charCodeAt(0))
+    const names = JSON.parse(new TextDecoder().decode(bytes))
+    return Array.isArray(names) ? names.filter(name => typeof name === 'string' && name.trim()) : []
+  } catch {
+    return []
+  }
 }
 
-async function onProceedFontSubstitution(always) {
-  if (always) {
-    allowFontFallback.value = true
-    rememberPrintSettings()
-  }
-  if (pendingFontAction) {
-    const action = pendingFontAction
-    pendingFontAction = null
-    await action()
-  }
+function reportMissingFonts(names, retry, retryKey = 'ui.font_missing_reconvert') {
+  if (!names || !names.length) return
+  missingFontsList.value = names
+  fontRetryKey.value = retryKey
+  pendingFontAction = retry
+  showFontMissingModal.value = true
+}
+
+async function onFontMissingRetry() {
+  const action = pendingFontAction
+  pendingFontAction = null
+  if (action) await action()
 }
 
 // ─── 打印参数记忆与预置（issue #128） ─────────────────────
@@ -1333,6 +1340,7 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
   let successCount = 0
   let failCount = 0
   let photoPreparationApproved = false
+  const batchMissingFonts = new Set()
 
   for (let i = startIndex; i < batchFiles.value.length && version === imageConversionVersion; i++) {
     batchProgress.value.current = i + 1
@@ -1378,19 +1386,9 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
           const convertResp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal: controller.signal }, () => emit('logout'))
           if (version !== imageConversionVersion) break
           if (!convertResp.ok) {
-            if (convertResp.status === 422) {
-              const errInfo = await parseResponseError(convertResp)
-              if (version !== imageConversionVersion) break
-              if (errInfo.isMissingFonts) {
-                missingFontsList.value = errInfo.missingFonts
-                pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
-                showFontMissingModal.value = true
-                batchPrinting.value = false
-                return
-              }
-            }
             throw new Error(await readError(convertResp))
           }
+          for (const name of readMissingFontsHeader(convertResp)) batchMissingFonts.add(name)
           const blob = await convertResp.blob()
           if (version !== imageConversionVersion) break
           fileToSend = new File([blob], file.name.replace(/\.[^/.]+$/, '') + '.pdf', { type: 'application/pdf' })
@@ -1501,19 +1499,12 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
 
       const resp = await apiFetch('/api/print', { method: 'POST', body: form }, () => emit('logout'))
       if (!resp.ok) {
-        if (resp.status === 422) {
-          const errInfo = await parseResponseError(resp)
-          if (errInfo.isMissingFonts) {
-            missingFontsList.value = errInfo.missingFonts
-            if (version !== imageConversionVersion) break
-            pendingFontAction = () => version === imageConversionVersion && uploadAndPrintBatch(true, i)
-            showFontMissingModal.value = true
-            batchPrinting.value = false
-            return
-          }
-        }
         throw new Error(await readError(resp))
       }
+      try {
+        const info = await resp.json()
+        for (const name of info?.missingFonts || []) batchMissingFonts.add(name)
+      } catch { /* 非 JSON 响应无需提示字体 */ }
       successCount++
     } catch (e) {
       if (version !== imageConversionVersion) break
@@ -1535,6 +1526,9 @@ async function uploadAndPrintBatch(forceAllowFallback = false, startIndex = 0) {
   }
   batchPrinting.value = false
   batchProgress.value = { current: 0, total: 0 }
+  if (batchMissingFonts.size) {
+    reportMissingFonts([...batchMissingFonts], () => uploadAndPrintBatch(false, 0), 'ui.font_missing_reprint')
+  }
 }
 
 // 通过后端 /api/convert 将单或多张图片合成为单个 PDF。
@@ -1626,16 +1620,10 @@ async function convertOfficeToPdf(file, forceAllowFallback, signal) {
   }
   const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
   if (!resp.ok) {
-    if (resp.status === 422) {
-      const errInfo = await parseResponseError(resp)
-      if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
-        missingFontsList.value = errInfo.missingFonts
-        pendingFontAction = () => selectedFile.value === file && convertToPdf(true, file)
-        showFontMissingModal.value = true
-        throw new Error('MISSING_FONTS_HALT')
-      }
-    }
     throw new Error(await readError(resp))
+  }
+  if (!signal.aborted && selectedFile.value === file) {
+    reportMissingFonts(readMissingFontsHeader(resp), () => selectedFile.value === file && convertToPdf(false, file))
   }
   return resp.blob()
 }
@@ -1710,7 +1698,7 @@ async function convertToPdf(forceAllowFallback = false, approvedOriginal = null)
     converted.value = true
     toast.add({ title: t('ui.conversion_complete'), color: 'success', icon: 'i-lucide-check-circle' })
   } catch (e) {
-    if (conversionVersion === imageConversionVersion && e.message !== 'MISSING_FONTS_HALT') {
+    if (conversionVersion === imageConversionVersion) {
       toast.add({ title: t('ui.conversion_failed'), description: e.message, color: 'error', icon: 'i-lucide-x-circle' })
     }
   } finally {
@@ -1725,16 +1713,10 @@ async function repairPDFOnServer(file, forceAllowFallback, signal) {
   fd.append('normalize', 'true')
   if (forceAllowFallback || allowFontFallback.value) fd.append('allow_font_fallback', 'true')
   const resp = await apiFetch('/api/convert', { method: 'POST', body: fd, signal }, () => emit('logout'))
-  if (resp.status === 422) {
-    const errInfo = await parseResponseError(resp)
-    if (errInfo.isMissingFonts && !signal.aborted && selectedFile.value === file) {
-      missingFontsList.value = errInfo.missingFonts
-      pendingFontAction = () => selectedFile.value === file && repairPDF(true, file)
-      showFontMissingModal.value = true
-      return null
-    }
-  }
   if (!resp.ok) throw new Error(await readError(resp))
+  if (!signal.aborted && selectedFile.value === file) {
+    reportMissingFonts(readMissingFontsHeader(resp), () => selectedFile.value === file && repairPDF(false, file))
+  }
   return resp.blob()
 }
 
@@ -2019,18 +2001,12 @@ async function uploadAndPrint(forceAllowFallback = false) {
       body: form
     }, () => emit('logout'))
     if (!resp.ok) {
-      if (resp.status === 422) {
-        const errInfo = await parseResponseError(resp)
-        if (errInfo.isMissingFonts) {
-          missingFontsList.value = errInfo.missingFonts
-          pendingFontAction = () => uploadAndPrint(true)
-          showFontMissingModal.value = true
-          return
-        }
-      }
       throw new Error(await readError(resp))
     }
     const j = await resp.json()
+    if (Array.isArray(j.missingFonts) && j.missingFonts.length) {
+      reportMissingFonts(j.missingFonts, () => uploadAndPrint(false), 'ui.font_missing_reprint')
+    }
     toast.add({
       title: t('ui.print_job_submitted'),
       description: t('ui.job_id_pages', { p0: j.jobId || '—', p1: j.pages }, j.pages),

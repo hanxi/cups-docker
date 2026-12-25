@@ -28,22 +28,30 @@ func validateConvertedPDF(path string) error {
 // convertOfficeToPDF converts modern and legacy Office documents with the
 // shared pure Go document library.
 func convertOfficeToPDF(ctx context.Context, inputPath, filename string) (string, func(), error) {
+	path, cleanup, _, err := convertOfficeToPDFWithFonts(ctx, inputPath, filename)
+	return path, cleanup, err
+}
+
+// convertOfficeToPDFWithFonts also returns the document font families the
+// renderer had to substitute, so the caller can offer an install.
+func convertOfficeToPDFWithFonts(ctx context.Context, inputPath, filename string) (string, func(), []string, error) {
 	ext := strings.ToLower(filepath.Ext(inputPath))
 	dir, err := os.MkdirTemp("", "convert-office-")
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	target := filepath.Join(dir, "output.pdf")
-	if err := convertOfficeWithGo(ctx, inputPath, target, ext, filename); err != nil {
+	missingFonts, err := convertOfficeWithGo(ctx, inputPath, target, ext, filename)
+	if err != nil {
 		cleanup()
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if err := validateConvertedPDF(target); err != nil {
 		cleanup()
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return target, cleanup, nil
+	return target, cleanup, missingFonts, nil
 }
 
 func convertOFDToPDF(ctx context.Context, inputPath string) (string, func(), error) {

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +14,9 @@ import (
 	"github.com/gorilla/mux"
 )
 
-const maxDocumentFontSize = 24 << 20
+// maxDocumentFontSize bounds a single font file. Large CJK faces (霞鹜文楷 is
+// ~26 MB) are normal, so this is well above the historical 24 MB cap.
+const maxDocumentFontSize = 48 << 20
 
 func documentFontSharingEnabled() bool {
 	enabled, _ := strconv.ParseBool(os.Getenv("DOCX_SHARE_UPLOADED_FONTS"))
@@ -27,11 +28,13 @@ type documentFontEntry struct {
 	Families []string `json:"families"`
 	Style    string   `json:"style"`
 	Size     int64    `json:"size"`
+	// Face is the face index inside a TrueType collection; 0 for .ttf/.otf.
+	Face int `json:"face"`
 }
 
 func openDocumentFont(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	ext := strings.ToLower(filepath.Ext(name))
-	if name != filepath.Base(name) || (ext != ".ttf" && ext != ".otf") {
+	if name != filepath.Base(name) || (ext != ".ttf" && ext != ".otf" && ext != ".ttc") {
 		return nil, nil, fs.ErrNotExist
 	}
 	entry, err := root.Lstat(name)
@@ -43,18 +46,26 @@ func openDocumentFont(root *os.Root, name string) (*os.File, fs.FileInfo, error)
 		return nil, nil, err
 	}
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 4 || info.Size() > maxDocumentFontSize {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > maxDocumentFontSize {
 		file.Close()
 		return nil, nil, fs.ErrNotExist
 	}
 	var header [4]byte
-	if _, err := file.ReadAt(header[:], 0); err != nil || binary.BigEndian.Uint32(header[:]) != 0x00010000 {
+	if _, err := file.ReadAt(header[:], 0); err != nil {
+		file.Close()
+		return nil, nil, fs.ErrNotExist
+	}
+	switch binary.BigEndian.Uint32(header[:]) {
+	case sfntTrueType, sfntAppleTrue, sfntOpenType, sfntTTCF:
+	default:
 		file.Close()
 		return nil, nil, fs.ErrNotExist
 	}
 	return file, info, nil
 }
 
+// documentFontCatalog lists every face the renderer can reach, one entry per
+// face so a .ttc contributes each of its faces with its own family and style.
 func documentFontCatalog(root *os.Root) ([]documentFontEntry, error) {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
@@ -70,20 +81,19 @@ func documentFontCatalog(root *os.Root) ([]documentFontEntry, error) {
 		if err != nil {
 			continue
 		}
-		meta, err := parseFontMetadataFromReader(file, info.Size(), name)
+		faces, err := documentFontFaces(file, info.Size())
 		file.Close()
 		if err != nil {
 			continue
 		}
-		var names []string
-		for _, family := range append(meta.AllFamilies, meta.Family, meta.FullName, meta.PostScript) {
-			normalized := strings.ToLower(strings.TrimSpace(family))
-			if normalized != "" && !slices.Contains(names, normalized) {
-				names = append(names, normalized)
-			}
-		}
-		if len(names) > 0 {
-			fonts = append(fonts, documentFontEntry{name, names, meta.Subfamily, info.Size()})
+		for _, face := range faces {
+			fonts = append(fonts, documentFontEntry{
+				Name:     name,
+				Families: face.families,
+				Style:    face.style,
+				Size:     info.Size(),
+				Face:     face.index,
+			})
 		}
 	}
 	return fonts, nil
@@ -139,6 +149,13 @@ func documentFontsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func readDocumentFont(root *os.Root, name string) []byte {
+	return readDocumentFontFace(root, name, 0)
+}
+
+// readDocumentFontFace returns one face of a font file as standalone sfnt
+// bytes, ready for the DOCX renderer. Faces the renderer cannot draw (CFF
+// outlines) return nil rather than a file the PDF writer would choke on.
+func readDocumentFontFace(root *os.Root, name string, face int) []byte {
 	file, _, err := openDocumentFont(root, name)
 	if err != nil {
 		return nil
@@ -148,5 +165,9 @@ func readDocumentFont(root *os.Root, name string) []byte {
 	if err != nil || len(data) > maxDocumentFontSize {
 		return nil
 	}
-	return data
+	extracted, err := extractFontFace(data, face)
+	if err != nil {
+		return nil
+	}
+	return extracted
 }

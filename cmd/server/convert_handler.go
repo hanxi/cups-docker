@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"mime"
@@ -174,22 +176,13 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var allowFontFallback bool
+	// Fonts the document declares that the server cannot supply. Conversion
+	// continues with substitute faces — refusing to convert only costs the
+	// user a print job — and the names ride along in a response header so the
+	// client can offer a one-click install and a re-run.
+	var declaredMissing, rendererMissing []string
 	if kind == fileKindOffice || (kind == fileKindPDF && r.FormValue("normalize") == "true") {
-		allowFontFallback = isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback"))
-		if !allowFontFallback {
-			if missing, _ := checkDocumentMissingFonts(ctx, inPath, fh.Filename); len(missing) > 0 {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"ok":           false,
-					"code":         "MISSING_FONTS",
-					"message":      "文档使用了系统未安装的字体，直接转换可能导致排版错乱",
-					"missingFonts": missing,
-				})
-				return
-			}
-		}
+		declaredMissing, _ = checkDocumentMissingFonts(ctx, inPath, fh.Filename)
 	}
 
 	switch kind {
@@ -204,7 +197,7 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 		// 预览与打印使用同一份文件。
 		if r.FormValue("normalize") == "true" {
 			diagnosePDF(inPath)
-			res, normErr := normalizePDFWithPreference(ctx, inPath, allowFontFallback)
+			res, normErr := normalizePDFWithPreference(ctx, inPath, isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback")))
 			if normErr != nil {
 				writeJSONError(w, http.StatusUnprocessableEntity, convertErrMsg(normErr))
 				return
@@ -221,7 +214,7 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 			outCleanup = func() {}
 		}
 	default:
-		outPath, outCleanup, err = convertOfficeToPDF(ctx, inPath, fh.Filename)
+		outPath, outCleanup, rendererMissing, err = convertOfficeToPDFWithFonts(ctx, inPath, fh.Filename)
 	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, convertErrMsg(err))
@@ -234,7 +227,61 @@ func convertHandler(w http.ResponseWriter, r *http.Request) {
 	name := base[0 : len(base)-len(ext)]
 	outFilename = name + ".pdf"
 
+	// The header must be set before the first byte of the PDF is written.
+	if missing := reportableMissingFonts(ctx, mergeFontNames(declaredMissing, rendererMissing)); len(missing) > 0 {
+		w.Header().Set(missingFontsHeader, encodeMissingFonts(missing))
+	}
+
 	streamPDF(w, outPath, outFilename)
+}
+
+// missingFontsHeader carries a base64-encoded JSON array of the font families
+// a conversion had to substitute. Base64 keeps the value ASCII, so CJK family
+// names survive the trip through HTTP headers.
+const missingFontsHeader = "X-Missing-Fonts"
+
+func encodeMissingFonts(names []string) string {
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(encoded)
+}
+
+// mergeFontNames unions font name groups, keeping first-seen order.
+func mergeFontNames(groups ...[]string) []string {
+	var merged []string
+	seen := make(map[string]bool)
+	for _, group := range groups {
+		for _, name := range group {
+			trimmed := strings.TrimSpace(name)
+			if trimmed == "" || seen[trimmed] {
+				continue
+			}
+			seen[trimmed] = true
+			merged = append(merged, trimmed)
+		}
+	}
+	return merged
+}
+
+// reportableMissingFonts keeps only the families whose absence changes the
+// layout. Latin faces such as Calibri fall back to the system base fonts, so
+// listing every substituted family would make the dialog pop up for nearly
+// every Office document. The preflight's availability rule decides.
+func reportableMissingFonts(ctx context.Context, names []string) []string {
+	merged := mergeFontNames(names)
+	if len(merged) == 0 {
+		return nil
+	}
+	systemFonts := getSystemFontFamilies(ctx)
+	var reportable []string
+	for _, name := range merged {
+		if !isFontAvailable(name, systemFonts) {
+			reportable = append(reportable, name)
+		}
+	}
+	return reportable
 }
 
 func convertErrMsg(err error) string {

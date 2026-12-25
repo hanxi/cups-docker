@@ -285,6 +285,11 @@ func isFontAvailable(fontName string, systemFonts map[string]struct{}) bool {
 		}
 	}
 
+	// 用户已一键安装的开源替代字体视为可用，否则装完字体后弹窗仍会提示缺失
+	if entry, ok := catalogSubstitute(fontName); ok && catalogFontInstalled(entry) {
+		return true
+	}
+
 	return false
 }
 

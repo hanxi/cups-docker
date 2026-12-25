@@ -76,36 +76,44 @@ func renderPDFPageWithGo(ctx context.Context, path string, page int) ([]byte, in
 	return png.Bytes(), pages, nil
 }
 
-func convertOfficeWithGo(ctx context.Context, inputPath, outputPath, format, filename string) error {
+// convertOfficeWithGo converts an Office document and reports the font
+// families the document declared but no resolver could supply. A PDF is
+// produced either way — the renderer falls back to its own faces — so the
+// caller can show the user what to install instead of refusing to print.
+func convertOfficeWithGo(ctx context.Context, inputPath, outputPath, format, filename string) ([]string, error) {
 	input, err := os.Open(inputPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer input.Close()
 
 	info, err := input.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	output, err := os.Create(outputPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fonts := currentFonts()
 	converter := docconvert.NewOfficeConverter(fonts.regular(), "")
 	if format == "docx" {
 		converter.WithDOCXFonts(fonts.resolver())
 	}
-	warnings, convertErr := converter.ConvertNamed(ctx, input, info.Size(), output, format, filename)
+	warnings, missingFonts, convertErr := converter.ConvertNamedReport(ctx, input, info.Size(), output, format, filename)
 	if err := errors.Join(convertErr, output.Close()); err != nil {
-		return err
+		return nil, err
 	}
 	for _, warning := range warnings {
-		if warning != docconvert.OfficeLayoutChanged {
-			return fmt.Errorf("office conversion requires review: %s", warning)
+		switch warning {
+		case docconvert.OfficeLayoutChanged, docconvert.OfficeMissingGlyphs, docconvert.OfficeMissingFonts:
+			// Known fidelity limits: the PDF is still printable. Missing
+			// fonts reach the caller as names so the UI can offer an install.
+			continue
 		}
+		return nil, fmt.Errorf("office conversion requires review: %s", warning)
 	}
-	return nil
+	return missingFonts, nil
 }
 
 func scalePDFWithGo(ctx context.Context, inputPath, outputPath string, percent int) error {

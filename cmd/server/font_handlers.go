@@ -208,6 +208,17 @@ func adminRefreshFontsHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// systemFontLinkTarget resolves a font file to an absolute path. A relative
+// fontDir would otherwise produce a symlink that resolves against the system
+// font directory, leaving the installed face invisible to fontconfig.
+func systemFontLinkTarget(name string) string {
+	source := filepath.Join(fontDir, name)
+	if absolute, err := filepath.Abs(source); err == nil {
+		return absolute
+	}
+	return source
+}
+
 // syncAndRefreshFonts 将 fontDir 中的字体同步到系统目录，刷新 fontconfig 并清理缓存
 func syncAndRefreshFonts(ctx context.Context) {
 	// 1. 若系统字体目录存在或可创建，将 fontDir 下的字体同步至系统目录
@@ -223,7 +234,7 @@ func syncAndRefreshFonts(ctx context.Context) {
 					continue
 				}
 				validFonts[entry.Name()] = true
-				src := filepath.Join(fontDir, entry.Name())
+				src := systemFontLinkTarget(entry.Name())
 				dst := filepath.Join(systemCustomFontDir, entry.Name())
 
 				if _, err := os.Lstat(dst); err == nil {

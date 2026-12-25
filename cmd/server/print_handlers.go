@@ -18,14 +18,15 @@ import (
 )
 
 type printResp struct {
-	JobID            string `json:"jobId,omitempty"`
-	OK               bool   `json:"ok"`
-	Pages            int    `json:"pages"`
-	Sides            string `json:"sides"`
-	IsDuplex         bool   `json:"isDuplex"`
-	IsColor          bool   `json:"isColor"`
-	Copies           int    `json:"copies"`
-	PreprocessStatus string `json:"preprocessStatus,omitempty"`
+	JobID            string   `json:"jobId,omitempty"`
+	OK               bool     `json:"ok"`
+	Pages            int      `json:"pages"`
+	Sides            string   `json:"sides"`
+	IsDuplex         bool     `json:"isDuplex"`
+	IsColor          bool     `json:"isColor"`
+	Copies           int      `json:"copies"`
+	PreprocessStatus string   `json:"preprocessStatus,omitempty"`
+	MissingFonts     []string `json:"missingFonts,omitempty"`
 }
 
 func printJobOrientation(orientation string, kind fileKind) string {
@@ -185,21 +186,13 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Fonts the document declares that the server cannot supply no longer block
+	// the job: printing with substitute faces beats refusing to print, and the
+	// names ride along in the response so the client can offer a one-click
+	// install and a reprint.
+	var declaredMissing, rendererMissing []string
 	if kind == fileKindOffice || kind == fileKindPDF {
-		if !isFontFallbackAllowed(r.Context(), r.FormValue("allow_font_fallback")) {
-			if missing, _ := checkDocumentMissingFonts(countCtx, storedAbs, fh.Filename); len(missing) > 0 {
-				_ = os.Remove(storedAbs)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"ok":           false,
-					"code":         "MISSING_FONTS",
-					"message":      "文档使用了系统未安装的字体，直接打印可能导致排版错乱",
-					"missingFonts": missing,
-				})
-				return
-			}
-		}
+		declaredMissing, _ = checkDocumentMissingFonts(countCtx, storedAbs, fh.Filename)
 	}
 
 	switch {
@@ -228,12 +221,13 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "Web Lite requires a prepared PDF")
 		return
 	case kind == fileKindOffice:
-		outPath, cleanup, err := convertOfficeToPDF(countCtx, storedAbs, fh.Filename)
+		outPath, cleanup, missing, err := convertOfficeToPDFWithFonts(countCtx, storedAbs, fh.Filename)
 		if err != nil {
 			_ = os.Remove(storedAbs)
 			writeJSONError(w, http.StatusBadRequest, convertErrMsg(err))
 			return
 		}
+		rendererMissing = missing
 		pages, err = countPDFPages(outPath)
 		if err != nil {
 			cleanup()
@@ -571,5 +565,6 @@ func printHandler(w http.ResponseWriter, r *http.Request) {
 		IsColor:          isColor,
 		Copies:           copies,
 		PreprocessStatus: string(preprocessState),
+		MissingFonts:     reportableMissingFonts(countCtx, mergeFontNames(declaredMissing, rendererMissing)),
 	})
 }

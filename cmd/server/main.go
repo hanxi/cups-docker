@@ -220,6 +220,11 @@ func main() {
 	protected.HandleFunc("/print-default", printDefaultHandler).Methods("GET")
 	protected.HandleFunc("/document-fonts", documentFontsHandler).Methods("GET")
 	protected.HandleFunc("/document-fonts/{name}", documentFontsHandler).Methods("GET")
+	// 开源字体清单 / 一键安装：缺失字体弹窗与字体管理页共用（登录用户可用）。
+	protected.HandleFunc("/fonts/catalog", fontCatalogHandler).Methods("GET")
+	protected.HandleFunc("/fonts/suggest", fontSuggestHandler).Methods("POST")
+	protected.HandleFunc("/fonts/install", fontInstallHandler).Methods("POST")
+	protected.HandleFunc("/fonts/upload", fontUploadHandler).Methods("POST")
 
 	// API 密钥自服务（issue #113）：登录用户管理自己名下的密钥。创建 / 删除
 	// 已在 handler 内禁止 API Key 通道调用（避免密钥自繁殖）。

@@ -4,6 +4,16 @@
 
 这里记录已发布的正式版本。提交标题保留原文。
 
+## [v0.3.4](https://github.com/hanxi/cups-web/releases/tag/v0.3.4)
+
+2026-12-25
+
+[比较版本 · v0.3.3…v0.3.4](https://github.com/hanxi/cups-web/compare/v0.3.3...v0.3.4)
+
+### 维护
+
+- build: 升级 docconvert v0.3.4 支持标点压缩 ([`b87db1e`](https://github.com/hanxi/cups-web/commit/b87db1eebd7969fb5104f02693b9aa8ee82a6061))
+
 ## [v0.3.3](https://github.com/hanxi/cups-web/releases/tag/v0.3.3)
 
 2026-12-25

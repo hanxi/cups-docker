@@ -392,6 +392,9 @@ RUN cp -rp /etc/cups /etc/cups-bak
 # ────────────────────────────────────────────────────────────────
 # Copy driver install scripts (NOT executed at build time — users install on demand)
 COPY scripts/driver/install-*.sh /opt/cups-drivers/scripts/
+# 驱动专属卸载钩子（可选，见 driver-remove.sh 的钩子段落）：厂商 postinst 现建、
+# 不归 dpkg 管的产物由 remove-<name>.sh 兜底清理。
+COPY scripts/driver/remove-*.sh /opt/cups-drivers/scripts/
 # Copy driver management commands
 COPY scripts/driver/driver-install.sh /usr/local/bin/driver-install
 COPY scripts/driver/driver-list.sh /usr/local/bin/driver-list

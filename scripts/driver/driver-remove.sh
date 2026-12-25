@@ -323,6 +323,23 @@ for dir in /usr/lib/cups /usr/share/cups /usr/share/ppd /lib/firmware /usr/share
     fi
 done
 
+# ── 驱动专属卸载钩子（可选）──────────────────────────────────────────────
+# 有些驱动的产物既不归 dpkg 管、也可能漏在 manifest 之外（典型是厂商 postinst 现建
+# 的文件、或写在白名单外的配置）。这类驱动可以在镜像里放一个
+# /opt/cups-drivers/scripts/remove-<name>.sh 做兜底清理，由本段统一调用。
+# 用 `-f` + `bash` 而不是 `-x`：COPY 进镜像时脚本位可能丢失，可执行位不该成为
+# "钩子静默没跑"的原因。钩子失败只告警 —— 主流程（purge + manifest rm）已经完成，
+# 绝不能因为钩子报错把卸载变成失败。
+REMOVE_HOOK="${DRIVERS_BASE}/scripts/remove-${DRIVER_NAME}.sh"
+if [ -f "${REMOVE_HOOK}" ]; then
+    log "Running driver-specific removal hook: ${REMOVE_HOOK}"
+    hook_rc=0
+    bash "${REMOVE_HOOK}" || hook_rc=$?
+    if [ "${hook_rc}" -ne 0 ]; then
+        log "  WARNING: removal hook exited with ${hook_rc}（主流程已完成，忽略）"
+    fi
+fi
+
 # Remove the driver data directory
 log "Removing persisted driver data..."
 rm -rf "${DRIVER_DATA}"

@@ -36,3 +36,33 @@ AIO 自带 CUPS Agent。分体 Compose 在两个服务中设置 `CUPS_AGENT=1`�
 - 用 `dpkg --print-architecture` 探测架构。安装成功返回 `0`，架构不支持返回 `3`。
 - 安装、卸载和恢复都要检查路径白名单和镜像包归属，保护镜像自带的 CUPS 文件。处理符号链接时保留链接本身。
 - 编译脚本只注册一次 `EXIT` 清理。`capture-debs` 和 `restore-drivers` 记录错误并返回 `0`，避免中断 apt 或阻止 CUPS 启动。
+- 驱动可以在 `scripts/driver/remove-<name>.sh` 放卸载兜底钩子。`driver-remove` 在 purge 包并按 `manifest.txt` 删除之后调用它，钩子失败只告警，不影响卸载结果。
+
+## 京瓷 ECOSYS M1025d：`kyocera-m1025d`
+
+`kyocera-m1025d` 给 USB 直连的京瓷 GDI 一体机（ECOSYS M1025d、FS-1025MFP GDI 系列，USB ID `0482:06ce`）一次装齐打印与扫描，只支持 amd64。
+
+```sh
+docker compose exec cups driver-install kyocera-m1025d
+docker compose exec cups lpinfo -m | grep -i kyocera   # 打印 PPD
+docker compose exec cups scanimage -L                  # 扫描设备
+```
+
+安装内容：
+
+- 打印：`Kyocera_FS-1025MFPGDI.ppd` 装到 `/usr/share/cups/model/Kyocera/`，`rastertokpsl` filter 装到 `/usr/lib/cups/filter/`（PPD 的 `*cupsFilter` 写的是这个绝对路径）。
+- 扫描：京瓷官方 SANE 包，提供 `kyocera.conf`、`libkm*`、udev 权限规则与 `/usr/local/kyocera/scanner` 私有库。
+
+脚本会先重打包官方 deb 再安装，原因有两个：
+
+- 官方包自带的 `libsane-kyocera.so.1.3.1` 在设备接入时 `scanimage -L` 直接段错误（rc=139），只有另一份同版本构建可用。脚本会替换 `/usr/lib/sane` 与 multiarch 两处的后端。
+- 官方 postinst 直接改 `/etc/sane.d/dll.conf`，而该文件属于镜像自带包 `libsane-common`，不会进驱动快照，容器重建后扫描仪就消失了。脚本改为在包内自带 `/etc/sane.d/dll.d/kyocera` 片段，并删掉 postinst 里改 `dll.conf` 的行。
+
+已知限制，都属于厂商产物自身的缺陷：
+
+- `scanimage -A` 会让后端段错误，cups-web 的扫描参数探测不可用。
+- 后端不接受 `--source`，来源由默认值决定（这类机型只有平板稿台）。
+- 分辨率只支持 200/300/400/600，传 150 会被取整到 200。
+- `cupstestppd` 会报 8 条 `*UIConstraints` 引用了 PPD 里不存在的 `*InputSlot`。CUPS 运行时会忽略无效约束，不影响打印；PPD 文件头的 MIT 条款要求内容不得改动，所以不做修补。
+
+持久化是 hybrid：SANE 包走包级归档（`/etc/sane.d` 与 `/usr/local/kyocera` 都在文件级白名单外），PPD 与 filter 走文件级快照。官方 postinst 还会往 multiarch 目录写一批不归 dpkg 管的库，卸载时由 `remove-kyocera-m1025d.sh` 钩子兜底清理。

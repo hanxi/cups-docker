@@ -4,6 +4,17 @@
 
 This page covers published stable versions. Commit subjects appear in their original language.
 
+## [v0.3.2](https://github.com/hanxi/cups-web/releases/tag/v0.3.2)
+
+2026-12-25
+
+[Compare versions · v0.3.1…v0.3.2](https://github.com/hanxi/cups-web/compare/v0.3.1...v0.3.2)
+
+### Maintenance
+
+- build: 升级 docx2pdf-go v0.1.2 修复拼音 a 字形 ([`e243886`](https://github.com/hanxi/cups-web/commit/e243886208abf0b64048ef7666383985d3f74d8e))
+- build: 升级 docconvert v0.3.1 ([`f6359dd`](https://github.com/hanxi/cups-web/commit/f6359dd32285bfc8646a9f75f18e79b5599f21d1))
+
 ## [v0.3.1](https://github.com/hanxi/cups-web/releases/tag/v0.3.1)
 
 2026-12-24

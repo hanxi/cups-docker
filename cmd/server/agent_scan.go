@@ -17,25 +17,49 @@ import (
 
 func scanningEnabled() bool { return localDevicesAvailable() || useCUPSAgent() }
 
+// agentProtocol 是 agent 能力上报的协议版本。
+//
+// 不要提升这个数字：已发布的 Web 只接受 protocol 1，agent 一旦报更高版本，
+// 「旧 Web + 新 agent」会把 /v1/capabilities 判为不可用，hardwareCapabilities
+// 返回零值，路由守卫随之挡掉驱动页与扫描页。driverInstall / cupsClient 是
+// protocol 1 的可选扩展字段：旧 Web 的结构体会忽略未知字段，新 Web 按需读取。
+const agentProtocol = 1
+
 type agentCapabilities struct {
 	Protocol int  `json:"protocol"`
 	Drivers  bool `json:"drivers"`
 	Scanning bool `json:"scanning"`
+	// 以下两个是可选扩展字段，仅供排障与后续使用；agent 未上报时为 false。
+	DriverInstall bool `json:"driverInstall"`
+	CupsClient    bool `json:"cupsClient"`
 }
 
 func agentCapabilitiesHandler(w http.ResponseWriter, r *http.Request) {
 	_, err := exec.LookPath("scanimage")
-	writeJSON(w, agentCapabilities{Protocol: 1, Drivers: true, Scanning: err == nil})
+	writeJSON(w, agentCapabilities{
+		Protocol:      agentProtocol,
+		Drivers:       true,
+		Scanning:      err == nil,
+		DriverInstall: driverScriptsAvailable(),
+		CupsClient:    cupsClientAvailable(),
+	})
 }
 
 func hardwareCapabilities(ctx context.Context) agentCapabilities {
 	if !useCUPSAgent() {
-		return agentCapabilities{Drivers: localDevicesAvailable(), Scanning: localDevicesAvailable()}
+		available := localDevicesAvailable()
+		return agentCapabilities{
+			Protocol:      agentProtocol,
+			Drivers:       available,
+			Scanning:      available,
+			DriverInstall: available && driverScriptsAvailable(),
+			CupsClient:    cupsClientAvailable(),
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	var caps agentCapabilities
-	if err := agentGet(ctx, "capabilities", &caps); err != nil || caps.Protocol != 1 {
+	if err := agentGet(ctx, "capabilities", &caps); err != nil || caps.Protocol != agentProtocol {
 		return agentCapabilities{}
 	}
 	return caps
@@ -51,7 +75,7 @@ func agentTransport(socket string, timeout time.Duration) *http.Transport {
 	}
 }
 
-var scanTransport = agentTransport(agentSocket, maxScanJobTimeout)
+var scanTransport = agentTransport(agentSocketPath(), maxScanJobTimeout)
 
 func agentRequest(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://cups-agent/v1/"+path, body)

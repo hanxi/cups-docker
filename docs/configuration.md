@@ -23,6 +23,9 @@
 | `UPLOAD_DIR` | 上传文件目录 | `uploads` |
 | `CUPS_HOST` | CUPS 服务地址 | `localhost` |
 | `CUPS_SOCKET_PATH` | CUPS Unix Socket 的绝对路径；非空时优先于 `CUPS_HOST` | 空（使用 TCP） |
+| `CUPS_AGENT_SOCKET` | CUPS Agent 的 Unix Socket 路径 ，Web 与 agent 两侧必须一致。所在目录对 other 不得有写或执行权限（`0700` / `0750`），否则 agent 拒绝启动 | `/run/cups-agent/agent.sock` |
+| `CUPS_AGENT_SOCKET_MODE` | agent 创建 socket 时的八进制权限。放宽即等于把 root 级驱动管理能力交给能访问该 socket 的进程，只在受控环境使用 | `0600` |
+| `CUPS_DRIVER_HOST_INSTALL` | `1` 时允许单文件部署上传 `.deb`（以 root 在宿主机执行包内脚本，不受驱动快照管理） | 空（关闭） |
 | `COOKIE_SECURE` | 会话 / CSRF cookie 的 `Secure` 属性：`auto`（缺省，按每个请求的实际协议判定）/ `true` 恒开 / `false` 恒关 | `auto` |
 | `TRUSTED_ORIGINS` | 额外放行的来源，逗号分隔（形如 `https://print.example.com`）。仅在跨源防护误拦时需要 | 空 |
 | `PRINTER_HOST_ALLOWLIST` | 打印机 URI 的主机白名单，逗号分隔。收紧 SSRF 面 | 空（不限制） |

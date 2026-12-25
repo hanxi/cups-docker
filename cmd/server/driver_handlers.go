@@ -249,7 +249,7 @@ func adminDriverJobHandler(w http.ResponseWriter, r *http.Request) {
 func adminListDriversHandler(w http.ResponseWriter, r *http.Request) {
 	arch := currentDebArch()
 	if deploymentMode() == "fnos-aio" {
-		writeJSON(w, map[string]any{"currentArch": arch, "bundledOnly": true})
+		writeJSON(w, map[string]any{"currentArch": arch, "bundledOnly": true, "capabilities": localDriverCapabilities()})
 		return
 	}
 
@@ -258,7 +258,7 @@ func adminListDriversHandler(w http.ResponseWriter, r *http.Request) {
 		status := DriverStatus{DriverMeta: d}
 		status.Supported = driverSupportsArch(d, arch)
 		// driver-install 是按 install-<name>.sh 找脚本的，镜像里没有脚本就装不了。
-		if _, err := os.Stat(filepath.Join(driversScriptDir, "install-"+d.Name+".sh")); err == nil {
+		if _, err := os.Stat(driverScriptPath(d.Name)); err == nil {
 			status.HasScript = true
 		}
 		if info, err := os.Stat(filepath.Join(driversDataDir, d.Name, "manifest.txt")); err == nil {
@@ -290,6 +290,9 @@ func adminListDriversHandler(w http.ResponseWriter, r *http.Request) {
 		"drivers":     drivers,
 		"customDebs":  listCustomDebs(),
 		"hplipPlugin": getHPLIPPluginStatus(r.Context()),
+		// 能力按事实推导（脚本/命令是否存在），前端据此渲染整块区域，
+		// 而不是逐行禁用「安装」按钮让用户猜原因。
+		"capabilities": localDriverCapabilities(),
 		// 上传的 .deb 现在会被归档到 custom-deb/packages/ 并在容器启动时由
 		// restore-drivers 用 `dpkg -i` 自动重装（幂等），不再需要用户手动重新上传。
 		"customDebNotice": "上传的 .deb 包已归档，容器重启时会自动重新安装；" +
@@ -371,6 +374,12 @@ func adminInstallDriverHandler(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("驱动 %s 不支持当前架构 %s", meta.DisplayName, arch))
 		return
 	}
+	// 前端会按 capabilities 隐藏入口，这里是纵深防御：脚本不在时 driver-install
+	// 必然失败，提前拒绝比让任务跑出半截日志更清楚。
+	if !driverScriptsAvailable() {
+		writeJSONError(w, http.StatusNotImplemented, msgDriverScriptsMissing)
+		return
+	}
 
 	name := payload.Name
 	job, busyID := startDriverJob("install", name, func(ctx context.Context, logBuf *safeBuffer) (map[string]any, error) {
@@ -407,6 +416,10 @@ func adminRemoveDriverHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name := payload.Name
+	if !driverScriptsAvailable() {
+		writeJSONError(w, http.StatusNotImplemented, msgDriverScriptsMissing)
+		return
+	}
 	job, busyID := startDriverJob("remove", name, func(ctx context.Context, logBuf *safeBuffer) (map[string]any, error) {
 		if err := runDriverCommand(ctx, logBuf, "/usr/local/bin/driver-remove", name); err != nil {
 			return nil, fmt.Errorf("driver removal failed: %w", err)
@@ -440,6 +453,13 @@ func adminDetectPrintersHandler(w http.ResponseWriter, r *http.Request) {
 	// 挂 r.Context() 会被 120s WriteTimeout 或浏览器取消掐断。
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 	defer cancel()
+
+	// 本机没有 cups-client 时，lpinfo 缺失只会得到一句笼统的 500，
+	// 单文件部署的用户无从判断该装什么。放在能力探测之前，省掉一次无谓的 fork。
+	if !lpinfoAvailable() {
+		writeJSONError(w, http.StatusServiceUnavailable, msgLPInfoMissing)
+		return
+	}
 
 	// 按能力探测结果组装 lpinfo 参数。
 	args := []string{"-l", "-v"}
@@ -540,6 +560,13 @@ var ppdQuerySem = make(chan struct{}, 4)
 // 不走后台 job：最坏 15s（本地 <10ms + driverd ≤8s + IPP ≤5s）远低于 120s WriteTimeout，
 // 而走 job 会踩全局单飞锁与安装互斥，并让前端多两次往返。
 func adminListPPDCandidatesHandler(w http.ResponseWriter, r *http.Request) {
+	// 候选匹配最终要跑 `lpinfo -m`，缺命令时提前拒绝，避免占着并发闸返回一个
+	// 笼统的 500。
+	if !lpinfoAvailable() {
+		writeJSONError(w, http.StatusServiceUnavailable, msgLPInfoMissing)
+		return
+	}
+
 	// 并发闸：满了直接 429，防止管理员连点导致 fork 风暴。
 	select {
 	case ppdQuerySem <- struct{}{}:
@@ -834,6 +861,15 @@ func adminSetupPrinterHandler(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("驱动 %s 不支持当前架构 %s", meta.DisplayName, arch))
 			return
 		}
+		// 一键设置会先装驱动，脚本不在时同样直接拒绝。
+		if !driverScriptsAvailable() {
+			writeJSONError(w, http.StatusNotImplemented, msgDriverScriptsMissing)
+			return
+		}
+	}
+	if !lpadminAvailable() {
+		writeJSONError(w, http.StatusServiceUnavailable, msgLPAdminMissing)
+		return
 	}
 
 	// handler 层预校验 ppdUri（job 内会再复核一次）。
@@ -1129,6 +1165,13 @@ func adminUploadDriverHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnsupportedMediaType, "upload a .ppd driver")
 			return
 		}
+		// .deb 的 maintainer script 会以 root 执行，等价于把容器/宿主机的 root
+		// 交给上传者。只在带驱动脚本的部署里开放；单文件部署需显式放行。
+		caps := localDriverCapabilities()
+		if !caps.UploadDeb {
+			writeJSONError(w, http.StatusNotImplemented, msgDebUploadUnavailable)
+			return
+		}
 		// dpkg 有全局锁，正在跑的驱动任务会和它抢锁，直接拒绝更清晰。
 		if busyID := runningDriverJobID(); busyID != "" {
 			writeDriverJobBusy(w, busyID)
@@ -1168,6 +1211,9 @@ func adminUploadDriverHandler(w http.ResponseWriter, r *http.Request) {
 		if err := persistUploadedDeb(filename, tmpPath, username); err != nil {
 			log.Printf("[driver-upload] deb %s 归档失败 (user=%s): %v", filename, username, err)
 			warning = "该 .deb 安装成功但归档失败，容器重启后需要重新上传安装（且列表中不会显示该包）。"
+		} else if caps.Reason == reasonHostOptIn {
+			// 宿主机放行时没有容器快照语义，必须明说，不能静默当成普通安装。
+			warning = msgHostInstallWarning
 		}
 
 		log.Printf("[driver-upload] 已安装 deb: %s (user=%s)", filename, username)

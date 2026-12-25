@@ -31,6 +31,19 @@ Administrators can upload `.ppd` or `.deb` files within a 64 MiB request limit. 
 
 Installation, removal and automatic setup share one asynchronous task slot. Check the live log and wait for completion before submitting another task. Automatic setup requires a matching PPD or `everywhere`.
 
+## Single-file deployments
+
+The single-file binaries (release artefacts) contain neither the driver installation scripts nor the `driver-install` / `driver-remove` commands; both ship with the container image only. `/api/admin/drivers` returns `capabilities` alongside the list, and the page renders whole sections from those capabilities instead of disabling every button:
+
+- `install` is `false`: the driver table is replaced by an explanation and the two ways out.
+- `uploadDeb` is `false`: the upload control accepts `.ppd` only. Installing a `.deb` runs the package scripts as root on the host, so it is off by default. Set `CUPS_DRIVER_HOST_INSTALL=1` to allow it; the endpoint then returns a warning that the package is not covered by the driver snapshot.
+- `cupsClient` is `false` (this host lacks `lpinfo` or `lpadmin`): the detection card explains it. `detect` only needs `lpinfo` and the two are checked separately: detection and PPD candidates return 503 when `lpinfo` is missing, queue creation returns 503 when `lpadmin` is missing.
+
+The two ways out:
+
+1. Deploy with the container image (`docker-compose.yml`) to get full one-click installation, removal and `.deb` archive restoration.
+2. Point the single-file Web at a CUPS Agent: releases ship `cups-web-agent-<suffix>` (`-tags cups_agent,minimal_fonts`, Linux only). Run it in a container that has CUPS and the driver scripts, set `CUPS_AGENT=1` and `CUPS_WEB_DEPLOYMENT=docker-web` on the Web side, and make both sides agree on `CUPS_AGENT_SOCKET`. The socket defaults to `0600`; relax it with `CUPS_AGENT_SOCKET_MODE` only when needed, because every process that can reach the socket gains root-level driver management. The socket directory must not be writable or traversable by others (use a `0750` directory plus a `0660` socket for group sharing), otherwise the agent refuses to start — the directory mode is what blocks both squatting on the socket path and connections before the mode is tightened. The agent still reports `protocol: 1` on `/v1/capabilities` — released Web builds accept only 1, so bumping it would drop capabilities for an old Web paired with a new agent — and the driver page capabilities come from the agent-side `/api/admin/drivers`.
+
 ## Driver script requirements
 
 - Detect the architecture with `dpkg --print-architecture`. Return `0` on success and `3` for unsupported architectures.

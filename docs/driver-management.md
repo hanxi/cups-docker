@@ -31,6 +31,19 @@ AIO 自带 CUPS Agent。分体 Compose 在两个服务中设置 `CUPS_AGENT=1`�
 
 安装、卸载和一键设置共用一个异步任务。查看实时日志，任务完成后再提交下一项。一键设置需要匹配的 PPD 或 `everywhere`。
 
+## 单文件部署
+
+单文件二进制（release 产物）不包含驱动安装脚本，也不包含 `driver-install` / `driver-remove` 命令，它们只随容器镜像分发。`/api/admin/drivers` 随列表一起返回 `capabilities`，网页按能力渲染整块区域，而不是逐行禁用按钮：
+
+- `install` 为 `false`：不显示驱动表格，改为一条说明和两条出路。
+- `uploadDeb` 为 `false`：上传控件只接受 `.ppd`。安装 `.deb` 会以 root 在宿主机执行包内脚本，默认关闭；确实需要时设 `CUPS_DRIVER_HOST_INSTALL=1` 放行，接口会返回一条警告，说明该包不受驱动快照管理。
+- `cupsClient` 为 `false`（本机缺少 `lpinfo` 或 `lpadmin`）：检测卡片给出提示。`detect` 只看 `lpinfo`，两者分开判断：缺 `lpinfo` 时检测与 PPD 候选接口返回 503，缺 `lpadmin` 时建队列接口返回 503。
+
+两条出路：
+
+1. 改用容器镜像部署（`docker-compose.yml`），得到完整的一键安装、卸载与 `.deb` 归档恢复。
+2. 单文件 Web 连接容器里的 CUPS Agent：release 提供 `cups-web-agent-<suffix>`（`-tags cups_agent,minimal_fonts`，仅 Linux）。在带 CUPS 与驱动脚本的容器里启动它，Web 侧设置 `CUPS_AGENT=1` 和 `CUPS_WEB_DEPLOYMENT=docker-web`，并让两侧的 `CUPS_AGENT_SOCKET` 指向同一个 socket。socket 默认 `0600`，跨用户访问时用 `CUPS_AGENT_SOCKET_MODE` 放宽——能访问该 socket 的进程等同于拥有 root 级驱动管理能力。socket 所在目录对 other 不得有写或执行权限（group 共享可用 `0750` 目录 + `0660` socket），否则 agent 拒绝启动——目录权限同时挡住了抢注同名 socket 与权限收紧前的连接窗口。agent 的 `/v1/capabilities` 仍上报 `protocol: 1`（旧 Web 只接受 1，升版会让「旧 Web + 新 agent」掉能力），驱动页能力由 agent 侧的 `/api/admin/drivers` 直接给出。
+
 ## 驱动脚本约定
 
 - 用 `dpkg --print-architecture` 探测架构。安装成功返回 `0`，架构不支持返回 `3`。

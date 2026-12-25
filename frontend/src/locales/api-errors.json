@@ -1526,5 +1526,25 @@
   {
     "key": "api.scan_confirmation_timeout",
     "pattern": "^等待换纸超时,任务已取消$"
+  },
+  {
+    "key": "api.driver_scripts_missing",
+    "pattern": "^当前部署缺少驱动安装脚本，无法安装或卸载驱动$"
+  },
+  {
+    "key": "api.driver_deb_upload_unavailable",
+    "pattern": "^当前部署不支持上传 \\.deb 驱动包，请改用容器镜像或上传 \\.ppd$"
+  },
+  {
+    "key": "api.driver_host_install_warning",
+    "pattern": "^该 \\.deb 已在宿主机以 root 身份安装，不受容器驱动快照管理。$"
+  },
+  {
+    "key": "api.cups_client_missing_detect",
+    "pattern": "^未找到 lpinfo 命令（需要 cups-client），无法检测打印机$"
+  },
+  {
+    "key": "api.cups_client_missing_setup",
+    "pattern": "^未找到 lpadmin 命令（需要 cups-client），无法添加打印机队列$"
   }
 ]

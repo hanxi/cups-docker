@@ -45,3 +45,31 @@ for (const operation of ['install', 'remove']) test(`${operation} driver message
     assert.equal(state.jobLog.value, 'RAW Epson 国行驱动')
   } finally { scope.stop(); setLanguage('en', {}) }
 })
+
+// 驱动能力由后端按事实推导（driver_capabilities.go）并随列表一起返回；前端按能力
+// 渲染整块区域，而不是逐行禁用按钮。旧后端不返回 capabilities 时保持既有行为。
+const capabilityCases = [
+  ['standalone binary', { install: false, uploadDeb: false, cupsClient: false, reason: 'scripts-missing' }, false, false, true],
+  ['container image', { install: true, uploadDeb: true, cupsClient: true }, true, true, false],
+  ['host install opt-in', { install: false, uploadDeb: true, cupsClient: true, reason: 'host-install-optin' }, false, true, false],
+  ['legacy backend', null, true, true, false]
+]
+for (const [name, capabilities, canInstall, canUploadDeb, needsCupsClient] of capabilityCases) {
+  test(`driver capabilities gate the page: ${name}`, async () => {
+    const component = runInNewContext(script.replace(/^import .*$/gm, '').replace('export default', 'const component =') + '\ncomponent', {
+      ...vue, WindowsPrinter: {}, useI18n: () => i18n.global, translateError,
+      onMounted() {}, onUnmounted() {},
+      useToast: () => ({ add() {}, clear() {} }),
+      AbortSignal, setTimeout: resolve => { resolve(); return 1 }, clearTimeout() {},
+      apiFetch: async () => ({ ok: true, json: async () => ({ drivers: [], capabilities }) })
+    })
+    const scope = vue.effectScope()
+    const state = scope.run(() => component.setup({}, { expose() {}, emit() {} }))
+    try {
+      await state.loadDrivers()
+      assert.equal(state.canInstall.value, canInstall, 'canInstall')
+      assert.equal(state.canUploadDeb.value, canUploadDeb, 'canUploadDeb')
+      assert.equal(state.needsCupsClient.value, needsCupsClient, 'needsCupsClient')
+    } finally { scope.stop() }
+  })
+}

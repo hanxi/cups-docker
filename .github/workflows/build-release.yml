@@ -177,6 +177,20 @@ jobs:
           bash scripts/build/compact-go.sh build -tags minimal_fonts -ldflags="$flags" -o cups-web-${{ matrix.suffix }} ./cmd/server
           go build -trimpath -tags web_lite -ldflags="$flags" -o cups-web-lite-${{ matrix.suffix }} ./cmd/server
 
+      # 独立 agent 变体：单文件 Web 靠 CUPS_AGENT_SOCKET 连它，能力走 /v1/capabilities（协议 1）。
+      # 只在 Linux 发布（agent 走 Unix socket）；文件名沿用 cups-web-* 前缀，
+      # release 作业按 pattern: cups-web-* 收集产物时无需额外配置。
+      - name: Build CUPS agent
+        if: matrix.goos == 'linux'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          CGO_ENABLED: 0
+          GOTOOLCHAIN: local
+        run: |
+          go build -tags cups_agent,minimal_fonts -trimpath -ldflags="-s -w" -o cups-web-agent-${{ matrix.suffix }} ./cmd/server
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -184,6 +198,7 @@ jobs:
           path: |
             cups-web-${{ matrix.suffix }}
             cups-web-lite-${{ matrix.suffix }}
+            cups-web-agent-${{ matrix.suffix }}
 
   fnos:
     name: Build fnOS ${{ matrix.variant }} (${{ matrix.arch }})

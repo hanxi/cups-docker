@@ -4,6 +4,21 @@
 
 This page covers published stable versions. Commit subjects appear in their original language.
 
+## [v0.3.6](https://github.com/hanxi/cups-web/releases/tag/v0.3.6)
+
+2026-12-25
+
+[Compare versions · v0.3.5…v0.3.6](https://github.com/hanxi/cups-web/compare/v0.3.5...v0.3.6)
+
+### Features
+
+- feat(download): 驱动、wasm 组件与构建期 CUPS 源码下载支持 GitHub 反代 ([`63246f8`](https://github.com/hanxi/cups-web/commit/63246f81ded1562223145f54e0dd5a7df1cac38b))
+- feat(driver): 单文件部署显式化驱动管理能力并打通 CUPS Agent ([`798c52a`](https://github.com/hanxi/cups-web/commit/798c52a469a5a97f6abc805becc701c7ce76b238))
+
+### Maintenance
+
+- refactor(download): 统一 GitHub 镜像清单并让字体一键安装遵循 GITHUB\_PROXY ([`0ee38f4`](https://github.com/hanxi/cups-web/commit/0ee38f421de5d7396b957c9859b55d48bdedaf42))
+
 ## [v0.3.5](https://github.com/hanxi/cups-web/releases/tag/v0.3.5)
 
 2026-12-25

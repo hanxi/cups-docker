@@ -98,6 +98,8 @@ github.com/hanxi/docconvert v0.3.1 h1:aPvupuLyWXvTXug1/qjrQHjF0DxMvv0p9bRftUL55P
 github.com/hanxi/docconvert v0.3.1/go.mod h1:OHiQF86MrCPSnn7UMcR/y9ae7RMg7k1DKTUHZdpGnXs=
 github.com/hanxi/docconvert v0.3.3 h1:7Uw1hJkdphvRkDIOvetaYfhFekc8SXzbDlzQ+mg8rYE=
 github.com/hanxi/docconvert v0.3.3/go.mod h1:iGaWLgWh5zYS4CXdxLfHvgxjE+1ccffH8J9a2MWTix4=
+github.com/hanxi/docconvert v0.3.4 h1:BXSwYF2gQn/TSsdfudHxsMtMo4PbY/qOuweQhl5foro=
+github.com/hanxi/docconvert v0.3.4/go.mod h1:4FdqQKq6NCugMdymDPxBz7cpQ2nniCgGLM9ZKJhgEi0=
 github.com/hanxi/docx2pdf-go v0.0.0-20261222023422-6e2f81884c0a h1:R/jSG+SQsWMRbTzc52kV6TGmEpbZZ11rAihQhTrnzqg=
 github.com/hanxi/docx2pdf-go v0.0.0-20261222023422-6e2f81884c0a/go.mod h1:FxoON6ct/TPQ6roVZ2wciVLXDeYlnlKtrANMNd2htq4=
 github.com/hanxi/docx2pdf-go v0.0.0-20261224064211-15205f8824a3 h1:R/lgCnFHTju8OoQy5CbWWRA3t2eiQh6boTfPJB2mfcQ=
@@ -110,6 +112,8 @@ github.com/hanxi/docx2pdf-go v0.1.2 h1:zT2nbfaW/RpnWa/4h9AiBBxGoRnkgwhmqemwuTAwW
 github.com/hanxi/docx2pdf-go v0.1.2/go.mod h1:FxoON6ct/TPQ6roVZ2wciVLXDeYlnlKtrANMNd2htq4=
 github.com/hanxi/docx2pdf-go v0.1.4 h1:k8I5SWMN77dq/cn5tBcbpvLKaRpCrE1UWHAhBXKwi4E=
 github.com/hanxi/docx2pdf-go v0.1.4/go.mod h1:32zILi4Lx8CbhhZmeqoEmAldgdXpFIWS8HQHrrSDMuI=
+github.com/hanxi/docx2pdf-go v0.1.5 h1:FS5pz4wAMLGxq+Nytl8h9EOBsvdDXcMHfuuamBfG9+o=
+github.com/hanxi/docx2pdf-go v0.1.5/go.mod h1:32zILi4Lx8CbhhZmeqoEmAldgdXpFIWS8HQHrrSDMuI=
 github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=
 github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
 github.com/hhrutter/tiff v1.0.8 h1:uJIg9m6cfam+GqsZrtrmHNvnjchnsENtyEjOfSvOb+8=

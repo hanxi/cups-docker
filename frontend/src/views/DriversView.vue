@@ -7,6 +7,14 @@
           <UIcon name="i-lucide-scan-search" class="w-5 h-5" /> {{ t('ui.detect_printers_automatically') }} </h2>
       </template>
       <div class="space-y-4">
+        <UAlert
+          v-if="needsCupsClient"
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-alert-triangle"
+          :title="t('ui.cups_client_missing_title')"
+          :description="t('ui.cups_client_missing_desc')"
+        />
         <form v-if="bundledOnly" class="flex flex-wrap gap-2" @submit.prevent="openManualPrinter">
           <UInput v-model.trim="manualURI" :aria-label="t('ui.fnos_device_uri')" placeholder="ipp://192.168.1.100/ipp/print" required />
           <UInput v-model.trim="manualModel" :aria-label="t('ui.fnos_printer_model')" :placeholder="t('ui.fnos_printer_model')" />
@@ -144,7 +152,22 @@
           </UBadge>
         </div>
       </template>
-      <div class="overflow-x-auto">
+      <UAlert
+        v-if="!canInstall"
+        color="neutral"
+        variant="subtle"
+        icon="i-lucide-info"
+        :title="t('ui.driver_install_unavailable_title')"
+      >
+        <template #description>
+          <p class="mb-2">{{ t('ui.driver_install_unavailable_desc') }}</p>
+          <ul class="list-disc pl-5 space-y-1">
+            <li>{{ t('ui.driver_install_unavailable_container') }}</li>
+            <li>{{ t('ui.driver_install_unavailable_host') }}</li>
+          </ul>
+        </template>
+      </UAlert>
+      <div v-else class="overflow-x-auto">
         <UTable :columns="driverColumns" :data="drivers">
           <template #displayName-cell="{ row }">{{ translateError(row.original.displayName) }}</template>
           <template #description-cell="{ row }">
@@ -223,7 +246,7 @@
       </div>
     </UCard>
 
-    <UCard v-if="hplipPlugin">
+    <UCard v-if="hplipPlugin && canInstall">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">
           <h3 class="font-semibold">{{ t('ui.hplip_plugin') }}</h3>
@@ -287,14 +310,22 @@
           <UIcon name="i-lucide-upload" class="w-5 h-5" /> {{ t('ui.upload_custom_driver') }} </h2>
       </template>
       <div class="space-y-3">
-        <p class="text-sm text-muted">{{ t(bundledOnly ? 'ui.fnos_ppd_only' : 'ui.supports_ppd_files_ppd_and_debian_packages_deb') }}</p>
+        <p class="text-sm text-muted">{{ t(bundledOnly ? 'ui.fnos_ppd_only' : canUploadDeb ? 'ui.supports_ppd_files_ppd_and_debian_packages_deb' : 'ui.supports_ppd_files_only') }}</p>
+        <UAlert
+          v-if="!bundledOnly && !canUploadDeb"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-info"
+          :title="t('ui.driver_deb_upload_unavailable_title')"
+          :description="t('ui.driver_deb_upload_unavailable_desc')"
+        />
         <div class="flex flex-wrap items-center gap-3">
           <UButton variant="outline" icon="i-lucide-file-up" @click="triggerFileInput"> {{ t('ui.choose_file') }} </UButton>
           <span v-if="uploadFile" class="text-sm text-muted truncate max-w-xs">{{ uploadFile.name }}</span>
           <input
             ref="fileInputRef"
             type="file"
-            :accept="bundledOnly ? '.ppd' : '.ppd,.deb'"
+            :accept="bundledOnly || !canUploadDeb ? '.ppd' : '.ppd,.deb'"
             class="hidden"
             @change="onFileSelected"
           />
@@ -761,6 +792,12 @@ async function submitPPDSelection() {
 // --- 驱动管理 ---
 const drivers = ref([])
 const currentArch = ref('')
+// 后端按事实上报的驱动能力（脚本/命令是否存在）。旧后端不返回该字段时保持既有行为：
+// 逐行 hasScript 仍然生效，但不再整块隐藏。
+const driverCaps = ref(null)
+const canInstall = computed(() => driverCaps.value?.install !== false)
+const canUploadDeb = computed(() => driverCaps.value?.uploadDeb !== false)
+const needsCupsClient = computed(() => driverCaps.value?.cupsClient === false)
 const customDebs = ref([])
 const customDebNotice = ref('')
 const hplipPlugin = ref(null)
@@ -869,6 +906,7 @@ async function loadDrivers() {
     }
     const data = await resp.json()
     drivers.value = data.drivers || []
+    driverCaps.value = data.capabilities || null
     currentArch.value = data.currentArch || ''
     customDebs.value = data.customDebs || []
     customDebNotice.value = data.customDebNotice || ''

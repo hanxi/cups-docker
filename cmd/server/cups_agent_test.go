@@ -73,7 +73,7 @@ func TestAgentScanPage(t *testing.T) {
 	defer func() { scanTransport.CloseIdleConnections(); scanTransport = old }()
 	ctx := t.Context()
 	var caps agentCapabilities
-	if err := agentGet(ctx, "capabilities", &caps); err != nil || !caps.Scanning || !caps.Drivers || caps.Protocol != 1 {
+	if err := agentGet(ctx, "capabilities", &caps); err != nil || !caps.Scanning || !caps.Drivers || caps.Protocol != agentProtocol {
 		t.Fatalf("caps=%+v err=%v", caps, err)
 	}
 	page := agentPage{"fake:flatbed", "Color", 200, "", "png"}

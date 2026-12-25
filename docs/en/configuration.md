@@ -23,6 +23,9 @@ Defaults below apply to the standalone binary. Scanner settings apply only to de
 | `UPLOAD_DIR` | Directory for uploaded files | `uploads` |
 | `CUPS_HOST` | CUPS address | `localhost` |
 | `CUPS_SOCKET_PATH` | Absolute path to the CUPS Unix socket. Takes precedence over `CUPS_HOST` when set | Empty (TCP) |
+| `CUPS_AGENT_SOCKET` | Absolute path to the CUPS Agent Unix socket. Web and agent must agree on it. Its directory must not be writable or traversable by others (`0700` / `0750`), otherwise the agent refuses to start | `/run/cups-agent/agent.sock` |
+| `CUPS_AGENT_SOCKET_MODE` | Octal permissions for the socket the agent creates. Relaxing it hands root-level driver management to every process that can reach the socket; use only in controlled environments | `0600` |
+| `CUPS_DRIVER_HOST_INSTALL` | `1` allows `.deb` uploads in single-file deployments (package scripts run as root on the host and are not covered by the driver snapshot) | Empty (disabled) |
 | `COOKIE_SECURE` | Session and CSRF cookie `Secure` flag. `auto` follows the request protocol. `true` always sets the flag. `false` always omits it | `auto` |
 | `TRUSTED_ORIGINS` | Comma-separated allowed origins such as `https://print.example.com`. Set when the origin check rejects a known deployment | Empty |
 | `PRINTER_HOST_ALLOWLIST` | Comma-separated printer URI host allowlist for SSRF protection | Empty (no allowlist) |

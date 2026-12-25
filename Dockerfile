@@ -149,7 +149,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # 构建期下载 CUPS 源码同样走 GitHub 反代：
 #   docker build --build-arg GITHUB_PROXY=https://mirror.example.com .
-# 不传就用内置公共镜像（ghproxy.net → gh-proxy.com）加上游兜底。
+# 不传就用内置公共镜像加上游兜底（清单见 scripts/driver/github-download.sh）。
 ARG GITHUB_PROXY=""
 ENV GITHUB_PROXY=${GITHUB_PROXY}
 # 公共下载库：install-cups.sh 用 BASH_SOURCE 定位并 source 它（镜像优先 + 强制 SHA256）。

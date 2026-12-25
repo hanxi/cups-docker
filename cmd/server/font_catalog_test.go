@@ -241,7 +241,7 @@ func TestCatalogDownloadFallsBackAndVerifies(t *testing.T) {
 		w.Write(body)
 	}))
 	t.Cleanup(server.Close)
-	entry := catalogFont{ID: "test", FileName: "Test.ttf", urls: []string{server.URL + "/dead", server.URL + "/font.ttf"}}
+	entry := catalogFont{ID: "test", FileName: "Test.ttf", sources: []string{server.URL + "/dead", server.URL + "/font.ttf"}}
 
 	body = []byte("not a font at all")
 	data, err := downloadCatalogFont(t.Context(), entry)

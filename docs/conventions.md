@@ -83,6 +83,15 @@ go work init ./cups-web ./docconvert ./docx2pdf-go
    ```
    🚫 **不能用 `docker restart`** —— 它保留容器可写层，驱动文件本来就还在，测不出任何东西，会假通过。重建后逐项确认关键产物（filter、共享库、PPD、厂商数据目录）都回来了，`ldd` 无 `not found`。
 
+### 维护 GitHub 镜像清单
+
+GitHub 反代清单只定义两处，其余位置都是引用：
+
+1. `cmd/server/github_mirror.go`：`githubMirrorPrefixes`（前缀，顺序即尝试顺序）、`githubMirrorHosts`（值得加前缀的主机）、`githubProxyDisabled`（`GITHUB_PROXY` 里表示只走上游的取值）。
+2. `scripts/driver/github-download.sh`：`GITHUB_MIRROR_PREFIXES`、`GITHUB_MIRROR_HOSTS`、`GITHUB_PROXY_DISABLED`。安装脚本要能脱离服务端二进制运行（容器内 `/opt/cups-drivers/scripts`、镜像构建期 `/tmp`），所以保留一份副本。
+
+新增或下线镜像必须同时改这两处：`cmd/server/github_mirror_test.go` 会解析 shell 脚本并断言两边一致，只改一边测试即失败。字体目录（`font_catalog.go`）只列文件自身地址，不要写带前缀的镜像 URL；jsDelivr 之类的厂商 CDN 不是 GitHub 反代，原样保留即可。
+
 ## 调试与测试
 
 ### 后端测试

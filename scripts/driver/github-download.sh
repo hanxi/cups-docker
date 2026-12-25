@@ -9,11 +9,34 @@
 #   . "${_GH_LIB}"
 #   github_download "<url>" "<dest>" "<sha256>"
 #
-# ── 为什么需要镜像 ──────────────────────────────────────────────────────
-# 国内网络直连 github.com / raw.githubusercontent.com 常只有几十 KB/s 甚至直接
-# 超时，几十 MB 的驱动包会把安装卡死。ghproxy.net / gh-proxy.com 用
-# "<前缀>/<原始 URL>" 的形式转发，体积上限与稳定性都够用。
+# ── 镜像清单（新增 / 下线镜像只改这里）──────────────────────────────────
+# 下面三个变量与 cmd/server/github_mirror.go 的 githubMirrorPrefixes /
+# githubMirrorHosts / githubProxyDisabled 是同一份定义：安装脚本必须能脱离
+# 服务端二进制运行（容器内 /opt/cups-drivers/scripts、镜像构建期 /tmp），所以
+# shell 侧保留一份副本；cmd/server/github_mirror_test.go 会解析本文件并断言
+# 两边一致，改漏一边测试即失败。
 #
+# 国内网络直连 github.com / raw.githubusercontent.com 常只有几十 KB/s 甚至直接
+# 超时，几十 MB 的驱动包会把安装卡死。镜像用 "<前缀>/<原始 URL>" 的形式转发，
+# 体积上限与稳定性都够用。
+GITHUB_MIRROR_PREFIXES=(
+    "https://ghproxy.net/"
+    "https://gh-proxy.com/"
+)
+
+# 需要加镜像前缀的主机。厂商 CDN（Canon gdlp01.c-wss.com、Sharp 官网、jsDelivr
+# 等）不走 GitHub 反代。
+GITHUB_MIRROR_HOSTS=(
+    "https://github.com/"
+    "https://raw.githubusercontent.com/"
+    "https://codeload.github.com/"
+    "https://gist.githubusercontent.com/"
+    "https://objects.githubusercontent.com/"
+)
+
+# GITHUB_PROXY 里表示「只走上游」的取值，大小写不敏感。
+GITHUB_PROXY_DISABLED="off direct none"
+
 # ── 为什么必须给 SHA256 ────────────────────────────────────────────────
 # 镜像站不是我们的基础设施：下载物会被 dpkg -i 安装、或被 gcc 编译后以 root 执行，
 # 没有任何校验就等于把宿主机 root 权限交给镜像站。所以 github_download 第三个参数
@@ -21,39 +44,54 @@
 # 升级驱动版本时必须同步更新脚本里的哈希常量（见各脚本配置段的注释）。
 #
 # ── GITHUB_PROXY ───────────────────────────────────────────────────────
-#   未设置        → ghproxy.net → gh-proxy.com → 上游
-#   https://x     → https://x 优先，其余镜像与上游继续兜底
+#   未设置          → 内置镜像依次尝试，最后走上游
+#   https://x       → https://x 优先，其余镜像与上游继续兜底
 #   off|direct|none → 只走上游（内网环境、或镜像全部不可信时使用）
 
 # github_is_github_url 判断 URL 是否属于需要反代的 GitHub 主机。
-# 厂商 CDN（Canon gdlp01.c-wss.com、Sharp 官网、kernel.org 镜像等）不加前缀。
 github_is_github_url() {
-    case "$1" in
-        https://github.com/*|https://raw.githubusercontent.com/*|https://codeload.github.com/*|https://gist.githubusercontent.com/*|https://objects.githubusercontent.com/*)
-            return 0
-            ;;
-    esac
+    local url="$1" host
+    for host in "${GITHUB_MIRROR_HOSTS[@]}"; do
+        case "${url}" in
+            "${host}"*) return 0 ;;
+        esac
+    done
     return 1
 }
 
 # github_proxy_urls 输出候选地址（每行一个），顺序即尝试顺序。
+# GITHUB_PROXY 的解析与 cmd/server/github_mirror.go 完全一致：去首尾空白、去全部
+# 尾部斜杠、禁用词大小写不敏感，只含斜杠的值视为未设置。
 github_proxy_urls() {
-    local url="$1" custom
+    local url="$1" custom lowered prefix
     if ! github_is_github_url "${url}"; then
         printf '%s\n' "${url}"
         return 0
     fi
-    custom="$(printf '%s' "${GITHUB_PROXY:-}" | tr -d '[:space:]')"
-    case "${custom}" in
-        off|direct|none|OFF|DIRECT|NONE|Off|Direct|None)
-            printf '%s\n' "${url}"
-            return 0
-            ;;
-    esac
+    custom="${GITHUB_PROXY:-}"
+    while [ -n "${custom}" ] && [ "${custom#[[:space:]]}" != "${custom}" ]; do
+        custom="${custom#?}"
+    done
+    while [ -n "${custom}" ] && [ "${custom%[[:space:]]}" != "${custom}" ]; do
+        custom="${custom%?}"
+    done
+    while [ -n "${custom}" ] && [ "${custom%/}" != "${custom}" ]; do
+        custom="${custom%/}"
+    done
     if [ -n "${custom}" ]; then
-        printf '%s\n' "${custom%/}/${url}"
+        lowered="$(printf '%s' "${custom}" | tr '[:upper:]' '[:lower:]')"
+        case " ${GITHUB_PROXY_DISABLED} " in
+            *" ${lowered} "*)
+                printf '%s\n' "${url}"
+                return 0
+                ;;
+        esac
+        printf '%s\n' "${custom}/${url}"
     fi
-    printf '%s\n' "https://ghproxy.net/${url}" "https://gh-proxy.com/${url}" "${url}"
+    for prefix in "${GITHUB_MIRROR_PREFIXES[@]}"; do
+        printf '%s\n' "${prefix}${url}"
+    done
+    printf '%s\n' "${url}"
 }
 
 # github_fetch 单次下载到 dest。低速即放弃，让下一个候选地址尽快接手。

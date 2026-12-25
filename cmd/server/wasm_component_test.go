@@ -186,30 +186,6 @@ func TestComponentMirrorFallback(t *testing.T) {
 	}
 }
 
-func TestComponentURLs(t *testing.T) {
-	upstream := componentRelease + "docconvert-x.wasm.br"
-	t.Setenv("GITHUB_PROXY", "")
-	urls := componentURLs(upstream)
-	want := []string{"https://ghproxy.net/" + upstream, "https://gh-proxy.com/" + upstream, upstream}
-	if !slices.Equal(urls, want) {
-		t.Fatalf("default candidates = %v, want %v", urls, want)
-	}
-	t.Setenv("GITHUB_PROXY", "https://mirror.example.com/")
-	urls = componentURLs(upstream)
-	if len(urls) != 4 || urls[0] != "https://mirror.example.com/"+upstream || urls[3] != upstream {
-		t.Fatalf("custom proxy candidates = %v", urls)
-	}
-	for _, disabled := range []string{"off", "direct", "none", "OFF"} {
-		t.Setenv("GITHUB_PROXY", disabled)
-		if urls = componentURLs(upstream); len(urls) != 1 || urls[0] != upstream {
-			t.Fatalf("GITHUB_PROXY=%s candidates = %v", disabled, urls)
-		}
-	}
-	if urls = componentURLs("https://gdlp01.c-wss.com/driver.deb"); len(urls) != 1 {
-		t.Fatalf("vendor CDN must not get a mirror prefix: %v", urls)
-	}
-}
-
 func TestComponentStatusListsCandidates(t *testing.T) {
 	previous := appStore
 	appStore, _ = scheduledTestStore(t)
@@ -217,7 +193,7 @@ func TestComponentStatusListsCandidates(t *testing.T) {
 	t.Setenv("GITHUB_PROXY", "")
 	c, _ := componentFixture(t)
 	c.url = componentRelease + "docconvert-x.wasm.br"
-	c.urls = componentURLs(c.url)
+	c.urls = githubDownloadURLs(c.url)
 	w := httptest.NewRecorder()
 	c.status(w, httptest.NewRequest("GET", "/api/admin/document-component", nil))
 	var body struct {

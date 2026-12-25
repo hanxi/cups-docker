@@ -55,7 +55,7 @@ AIO 自带 CUPS Agent。分体 Compose 在两个服务中设置 `CUPS_AGENT=1`�
 
 从 GitHub 下载资产的脚本（驱动安装脚本 `scripts/driver/install-*.sh`，以及镜像构建期编译 CUPS 的 `scripts/build/install-cups.sh`）统一 source `scripts/driver/github-download.sh`，用 `github_download <url> <目标文件> <sha256>` 代替裸 `curl` / `wget`：
 
-- 候选地址按 `GITHUB_PROXY` → `ghproxy.net` → `gh-proxy.com` → GitHub 上游的顺序尝试，每个地址只试一次，低速或失败立刻换下一个。厂商 CDN（Canon UFR II、foo2zjs 固件源等）不加镜像前缀。
+- 候选地址按 `GITHUB_PROXY` → 内置公共镜像 → GitHub 上游的顺序尝试，每个地址只试一次，低速或失败立刻换下一个。厂商 CDN（Canon UFR II、foo2zjs 固件源等）不加镜像前缀。镜像清单集中在 `scripts/driver/github-download.sh` 的 `GITHUB_MIRROR_PREFIXES` 与 `cmd/server/github_mirror.go` 的 `githubMirrorPrefixes`，新增或下线镜像要同时改这两处，`cmd/server/github_mirror_test.go` 会校验两边一致。
 - **SHA-256 是必填参数**：镜像站不是我们的基础设施，而下载物会被 `dpkg -i` 安装或被 `gcc` 编译后以 root 执行。哈希不匹配就换下一个地址，全部失败则脚本非零退出，不会留下半截文件。
 - 升级驱动版本时必须同步更新脚本配置段的 SHA-256 常量，否则安装会直接失败。第三方仓库的源码（`Canon-LBP2900B`、`foo2zjs`）已固定到具体 commit，避免上游分支漂移导致哈希失效。
 - `GITHUB_PROXY` 形如 `https://mirror.example.com`（拼在原始地址之前），设为 `off` / `direct` / `none` 时只走 GitHub 上游。容器部署时写进 `.env`，`driver-install` 会把它透传给安装脚本；镜像构建期用 `docker build --build-arg GITHUB_PROXY=https://mirror.example.com` 传入，不传则用内置公共镜像。

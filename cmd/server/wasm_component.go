@@ -26,58 +26,9 @@ import (
 // component served to older clients or an installation being rolled back.
 //
 // This is the authoritative address; downloads may go through a mirror first
-// (see componentURLs), but the SHA-256 in the manifest is what decides whether
+// (see githubDownloadURLs), but the SHA-256 in the manifest is what decides whether
 // the bytes are accepted.
 const componentRelease = "https://github.com/hanxi/cups-web/releases/download/wasm-components/"
-
-// githubProxyPrefixes are GitHub reverse proxies reachable from inside China.
-// Direct access to github.com is often a few KB/s or times out, which turns a
-// component install into a failed conversion.
-var githubProxyPrefixes = []string{"https://ghproxy.net/", "https://gh-proxy.com/"}
-
-// githubProxyPrefixesFromEnv applies GITHUB_PROXY:
-//
-//	unset            → the public mirrors above, then upstream
-//	https://host     → that prefix first, public mirrors and upstream still follow
-//	off|direct|none  → upstream only
-//
-// The value is a prefix in the "<prefix><original url>" form used by the
-// public mirrors, so a self-hosted proxy drops in without code changes.
-func githubProxyPrefixesFromEnv() []string {
-	custom := strings.TrimSpace(os.Getenv("GITHUB_PROXY"))
-	switch strings.ToLower(custom) {
-	case "":
-		return githubProxyPrefixes
-	case "off", "direct", "none":
-		return nil
-	}
-	return append([]string{strings.TrimRight(custom, "/") + "/"}, githubProxyPrefixes...)
-}
-
-// componentURLs lists the addresses to try, mirrors first and upstream last.
-// Only GitHub hosts get a prefix; anything else is returned untouched.
-func componentURLs(upstream string) []string {
-	if !githubHosted(upstream) {
-		return []string{upstream}
-	}
-	prefixes := githubProxyPrefixesFromEnv()
-	urls := make([]string, 0, len(prefixes)+1)
-	for _, prefix := range prefixes {
-		urls = append(urls, prefix+upstream)
-	}
-	return append(urls, upstream)
-}
-
-// githubHosted reports whether a mirror prefix makes sense for this address.
-// Vendor CDNs are not reachable through the GitHub reverse proxies.
-func githubHosted(rawURL string) bool {
-	for _, host := range []string{"https://github.com/", "https://raw.githubusercontent.com/", "https://codeload.github.com/", "https://objects.githubusercontent.com/"} {
-		if strings.HasPrefix(rawURL, host) {
-			return true
-		}
-	}
-	return false
-}
 
 type wasmManifest struct {
 	SHA256 string `json:"sha256"`
@@ -129,7 +80,7 @@ func newWASMComponent(data string) (*wasmComponent, error) {
 			return nil
 		}},
 	}
-	c.urls = componentURLs(c.url)
+	c.urls = githubDownloadURLs(c.url)
 	return c, nil
 }
 

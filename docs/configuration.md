@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | `LISTEN_ADDR` | Web 服务监听地址 | `:8080` |
 | `WASM_OFFLINE` | 禁止服务端联网下载浏览器转换组件，保留手动上传。 | `false` |
-| `GITHUB_PROXY` | 下载 GitHub 资产（浏览器转换组件、驱动安装脚本、镜像构建期的 CUPS 源码）时的反代前缀，形如 `https://mirror.example.com`，拼在原始地址之前；`off` / `direct` / `none` 表示只走 GitHub 上游。镜像构建期用 `docker build --build-arg GITHUB_PROXY=…` 传入 | 空（内置 ghproxy.net → gh-proxy.com → 上游） |
+| `GITHUB_PROXY` | 下载 GitHub 资产（浏览器转换组件、驱动安装脚本、字体一键安装、镜像构建期的 CUPS 源码）时的反代前缀，形如 `https://mirror.example.com`，拼在原始地址之前；`off` / `direct` / `none` 表示只走 GitHub 上游。镜像构建期用 `docker build --build-arg GITHUB_PROXY=…` 传入 | 空（内置公共镜像依次尝试，最后走 GitHub 上游） |
 | `DB_PATH` | SQLite 数据库路径 | `data/cups-web.db` |
 | `UPLOAD_DIR` | 上传文件目录 | `uploads` |
 | `CUPS_HOST` | CUPS 服务地址 | `localhost` |

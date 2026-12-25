@@ -6,7 +6,7 @@
 
 The server downloads only the matching `docconvert-<sha256>.wasm.br` from the [component release](https://github.com/hanxi/cups-web/releases/tag/wasm-components). The document stays in the browser during installation. Concurrent requests share a download. Allow up to 90 seconds for installation before the conversion timeout starts. Automatic retries pause for 30 seconds after failure.
 
-Download addresses are tried in the order `GITHUB_PROXY` → `ghproxy.net` → `gh-proxy.com` → GitHub upstream, one attempt each. A size or SHA-256 mismatch moves on to the next address.
+Download addresses are tried in the order `GITHUB_PROXY` → the built-in public mirrors → GitHub upstream, one attempt each. A size or SHA-256 mismatch moves on to the next address. The mirror list lives in `cmd/server/github_mirror.go` and `scripts/driver/github-download.sh`.
 
 Under **Administration → Browser document conversion**, install in advance, disable automatic downloads, or pick a working address in the list beside the upload button. For an isolated network, open the address on a connected machine and transfer the original compressed file. Set `WASM_OFFLINE=true` to block all server downloads of this component. Manual upload remains available. Configure the reverse proxy to allow the displayed upload size and installation time.
 

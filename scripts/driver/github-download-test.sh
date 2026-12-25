@@ -31,19 +31,40 @@ expect_eq() {
 # ── 候选地址顺序 ────────────────────────────────────────────────────────
 UPSTREAM_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/x.deb"
 
+# 期望值由库自己的清单生成，新增镜像时不用再改自测；清单与 Go 侧是否一致由
+# cmd/server/github_mirror_test.go 负责。
+want_default=""
+for prefix in "${GITHUB_MIRROR_PREFIXES[@]}"; do
+    want_default="${want_default}${prefix}${UPSTREAM_URL} "
+done
+want_default="${want_default}${UPSTREAM_URL} "
+
 unset GITHUB_PROXY
 expect_eq "默认：镜像优先、上游兜底" \
     "$(github_proxy_urls "${UPSTREAM_URL}" | tr '\n' ' ')" \
-    "https://ghproxy.net/${UPSTREAM_URL} https://gh-proxy.com/${UPSTREAM_URL} ${UPSTREAM_URL} "
+    "${want_default}"
 
 GITHUB_PROXY="https://mirror.example.com/" github_proxy_urls "${UPSTREAM_URL}" >"${WORK}/custom.txt"
 expect_eq "自定义代理排在最前" "$(head -1 "${WORK}/custom.txt")" "https://mirror.example.com/${UPSTREAM_URL}"
-expect_eq "自定义代理仍保留公共镜像与上游兜底" "$(wc -l <"${WORK}/custom.txt" | tr -d ' ')" "4"
+expect_eq "自定义代理仍保留公共镜像与上游兜底" \
+    "$(wc -l <"${WORK}/custom.txt" | tr -d ' ')" "$(( ${#GITHUB_MIRROR_PREFIXES[@]} + 2 ))"
 
-for disabled in off direct none; do
+for disabled in off direct none OFF Direct NONE; do
     expect_eq "GITHUB_PROXY=${disabled} 只走上游" \
         "$(GITHUB_PROXY="${disabled}" github_proxy_urls "${UPSTREAM_URL}")" "${UPSTREAM_URL}"
 done
+
+expect_eq "GITHUB_PROXY 首尾空白与尾部斜杠被忽略" \
+    "$(GITHUB_PROXY=" https://mirror.example.com// " github_proxy_urls "${UPSTREAM_URL}" | head -1)" \
+    "https://mirror.example.com/${UPSTREAM_URL}"
+
+expect_eq "GITHUB_PROXY 只有斜杠时视为未设置" \
+    "$(GITHUB_PROXY=" // " github_proxy_urls "${UPSTREAM_URL}" | tr '\n' ' ')" \
+    "${want_default}"
+
+expect_eq "gist 主机同样走镜像" \
+    "$(github_proxy_urls "https://gist.githubusercontent.com/a/b/raw/x.sh" | head -1)" \
+    "${GITHUB_MIRROR_PREFIXES[0]}https://gist.githubusercontent.com/a/b/raw/x.sh"
 
 expect_eq "厂商 CDN 不加镜像前缀" \
     "$(github_proxy_urls "https://gdlp01.c-wss.com/gds/0/x.tar.gz")" \

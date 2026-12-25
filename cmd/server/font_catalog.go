@@ -36,10 +36,13 @@ type catalogFont struct {
 	DownloadURL string   `json:"downloadUrl"`
 	Substitutes []string `json:"substitutes"`
 
-	// urls are tried in order: a mirror that reaches the file from inside
-	// China first, then the upstream host. Mirrors differ in reachability, so
-	// a single host going dark must not make the font uninstallable.
-	urls []string
+	// sources are the addresses of the file itself, in the order they are
+	// tried. GitHub hosts are expanded into mirror candidates by
+	// githubDownloadURLsFor, so no mirror prefix is spelled out here and
+	// GITHUB_PROXY applies to fonts exactly as it does to drivers and the
+	// browser component. Mirrors differ in reachability, so a single host
+	// going dark must not make the font uninstallable.
+	sources []string
 }
 
 var fontCatalog = []catalogFont{
@@ -53,9 +56,7 @@ var fontCatalog = []catalogFont{
 		SizeBytes:   10_483_620,
 		DownloadURL: "https://github.com/lxgw/LxgwNeoZhiSong/releases/latest/download/LXGWNeoZhiSong.ttf",
 		Substitutes: []string{"华文宋体", "stsong", "songti"},
-		urls: []string{
-			"https://ghproxy.net/https://github.com/lxgw/LxgwNeoZhiSong/releases/latest/download/LXGWNeoZhiSong.ttf",
-			"https://gh-proxy.com/https://github.com/lxgw/LxgwNeoZhiSong/releases/latest/download/LXGWNeoZhiSong.ttf",
+		sources: []string{
 			"https://github.com/lxgw/LxgwNeoZhiSong/releases/latest/download/LXGWNeoZhiSong.ttf",
 		},
 	},
@@ -69,9 +70,7 @@ var fontCatalog = []catalogFont{
 		SizeBytes:   25_928_940,
 		DownloadURL: "https://github.com/lxgw/LxgwWenKai/releases/latest/download/LXGWWenKai-Regular.ttf",
 		Substitutes: []string{"宋体", "新宋体", "simsun", "nsimsun", "楷体", "楷体_gb2312", "kaiti", "simkai", "kaiti_gb2312", "华文楷体", "stkaiti"},
-		urls: []string{
-			"https://gh-proxy.com/https://github.com/lxgw/LxgwWenKai/releases/latest/download/LXGWWenKai-Regular.ttf",
-			"https://ghproxy.net/https://github.com/lxgw/LxgwWenKai/releases/latest/download/LXGWWenKai-Regular.ttf",
+		sources: []string{
 			"https://github.com/lxgw/LxgwWenKai/releases/latest/download/LXGWWenKai-Regular.ttf",
 			"https://raw.githubusercontent.com/lxgw/LxgwWenKai/master/fonts/TTF/LXGWWenKai-Regular.ttf",
 		},
@@ -86,7 +85,7 @@ var fontCatalog = []catalogFont{
 		SizeBytes:   5_177_387,
 		DownloadURL: "https://cdn.jsdelivr.net/gh/anthonyfok/fonts-wqy-microhei@master/wqy-microhei.ttc",
 		Substitutes: []string{"黑体", "simhei", "微软雅黑", "microsoftyahei", "msyahei", "等线", "dengxian", "华文黑体", "stheiti", "苹方", "pingfangsc"},
-		urls: []string{
+		sources: []string{
 			"https://cdn.jsdmirror.com/gh/anthonyfok/fonts-wqy-microhei@master/wqy-microhei.ttc",
 			"https://cdn.jsdelivr.net/gh/anthonyfok/fonts-wqy-microhei@master/wqy-microhei.ttc",
 			"https://fastly.jsdelivr.net/gh/anthonyfok/fonts-wqy-microhei@master/wqy-microhei.ttc",
@@ -385,7 +384,7 @@ func fontUploadHandler(w http.ResponseWriter, r *http.Request) {
 
 func downloadCatalogFont(ctx context.Context, entry catalogFont) ([]byte, error) {
 	var lastErr error
-	for _, rawURL := range entry.urls {
+	for _, rawURL := range githubDownloadURLsFor(entry.sources) {
 		data, err := fetchFont(ctx, rawURL)
 		if err == nil {
 			return data, nil

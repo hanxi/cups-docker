@@ -4,6 +4,21 @@
 
 这里记录已发布的正式版本。提交标题保留原文。
 
+## [v0.3.5](https://github.com/hanxi/cups-web/releases/tag/v0.3.5)
+
+2026-12-25
+
+[比较版本 · v0.3.4…v0.3.5](https://github.com/hanxi/cups-web/compare/v0.3.4...v0.3.5)
+
+### 新功能
+
+- feat(fonts): 缺失字体弹窗支持一键安装开源替代字体 ([`2a73aac`](https://github.com/hanxi/cups-web/commit/2a73aacaf7288ade632ad00ab6b07ed3b281604c))
+- feat(driver): 新增 kyocera-m1025d 驱动（京瓷 ECOSYS M1025d 打印 + 扫描） ([`be46f32`](https://github.com/hanxi/cups-web/commit/be46f321140490dd551f601daeb99fe0f36d403d))
+
+### 维护
+
+- build: 升级 docconvert v0.3.5 支持中西文自动间距与缺失字体上报 ([`e85f4fe`](https://github.com/hanxi/cups-web/commit/e85f4fef0a1d04670be28255881a3efecee43214))
+
 ## [v0.3.4](https://github.com/hanxi/cups-web/releases/tag/v0.3.4)
 
 2026-12-25

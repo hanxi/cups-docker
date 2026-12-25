@@ -10,7 +10,7 @@
 #
 # 固件来源：从公共镜像站下载 .tar.gz（含 .img 原始固件），用 arm2hpdl 工具
 # 转换为 CUPS 可用的 .dl 格式。arm2hpdl 是 foo2zjs 项目的单文件 C 工具，
-# 构建期从 GitHub 克隆编译。
+# 构建期从 GitHub 下载源码编译（固定 commit + SHA256 校验，见下方配置段）。
 #
 # 安装路径：/lib/firmware/hp/（Debian foo2zjs 包所有 udev 脚本 hpljXXXX 的
 # FWDIR 硬编码路径；merged-usr 下与 /usr/lib/firmware/hp/ 等价）。
@@ -60,11 +60,27 @@ fi
 FW_INSTALL_DIR="/lib/firmware/hp"
 
 # 公共固件下载源（按优先级排列，首个成功即停止）
+# 这三个都不是 GitHub 主机，github-download.sh 不会给它们加镜像前缀。
 FIRMWARE_SOURCES=(
     "https://www.quirinux.org/printers"
     "https://mirrors.edge.kernel.org/pub/software/drivers/foo2zjs/firmware"
     "http://foo2zjs.rkkda.com/firmware"
 )
+
+# arm2hpdl.c：固定到 commit 而不是 master —— 编译产物会以 root 身份转换固件，
+# 上游 push 会让内容漂移，强制 SHA256 校验下 master 分支会直接装不上。
+ARM2HPDL_COMMIT="e04290de6b7a30d588f3411fd9834618e09f7b9b"
+ARM2HPDL_URL="https://raw.githubusercontent.com/koenkooi/foo2zjs/${ARM2HPDL_COMMIT}/arm2hpdl.c"
+ARM2HPDL_SHA256="6b6b09477fc825c8207b6d7d67d1cf3f3cc0615f6c70fedf498f8132e89c5a50"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[foo2zjs-firmware] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 # foo2zjs 系列固件（ZjStream 协议）
 FOO2ZJS_MODELS=(sihp1000 sihp1005 sihp1018)
@@ -82,8 +98,7 @@ ARM2HPDL=""
 # （会覆盖掉上文的运行时编译依赖清理）。
 TMPDIR_BUILD="$(mktemp -d /tmp/foo2zjs-build.XXXXXX)"
 
-wget -q "https://raw.githubusercontent.com/koenkooi/foo2zjs/master/arm2hpdl.c" \
-    -O "${TMPDIR_BUILD}/arm2hpdl.c"
+github_download "${ARM2HPDL_URL}" "${TMPDIR_BUILD}/arm2hpdl.c" "${ARM2HPDL_SHA256}"
 gcc -o "${TMPDIR_BUILD}/arm2hpdl" "${TMPDIR_BUILD}/arm2hpdl.c"
 ARM2HPDL="${TMPDIR_BUILD}/arm2hpdl"
 echo "[foo2zjs-firmware] arm2hpdl compiled: ${ARM2HPDL}"

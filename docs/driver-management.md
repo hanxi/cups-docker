@@ -51,6 +51,15 @@ AIO 自带 CUPS Agent。分体 Compose 在两个服务中设置 `CUPS_AGENT=1`�
 - 编译脚本只注册一次 `EXIT` 清理。`capture-debs` 和 `restore-drivers` 记录错误并返回 `0`，避免中断 apt 或阻止 CUPS 启动。
 - 驱动可以在 `scripts/driver/remove-<name>.sh` 放卸载兜底钩子。`driver-remove` 在 purge 包并按 `manifest.txt` 删除之后调用它，钩子失败只告警，不影响卸载结果。
 
+## 驱动包下载与校验
+
+从 GitHub 下载资产的脚本（驱动安装脚本 `scripts/driver/install-*.sh`，以及镜像构建期编译 CUPS 的 `scripts/build/install-cups.sh`）统一 source `scripts/driver/github-download.sh`，用 `github_download <url> <目标文件> <sha256>` 代替裸 `curl` / `wget`：
+
+- 候选地址按 `GITHUB_PROXY` → `ghproxy.net` → `gh-proxy.com` → GitHub 上游的顺序尝试，每个地址只试一次，低速或失败立刻换下一个。厂商 CDN（Canon UFR II、foo2zjs 固件源等）不加镜像前缀。
+- **SHA-256 是必填参数**：镜像站不是我们的基础设施，而下载物会被 `dpkg -i` 安装或被 `gcc` 编译后以 root 执行。哈希不匹配就换下一个地址，全部失败则脚本非零退出，不会留下半截文件。
+- 升级驱动版本时必须同步更新脚本配置段的 SHA-256 常量，否则安装会直接失败。第三方仓库的源码（`Canon-LBP2900B`、`foo2zjs`）已固定到具体 commit，避免上游分支漂移导致哈希失效。
+- `GITHUB_PROXY` 形如 `https://mirror.example.com`（拼在原始地址之前），设为 `off` / `direct` / `none` 时只走 GitHub 上游。容器部署时写进 `.env`，`driver-install` 会把它透传给安装脚本；镜像构建期用 `docker build --build-arg GITHUB_PROXY=https://mirror.example.com` 传入，不传则用内置公共镜像。
+
 ## 京瓷 ECOSYS M1025d：`kyocera-m1025d`
 
 `kyocera-m1025d` 给 USB 直连的京瓷 GDI 一体机（ECOSYS M1025d、FS-1025MFP GDI 系列，USB ID `0482:06ce`）一次装齐打印与扫描，只支持 amd64。

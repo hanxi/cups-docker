@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +24,60 @@ import (
 
 // The release is append-only. A rolling dev release must never change the
 // component served to older clients or an installation being rolled back.
+//
+// This is the authoritative address; downloads may go through a mirror first
+// (see componentURLs), but the SHA-256 in the manifest is what decides whether
+// the bytes are accepted.
 const componentRelease = "https://github.com/hanxi/cups-web/releases/download/wasm-components/"
+
+// githubProxyPrefixes are GitHub reverse proxies reachable from inside China.
+// Direct access to github.com is often a few KB/s or times out, which turns a
+// component install into a failed conversion.
+var githubProxyPrefixes = []string{"https://ghproxy.net/", "https://gh-proxy.com/"}
+
+// githubProxyPrefixesFromEnv applies GITHUB_PROXY:
+//
+//	unset            → the public mirrors above, then upstream
+//	https://host     → that prefix first, public mirrors and upstream still follow
+//	off|direct|none  → upstream only
+//
+// The value is a prefix in the "<prefix><original url>" form used by the
+// public mirrors, so a self-hosted proxy drops in without code changes.
+func githubProxyPrefixesFromEnv() []string {
+	custom := strings.TrimSpace(os.Getenv("GITHUB_PROXY"))
+	switch strings.ToLower(custom) {
+	case "":
+		return githubProxyPrefixes
+	case "off", "direct", "none":
+		return nil
+	}
+	return append([]string{strings.TrimRight(custom, "/") + "/"}, githubProxyPrefixes...)
+}
+
+// componentURLs lists the addresses to try, mirrors first and upstream last.
+// Only GitHub hosts get a prefix; anything else is returned untouched.
+func componentURLs(upstream string) []string {
+	if !githubHosted(upstream) {
+		return []string{upstream}
+	}
+	prefixes := githubProxyPrefixesFromEnv()
+	urls := make([]string, 0, len(prefixes)+1)
+	for _, prefix := range prefixes {
+		urls = append(urls, prefix+upstream)
+	}
+	return append(urls, upstream)
+}
+
+// githubHosted reports whether a mirror prefix makes sense for this address.
+// Vendor CDNs are not reachable through the GitHub reverse proxies.
+func githubHosted(rawURL string) bool {
+	for _, host := range []string{"https://github.com/", "https://raw.githubusercontent.com/", "https://codeload.github.com/", "https://objects.githubusercontent.com/"} {
+		if strings.HasPrefix(rawURL, host) {
+			return true
+		}
+	}
+	return false
+}
 
 type wasmManifest struct {
 	SHA256 string `json:"sha256"`
@@ -33,6 +87,7 @@ type wasmManifest struct {
 type wasmComponent struct {
 	wasmManifest
 	path, url  string
+	urls       []string
 	offline    bool
 	client     *http.Client
 	mu         sync.Mutex
@@ -74,6 +129,7 @@ func newWASMComponent(data string) (*wasmComponent, error) {
 			return nil
 		}},
 	}
+	c.urls = componentURLs(c.url)
 	return c, nil
 }
 
@@ -145,8 +201,17 @@ func (c *wasmComponent) install(src io.Reader) error {
 	return os.Rename(file.Name(), c.path)
 }
 
-func (c *wasmComponent) fetch() error {
-	req, err := http.NewRequest(http.MethodGet, c.url, nil)
+// candidates returns the addresses to try. A component built by hand (tests,
+// tools) may only carry url.
+func (c *wasmComponent) candidates() []string {
+	if len(c.urls) > 0 {
+		return c.urls
+	}
+	return []string{c.url}
+}
+
+func (c *wasmComponent) fetchOne(rawURL string) error {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
@@ -157,9 +222,29 @@ func (c *wasmComponent) fetch() error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("component response %d", resp.StatusCode)
+		return fmt.Errorf("component response %d from %s", resp.StatusCode, rawURL)
 	}
 	return c.install(resp.Body)
+}
+
+// Mirrors are tried in order, one attempt each: a mirror that answers with an
+// error page, a truncated body or the wrong bytes is rejected by the manifest
+// digest and the next address takes over. Retrying a dead host would only
+// multiply the wait.
+func (c *wasmComponent) fetch() error {
+	var lastErr error
+	for _, rawURL := range c.candidates() {
+		if err := c.fetchOne(rawURL); err != nil {
+			lastErr = err
+			log.Printf("[wasm-component] %v", err)
+			continue
+		}
+		return nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no download URL configured")
+	}
+	return lastErr
 }
 
 // A client closing the page must not cancel the shared, time-limited transfer.
@@ -213,7 +298,7 @@ func (c *wasmComponent) automatic(ctx context.Context) bool {
 func (c *wasmComponent) status(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{
-		"sha256": c.SHA256, "size": c.Size, "downloadURL": c.url,
+		"sha256": c.SHA256, "size": c.Size, "downloadURL": c.url, "downloadURLs": c.candidates(),
 		"installed": c.installed(), "automatic": c.automatic(r.Context()), "offline": c.offline,
 	})
 }

@@ -51,6 +51,15 @@ The two ways out:
 - Register one `EXIT` cleanup per build script. `capture-debs` and `restore-drivers` log failures and return `0` so package installation and CUPS startup can proceed.
 - A driver may ship an optional removal hook at `scripts/driver/remove-<name>.sh`. `driver-remove` runs it after purging packages and deleting the paths in `manifest.txt`; a failing hook is only logged and never fails the removal.
 
+## Driver downloads and verification
+
+Scripts that fetch assets from GitHub (the driver install scripts `scripts/driver/install-*.sh`, plus `scripts/build/install-cups.sh` which compiles CUPS during the image build) source `scripts/driver/github-download.sh` and call `github_download <url> <destination> <sha256>` instead of a bare `curl` / `wget`:
+
+- Candidates are tried in the order `GITHUB_PROXY` → `ghproxy.net` → `gh-proxy.com` → GitHub upstream, one attempt each; a slow or failing address hands over to the next. Vendor CDNs (Canon UFR II, the foo2zjs firmware mirrors) never get a mirror prefix.
+- **The SHA-256 is mandatory**: mirrors are not our infrastructure, and the downloaded files are installed with `dpkg -i` or compiled with `gcc` and then run as root. A mismatch moves on to the next address, and when every candidate fails the script exits non-zero without leaving a partial file.
+- Bumping a driver version means updating the SHA-256 constants in the script's configuration block, otherwise installation fails outright. Third-party sources (`Canon-LBP2900B`, `foo2zjs`) are pinned to a commit so an upstream branch moving cannot invalidate the hash.
+- `GITHUB_PROXY` looks like `https://mirror.example.com` (placed in front of the original address); `off` / `direct` / `none` uses GitHub upstream only. In container deployments put it in `.env` and `driver-install` passes it through to the install scripts. For the image build pass `docker build --build-arg GITHUB_PROXY=https://mirror.example.com`; without it the built-in public mirrors are used.
+
 ## Kyocera ECOSYS M1025d: `kyocera-m1025d`
 
 `kyocera-m1025d` installs both printing and scanning for USB-attached Kyocera GDI multifunction devices (ECOSYS M1025d, FS-1025MFP GDI series, USB ID `0482:06ce`). amd64 only.

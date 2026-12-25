@@ -26,6 +26,7 @@
     "wasm_install": "Install now",
     "wasm_help": "For offline installation, use the link below and upload the matching file without decompressing it.",
     "wasm_link": "Download matching WASM file (.wasm.br)",
+    "wasm_source": "Download address",
     "wasm_upload": "Upload offline component",
     "wasm_no_manifest": "The component manifest is missing. Rebuild the frontend.",
     "wasm_wrong": "Size or SHA-256 mismatch. Upload the original file from the link.",

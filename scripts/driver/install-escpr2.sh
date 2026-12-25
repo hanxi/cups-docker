@@ -21,7 +21,8 @@
 #   其他架构（arm64 等） → 回退到源码编译
 # 升级版本：① 在本仓库的 Releases 里上传新版 tarball + amd64/armhf deb；
 #          ② 修改下方 ESCPR2_VERSION / ESCPR2_MIRROR_URL /
-#             ESCPR2_DEB_AMD64_URL / ESCPR2_DEB_ARMHF_URL。
+#             ESCPR2_DEB_AMD64_URL / ESCPR2_DEB_ARMHF_URL；
+#          ③ 同步更新三个 SHA256 常量（下载走 github-download.sh，缺哈希直接拒绝）。
 
 set -eo pipefail
 
@@ -34,6 +35,20 @@ ESCPR2_VERSION="1.2.39"
 ESCPR2_MIRROR_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/epson-inkjet-printer-escpr2-1.2.39-1.tar.gz"
 ESCPR2_DEB_AMD64_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/epson-inkjet-printer-escpr2_1.2.39-1_amd64.deb"
 ESCPR2_DEB_ARMHF_URL="https://github.com/hanxi/cups-web/releases/download/cups-driver/epson-inkjet-printer-escpr2_1.2.39_armhf.deb"
+# deb 会被 dpkg -i 安装、tarball 会被 gcc 编译后以 root 运行，而下载经过第三方
+# GitHub 反代，所以三个文件都必须按 SHA256 校验。
+ESCPR2_MIRROR_SHA256="10fc8cb34935209f4eca54d5324035420e60bdc7a9678970ec76c0548cfe282f"
+ESCPR2_DEB_AMD64_SHA256="7eeeac90ed94ab86b90b841bfe6b399310492cf853d9cfb80be4aa773d5ae5f1"
+ESCPR2_DEB_ARMHF_SHA256="00df6dfd3d320670413785d6c31a2d74a9efd1fbc5495dcdfacab21d25cdff7d"
+
+# ── GitHub 下载：镜像优先 + 上游兜底 + 强制 SHA256 ──────────────────────
+_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github-download.sh"
+if [ ! -f "${_GH_LIB}" ]; then
+    echo "[escpr2] FATAL: 缺少 ${_GH_LIB}"
+    exit 1
+fi
+# shellcheck source=scripts/driver/github-download.sh
+. "${_GH_LIB}"
 
 BUILD_DEPS="build-essential autoconf automake libtool gcc pkg-config libcups2-dev"
 _RUNTIME_DEPS_INSTALLED=0
@@ -76,12 +91,15 @@ ARCH="$(dpkg --print-architecture)"
 case "${ARCH}" in
     amd64)
         ESCPR2_DEB_URL="${ESCPR2_DEB_AMD64_URL}"
+        ESCPR2_DEB_SHA256="${ESCPR2_DEB_AMD64_SHA256}"
         ;;
     armhf)
         ESCPR2_DEB_URL="${ESCPR2_DEB_ARMHF_URL}"
+        ESCPR2_DEB_SHA256="${ESCPR2_DEB_ARMHF_SHA256}"
         ;;
     *)
         ESCPR2_DEB_URL=""
+        ESCPR2_DEB_SHA256=""
         ;;
 esac
 
@@ -89,7 +107,7 @@ if [ -n "${ESCPR2_DEB_URL}" ]; then
     ESCPR2_DEB_FILE="$(basename "${ESCPR2_DEB_URL}")"
     echo "[escpr2] arch=${ARCH} → installing prebuilt deb ${ESCPR2_DEB_FILE}"
     echo "[escpr2] downloading from mirror ${ESCPR2_DEB_URL}"
-    curl -fL --retry 3 --retry-delay 3 -o "${ESCPR2_DEB_FILE}" "${ESCPR2_DEB_URL}"
+    github_download "${ESCPR2_DEB_URL}" "${ESCPR2_DEB_FILE}" "${ESCPR2_DEB_SHA256}"
 
     # ── 把 .deb 原件交给 driver-install 归档（包级持久化）────────────────
     # 这个 deb 的 **298 个文件全部**装在 /opt/epson-inkjet-printer-escpr2/ 下，
@@ -136,7 +154,7 @@ fi
 
 echo "[escpr2] arch=${ARCH} → no prebuilt deb, building from source"
 echo "[escpr2] downloading from mirror ${ESCPR2_MIRROR_URL}"
-curl -fL --retry 3 --retry-delay 3 -o escpr2.tar.gz "${ESCPR2_MIRROR_URL}"
+github_download "${ESCPR2_MIRROR_URL}" escpr2.tar.gz "${ESCPR2_MIRROR_SHA256}"
 
 mkdir src
 cd src

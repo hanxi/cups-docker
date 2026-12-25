@@ -242,35 +242,62 @@ jobs:
             BUILD_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=cups-web-web-lite
 
+      - name: Install Playwright server package
+        env:
+          PLAYWRIGHT_VERSION: '1.58.2'
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/cups-web-playwright"
+          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          test -f "$test_dir/node_modules/playwright/cli.js"
+          echo "SMOKE_PLAYWRIGHT_DIR=$test_dir" >> "$GITHUB_ENV"
+
+      - name: Start Playwright browser server
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          PLAYWRIGHT_VERSION: '1.58.2'
+        run: |
+          set -euo pipefail
+          browser="codex-tmp-$RUN_ID-chromium"
+          image="mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble"
+          # Pull on its own: a registry, proxy or disk failure must fail this step
+          # with a readable message instead of hiding inside `docker run`.
+          # The two diagnostics below must never be the reason this step fails.
+          docker system df || true
+          df -h / || true
+          docker pull "$image"
+          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
+            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
+            --mount "type=bind,src=$SMOKE_PLAYWRIGHT_DIR,dst=/smoke-tools,readonly" \
+            "$image" \
+            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
+          endpoint=
+          for ((i = 0; i < 30; i++)); do
+            # Merge stderr: which stream carries the banner is not part of the contract.
+            endpoint=$(docker logs "$browser" 2>&1 | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
+            if [[ -n "$endpoint" ]]; then break; fi
+            if [[ $(docker inspect -f '{{.State.Running}}' "$browser" 2>/dev/null) != true ]]; then break; fi
+            sleep 1
+          done
+          if [[ -z "$endpoint" ]]; then
+            echo "::error::Playwright run-server did not report an endpoint within 30s"
+            docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$browser" || true
+            docker logs "$browser" || true
+            docker system df || true
+            df -h / || true
+            exit 1
+          fi
+          {
+            echo "SMOKE_PLAYWRIGHT_BROWSER=$browser"
+            echo "SMOKE_PLAYWRIGHT=$SMOKE_PLAYWRIGHT_DIR/node_modules/playwright"
+            echo "SMOKE_PLAYWRIGHT_ENDPOINT=$endpoint"
+          } >> "$GITHUB_ENV"
+
       - name: Verify Web and Web Lite against standalone CUPS
         env:
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           TMPDIR: ${{ runner.temp }}
-          PLAYWRIGHT_VERSION: '1.58.2'
-        run: |
-          test_dir="$RUNNER_TEMP/cups-web-playwright"
-          npm install --prefix "$test_dir" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
-          browser="codex-tmp-$RUN_ID-chromium"
-          trap 'docker rm -f "$browser" >/dev/null' EXIT
-          docker run -d --init --network host --shm-size=1g --user pwuser --name "$browser" \
-            --label com.openai.codex.managed=true --label "com.openai.codex.run=$RUN_ID" \
-            --mount "type=bind,src=$test_dir,dst=/smoke-tools,readonly" \
-            "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
-            node /smoke-tools/node_modules/playwright/cli.js run-server --host 127.0.0.1 --port 0
-          endpoint=
-          for ((i = 0; i < 30; i++)); do
-            endpoint=$(docker logs "$browser" | awk '/^Listening on ws:\/\/127\.0\.0\.1:/ {print $3}')
-            if [[ -n "$endpoint" ]]; then break; fi
-            if [[ $(docker inspect -f '{{.State.Running}}' "$browser") != true ]]; then break; fi
-            sleep 1
-          done
-          if [[ -z "$endpoint" ]]; then
-            docker logs "$browser"
-            exit 1
-          fi
-          export SMOKE_PLAYWRIGHT="$test_dir/node_modules/playwright"
-          export SMOKE_PLAYWRIGHT_ENDPOINT="$endpoint"
-          bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
+        run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
 
       - name: Verify printing through the shared CUPS Unix socket
         env:
@@ -279,9 +306,15 @@ jobs:
           SMOKE_CUPS_TRANSPORT: socket
         run: bash scripts/release/smoke-split.sh cups-web-smoke:cups cups-web-smoke:web cups-web-smoke:web-lite
 
-      - name: Remove local smoke test images
+      - name: Remove local smoke test images and browser server
         if: always()
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
+          browser="codex-tmp-$RUN_ID-chromium"
+          if docker inspect "$browser" >/dev/null 2>&1; then
+            docker rm -f "$browser" >/dev/null 2>&1 || true
+          fi
           for variant in cups web web-lite; do
             image="cups-web-smoke:$variant"
             if docker image inspect "$image" >/dev/null 2>&1; then

@@ -4,6 +4,21 @@
 
 This page covers published stable versions. Commit subjects appear in their original language.
 
+## [v0.3.7](https://github.com/hanxi/cups-web/releases/tag/v0.3.7)
+
+2026-12-26
+
+[Compare versions · v0.3.6…v0.3.7](https://github.com/hanxi/cups-web/compare/v0.3.6...v0.3.7)
+
+### Fixes
+
+- fix(ci): 放宽 wasm 组件下载链接断言以兼容镜像源默认值 ([`38b680b`](https://github.com/hanxi/cups-web/commit/38b680b4141c9aa17cb54fbc4e9142deaead0929))
+- fix(ci): 拆分 split smoke 步骤并补齐 playwright 启动诊断 ([`cec311b`](https://github.com/hanxi/cups-web/commit/cec311b24d05f680d1dac45fd52f053a78c97ed1))
+
+### Maintenance
+
+- build: 升级 docconvert v0.3.6 修复 DOCX 多栏排版 ([`430a4dd`](https://github.com/hanxi/cups-web/commit/430a4ddedd17551789e94a99e279d339a5517393))
+
 ## [v0.3.6](https://github.com/hanxi/cups-web/releases/tag/v0.3.6)
 
 2026-12-25

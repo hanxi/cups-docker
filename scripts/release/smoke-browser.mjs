@@ -477,7 +477,11 @@ try {
   await admin.getByRole('button', { name: ui.administration, exact: true }).click()
   const link = admin.getByRole('link', { name: ui.wasm_link, exact: true })
   const component = await (await context.request.get('/api/admin/document-component')).json()
-  assert.equal(await link.getAttribute('href'), component.downloadURL)
+  // The source picker may default to a GitHub mirror, so accept any published
+  // candidate as long as it still points at the component matching this build.
+  const href = await link.getAttribute('href')
+  assert.ok([component.downloadURL, ...(component.downloadURLs ?? [])].includes(href), `download link ${href} is a published component URL`)
+  assert.ok(href.endsWith(`docconvert-${component.sha256}.wasm.br`), 'the download link points at the matching component')
   assert.ok(component.installed)
   const asset = new URL('../../bin/docconvert-' + component.sha256 + '.wasm.br', import.meta.url)
   const [upload] = await Promise.all([
